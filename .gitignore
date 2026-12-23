@@ -1,0 +1,32 @@
+# 依赖与包管理器缓存
+node_modules/
+.pnpm-store/
+.npm/
+
+# 构建产物与工具缓存
+dist/
+dist-ssr/
+build/
+.vite/
+*.tsbuildinfo
+.eslintcache
+coverage/
+
+# 本地环境配置，保留示例
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+
+# 日志
+logs/
+*.log
+
+# 编辑器和操作系统临时文件
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
