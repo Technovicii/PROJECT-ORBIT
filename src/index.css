@@ -1,0 +1,28 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, p { margin: 0; }
+button {
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:disabled { cursor: default; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lucide { display: block; width: 20px; height: 20px; stroke-width: 1.8; flex: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  button, .arrow {
+    transition: background-color var(--transition), color var(--transition),
+                transform var(--transition), border-color var(--transition);
+  }
+}

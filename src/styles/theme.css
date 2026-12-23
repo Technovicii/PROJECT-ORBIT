@@ -1,0 +1,91 @@
+:root {
+  --sidebar-width: 240px;
+  --header-height: 72px;
+  --gutter: 32px;
+  --content-width: 1280px;
+  --section-gap: clamp(24px, 3.5vh, 36px);
+  --card-gap: 20px;
+  --card-inset: 26px;
+  --radius: 16px;
+  --compact-radius: 14px;
+  --heading-size: 20px;
+  --caption-size: 12px;
+  --transition: 170ms ease;
+  --control-radius: 10px;
+  background: var(--background);
+  color: var(--text);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #111318;
+  --sidebar: #191d25;
+  --surface: #222833;
+  --header: #171b22;
+  --primary-surface: #252d39;
+  --edge: #394554;
+  --icon-bg: 11%;
+  --art-ink: 88%;
+  --appearance: #aab7c9;
+  --accent: #35c6bd;
+  --text: #f1f3f6;
+  --secondary: #aab2c0;
+  --muted: #aab2c0;
+  --accent-text: var(--accent);
+  --border: #2b323e;
+  --hover: #29323f;
+  --selected: #1d3739;
+  --input: #222833;
+  --shadow: inset 0 1px #ffffff04, 0 3px 8px #0508090a;
+  --panel-shadow: 0 16px 44px #05080966;
+  --banner: #1c252f;
+  --sky: #17383f;
+  --halo: #1d797c62;
+  --wire: #90fff2;
+  --planet-lit: #70decf;
+  --planet-mid: #157b81;
+  --planet-deep: #102934;
+  --ring: #a0fff4;
+  --blue: #8fbafc;
+  --violet: #b3a0ff;
+  --amber: #f3b675;
+  --rose: #e99bbd;
+  --slate: #b3c1d7;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: #f4f5f7;
+  --sidebar: #ffffff;
+  --surface: #ffffff;
+  --header: #fcfdfe;
+  --primary-surface: #ffffff;
+  --edge: #d5dde7;
+  --icon-bg: 9%;
+  --art-ink: 78%;
+  --appearance: #59677d;
+  --accent: #168f88;
+  --text: #202631;
+  --secondary: #737d8b;
+  --muted: #606b7a;
+  --accent-text: #116f69;
+  --border: #e5e9ef;
+  --hover: #f7fafc;
+  --selected: #e5f5f3;
+  --input: #f4f5f7;
+  --shadow: 0 2px 4px #24365506, 0 7px 18px #24365507;
+  --panel-shadow: 0 12px 34px #17293a1c;
+  --banner: #f0faf9;
+  --sky: #cdece9;
+  --halo: #5bdacf40;
+  --wire: #effffb;
+  --planet-lit: #a5f4dc;
+  --planet-mid: #3bb6b2;
+  --planet-deep: #146971;
+  --ring: #127e78;
+  --blue: #3c6fbd;
+  --violet: #7654cc;
+  --amber: #b56e1c;
+  --rose: #b5477b;
+  --slate: #566c8c;
+}

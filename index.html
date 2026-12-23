@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" />
+    <script>
+      // 先确定初始主题，避免 React 加载期间闪现另一套配色。
+      let preference
+      try { preference = localStorage.getItem('orbit.theme') } catch {}
+      const mode = ['dark', 'light'].includes(preference) ? preference : 'system'
+      const systemDark = matchMedia('(prefers-color-scheme: dark)').matches
+      const root = document.documentElement
+      root.dataset.mode = mode
+      root.dataset.theme = mode === 'system' ? (systemDark ? 'dark' : 'light') : mode
+    </script>
+    <link rel="stylesheet" href="/src/styles/theme.css" />
+    <link rel="icon" type="image/svg+xml" href="/orbit.svg" />
+    <title>PROJECT ORBIT · 个人智能工作台</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
