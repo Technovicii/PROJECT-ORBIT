@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Sidebar } from '../components/Sidebar'
 import { Header } from '../components/Header'
-import type { Navigate, Page } from '../navigation'
+import { pageLabel, type Navigate, type Page } from '../navigation'
 
 type Props = { page: Page, onNavigate: Navigate, children: ReactNode }
 
@@ -28,7 +28,7 @@ export function MainLayout({ page, onNavigate, children }: Props) {
         <Sidebar page={page} onNavigate={navigate} onClose={() => drawer.current?.close()} />
       </dialog>
       <div className="workspace">
-        <Header name={page.name} onMenu={() => drawer.current?.showModal()} />
+        <Header name={pageLabel(page)} onMenu={() => drawer.current?.showModal()} />
         <main key={page.id}>{children}</main>
       </div>
     </div>

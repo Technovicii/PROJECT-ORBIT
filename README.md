@@ -2,20 +2,26 @@
 
 PROJECT ORBIT 是一个个人智能工作台（Personal Intelligent Workspace），计划把日常任务、项目资料和常用工具集中在一个工作空间里。
 
-**当前版本 V0.0.1 · 项目规划阶段**
+**当前版本 V0.0.3 · 应用框架**
 
-仓库目前包含项目文档和 Git 忽略规则。尚未初始化应用工程，没有可运行的页面、安装依赖或启动命令。
+前端已支持 Dashboard、桌面与移动导航，以及深色、浅色和跟随系统三种主题。使用 `npm ci` 安装依赖，`npm run dev` 启动开发服务，`npm run build` 检查类型并构建。
+
+## Library · 个人资料库
+
+个人资料库是优先规划的模块（P1），用于归档和查找个人电子文件，包括课程讲义、校务通知、成绩单和证书。当前可从首页工作空间、桌面侧栏或手机菜单进入空状态页，尚不能保存或查找文件。
+
+Assets 继续作为独立模块保留。原件在 Library 归档一次、由 Projects 或 Assets 引用的做法仍是待确认建议。
 
 ## 计划中的工作方式
 
-打开 Dashboard 查看今天要处理的任务，进入 Projects 更新进度。后续可从项目中查阅 Knowledge 里的笔记、找到 Assets 中的资料，并通过 Intelligence 整理选定的内容。实验性工具放在 Laboratory 中试用。
+打开 Dashboard 查看今天要处理的任务，进入 Projects 更新进度。通过 Intelligence 整理选定的内容，在 Laboratory 中试用实验性工具。
 
 首个可用版本聚焦一条日常流程：创建项目、添加任务、在控制台查看待办并完成任务。刷新页面后仍能看到保存的结果。
 
 ## 技术规划
 
 - 使用 React 和 TypeScript 构建界面，使用 Vite 提供开发与构建环境。
-- 使用 Dexie.js 访问 IndexedDB，在浏览器本地保存数据。
+- 后续计划使用 Dexie.js 访问 IndexedDB，在浏览器本地保存数据。
 - 使用 Git 管理版本，通过 GitHub 托管仓库。
 
 ## 文档导航

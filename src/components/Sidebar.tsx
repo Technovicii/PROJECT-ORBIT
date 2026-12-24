@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { version } from '../../package.json'
-import { dashboard, settings, tools, workspace, type Navigate, type Page } from '../navigation'
+import { dashboard, pageLabel, settings, tools, workspace, type Navigate, type Page } from '../navigation'
 
 type Props = { page: Page, onNavigate: Navigate, onClose?: () => void }
 
@@ -10,7 +10,7 @@ export function Sidebar({ page, onNavigate, onClose }: Props) {
       <button key={item.id} className="nav-link"
         aria-current={item.id === page.id ? 'page' : undefined}
         onClick={() => onNavigate(item)}>
-        <item.icon />{item.name}
+        <item.icon />{pageLabel(item)}
       </button>
     )
   }

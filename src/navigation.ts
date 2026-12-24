@@ -1,14 +1,20 @@
 import {
-  BookOpen, Boxes, FlaskConical, FolderKanban, LayoutDashboard, Settings, Sparkles,
+  Archive, Boxes, FlaskConical, FolderKanban, LayoutDashboard, Settings, Sparkles,
 } from 'lucide-react'
 
 export const dashboard = {
   id: 'dashboard', name: 'Dashboard', icon: LayoutDashboard,
 } as const
 
+// 保留原模块标识，显示名称与内部导航独立。
+export const library = {
+  id: 'knowledge', name: 'Library', icon: Archive, title: '个人资料库',
+  description: '归档和查找个人电子文件',
+} as const
+
 export const workspace = [
   { id: 'projects', name: 'Projects', icon: FolderKanban, title: '项目与任务', description: '拆分目标，跟踪每一步的进度' },
-  { id: 'knowledge', name: 'Knowledge', icon: BookOpen, title: '个人知识库', description: '记录笔记，整理灵感与参考资料' },
+  library,
 ] as const
 
 export const tools = [
@@ -25,3 +31,7 @@ export const settings = {
 export type Module = typeof workspace[number] | typeof tools[number] | typeof settings
 export type Page = typeof dashboard | Module
 export type Navigate = (page: Page) => void
+
+export function pageLabel(page: Page) {
+  return page.id === library.id ? `${page.name} ${page.title}` : page.name
+}
