@@ -1,0 +1,31 @@
+.library-file-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.library-row-preview {
+  min-height: 42px; margin-right: var(--card-inset); padding-inline: 10px;
+  border: 1px solid var(--edge); border-radius: var(--control-radius);
+  color: var(--accent-text); background: var(--selected); font-size: 13px; font-weight: 600;
+}
+.library-row-preview:hover { background: var(--hover); }
+dialog.file-preview {
+  inset: 0; margin: auto; width: min(860px, 95vw); max-width: 95vw;
+  height: fit-content; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
+  padding: clamp(14px, 2.5vw, 26px); color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--panel-shadow);
+  overflow-wrap: anywhere; text-align: start;
+}
+.preview-header, .preview-footer { display: flex; align-items: center; gap: 12px; }
+.preview-header { justify-content: space-between; }
+.preview-header h2, .preview-meta h3 { margin: 0; }
+.preview-kicker { color: var(--accent-text); font-size: 12px; }
+.preview-header .icon-button { flex: none; }
+.preview-meta { margin: 14px 0; }
+.preview-meta small, .preview-footer small { color: var(--muted); }
+.preview-surface {
+  padding: clamp(10px, 2vw, 18px); min-height: 5rem; max-height: 58dvh; overflow: auto;
+  border: 1px solid var(--edge); border-radius: var(--compact-radius); background: var(--banner);
+}
+.preview-footer { margin-top: 14px; flex-wrap: wrap; }
+.file-preview [role=alert] { color: var(--rose); }
+@media (width < 480px) {
+  .library-row-preview { margin-right: 8px; padding-inline: 8px; }
+  .file-preview .preview-surface { max-height: 52dvh; }
+}

@@ -1,0 +1,10 @@
+.orb-preview-controls{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-block:.5rem}
+.orb-preview-controls button,.orb-preview-text button{color:inherit;background:transparent;border:1px solid currentColor;border-radius:.4rem;padding:.35rem .6rem}
+.orb-preview-controls button:disabled{opacity:.45}
+.orb-preview-image,.orb-preview-pdf,.orb-preview-text{max-width:100%;min-width:0;max-height:65vh;overflow:auto}
+.orb-preview-image img{display:block;max-width:100%;max-height:60vh;object-fit:contain;margin:auto}
+.orb-preview-pdf canvas{display:block;margin:auto}
+.orb-preview-media{display:block;max-width:100%;max-height:60vh}
+.orb-preview-text pre{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.orb-preview-text td,.orb-preview-text th{border:1px solid currentColor;padding:.3rem .5rem}
+.orb-preview-text table{border-collapse:collapse}.orb-preview-text article{overflow-wrap:anywhere}

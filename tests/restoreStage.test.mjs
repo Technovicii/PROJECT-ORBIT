@@ -82,7 +82,7 @@ test('跨页暂存不对资料库可见；另一页不可清理或接管；异�
   })
   assert.ok(real.sizes[1] < real.sizes[0])
   assert.deepEqual([real.exact, real.stages], [true, 0])
-  await other.getByRole('list', { name: '已保存文件' }).getByRole('button', { name: /s.txt/u }).waitFor()
+  await other.getByRole('list', { name: '已保存文件' }).locator('button.library-row').filter({ hasText: 's.txt' }).waitFor()
 })
 
 test('后续原件摘要错误使整个已暂存前缀不可发布；取消和并发写入都不产生部分主库', async t => {

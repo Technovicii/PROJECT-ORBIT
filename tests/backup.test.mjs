@@ -67,7 +67,7 @@ test('离线下载 → 清除源站数据 → 独立空配置预检、取消、�
   await dest.getByRole('button', { name: '备份与恢复' }).and(dest.locator(':focus')).waitFor()
   await enter(dest)
   assert.deepEqual(await records(dest), before)
-  const rows = dest.getByRole('list', { name: '已保存文件' }).getByRole('button')
+  const rows = dest.getByRole('list', { name: '已保存文件' }).locator('button.library-row')
   await rows.filter({ hasText: '虚构显示名' }).click()
   const retrieved = dest.waitForEvent('download')
   await dest.getByRole('button', { name: '下载原件' }).click()
