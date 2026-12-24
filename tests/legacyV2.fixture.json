@@ -1,0 +1,67 @@
+{
+  "format": "Synthetic output from 7aa23ae; native IndexedDB schema 20 and ZIP manifest V1.",
+  "db": {
+    "sections": [
+      {
+        "id": "9bdd6ff7bc63f2130a750780effec713",
+        "name": "示例空板块",
+        "nameKey": "示例空板块"
+      }
+    ],
+    "entries": [
+      {
+        "name": "synthetic-legacy.txt",
+        "type": "text/plain",
+        "size": 31,
+        "id": "1a0c908eca766c1d2642334c8a4a8d94",
+        "displayName": "旧版原件",
+        "importedAt": 1798110527951,
+        "sectionId": "transcripts",
+        "tags": [
+          "旧版标签"
+        ]
+      }
+    ],
+    "originals": [
+      {
+        "id": "1a0c908eca766c1d2642334c8a4a8d94",
+        "format": "raw-v1",
+        "type": "text/plain",
+        "bytes": [
+          79,
+          82,
+          66,
+          73,
+          84,
+          95,
+          80,
+          82,
+          73,
+          86,
+          65,
+          84,
+          69,
+          95,
+          70,
+          73,
+          88,
+          84,
+          85,
+          82,
+          69,
+          32,
+          111,
+          108,
+          100,
+          32,
+          98,
+          121,
+          116,
+          101,
+          115
+        ]
+      }
+    ]
+  },
+  "archive": "UEsDBAoACAAAABihmF0AAAAAAAAAAAAAAAAmAAAAZmlsZXMvMWEwYzkwOGVjYTc2NmMxZDI2NDIzMzRjOGE0YThkOTRPUkJJVF9QUklWQVRFX0ZJWFRVUkUgb2xkIGJ5dGVzUEsHCN64iNofAAAAHwAAAFBLAwQKAAgAAAAYoZhdAAAAAAAAAAAAAAAADQAAAG1hbmlmZXN0Lmpzb257ImZvcm1hdFZlcnNpb24iOjEsImFwcFZlcnNpb24iOiIwLjAuMyIsImV4cG9ydGVkQXQiOiIyMDI2LTEyLTI0VDExOjA4OjQ4LjA4NVoiLCJzZWN0aW9ucyI6W3siaWQiOiI5YmRkNmZmN2JjNjNmMjEzMGE3NTA3ODBlZmZlYzcxMyIsIm5hbWUiOiLnpLrkvovnqbrmnb/lnZcifV0sImZpbGVzIjpbeyJpZCI6IjFhMGM5MDhlY2E3NjZjMWQyNjQyMzM0YzhhNGE4ZDk0IiwibmFtZSI6InN5bnRoZXRpYy1sZWdhY3kudHh0IiwiZGlzcGxheU5hbWUiOiLml6fniYjljp/ku7YiLCJ0eXBlIjoidGV4dC9wbGFpbiIsInNpemUiOjMxLCJpbXBvcnRlZEF0IjoxNzk4MTEwNTI3OTUxLCJzZWN0aW9uSWQiOiJ0cmFuc2NyaXB0cyIsInRhZ3MiOlsi5pen54mI5qCH562+Il0sInBhdGgiOiJmaWxlcy8xYTBjOTA4ZWNhNzY2YzFkMjY0MjMzNGM4YTRhOGQ5NCIsInNoYTI1NiI6Ijc5NDM3MGUyMDRiM2UyNjQ3NGQ1MjY2ZGYyMDIzNzc2YWI1ZWZiN2RiMDUwYmEyZjU3ZDI3MDU1NmU4MTRhMjYifV19UEsHCJL+iPj2AQAA9gEAAFBLAQIAAwoACAAAABihmF3euIjaHwAAAB8AAAAmAAAAAAAAAAAAAACkgQAAAABmaWxlcy8xYTBjOTA4ZWNhNzY2YzFkMjY0MjMzNGM4YTRhOGQ5NFBLAQIAAwoACAAAABihmF2S/oj49gEAAPYBAAANAAAAAAAAAAAAAACkgXMAAABtYW5pZmVzdC5qc29uUEsFBgAAAAACAAIAjwAAAKQCAAAAAA=="
+}

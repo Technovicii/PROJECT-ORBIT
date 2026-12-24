@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "npm run build && node --test --test-concurrency=1 tests/filePolicy.test.mjs tests/library.test.mjs tests/backup.test.mjs",
+    "test": "npm run build && node --test --test-concurrency=1 tests/filePolicy.test.mjs tests/library.test.mjs tests/backup.test.mjs tests/storage.test.mjs",
     "lint": "oxlint src vite.config.ts",
     "preview": "vite preview"
   },
