@@ -7,6 +7,12 @@ export const BACKUP_LIMITS = {
   totalBytes: 128 * MiB, archiveBytes: 135 * MiB, manifestBytes: 2 * MiB,
 } as const
 
+// V1 limits remain part of its contract. V2 still fits one ZIP32 volume, including
+// the bounded 2 MiB manifest, directory, headers and worst-case DEFLATE overhead.
+export const STREAM_BACKUP_LIMITS = {
+  ...BACKUP_LIMITS, totalBytes: 1024 * MiB, archiveBytes: 1040 * MiB,
+} as const
+
 /** Storage-neutral logical original, not a database row or an encoded storage blob. */
 export type LibraryBackupData = {
   sections: LibrarySection[]

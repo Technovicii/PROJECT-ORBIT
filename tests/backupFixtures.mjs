@@ -35,8 +35,9 @@ export function duplicatePath(zip, from, to) {
 
 // A tiny inconsistent fixture: central AND local metadata agree, actual bytes do not.
 // Use only 18 expanded bytes to exercise the stream-size guard without a large/hostile sample.
-export async function inconsistentSize() {
-  const zip = await fixture({ level: 6, files: [[fixturePath, 'synthetic fixture!']] })
+export async function inconsistentSize(version = 1) {
+  const data = manifest(); data.formatVersion = version
+  const zip = await fixture({ data, level: 6, files: [[fixturePath, 'synthetic fixture!']] })
   const end = zip.length - 22
   let central = zip.readUInt32LE(end + 16)
   for (let i = 0; i < zip.readUInt16LE(end + 10); i++) {
