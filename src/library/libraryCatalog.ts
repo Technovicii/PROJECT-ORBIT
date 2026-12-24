@@ -15,6 +15,11 @@ export function logicalEntry({ id, name, displayName, type, size, importedAt, se
 }
 
 export type LibraryEntry = LogicalEntry & {
+  // Local catalog fields only. Never serialize these into a V1/V2 backup.
+  deletedAt?: number
+  trashRevision?: string // Identifies this one move, even if a clock repeats a millisecond.
+  payloadRevision?: string // Fresh on each new pair, including restore with a preserved logical ID.
+  fingerprint?: string // Optional legacy raw-v1 fingerprint, not a v2 storage baseline.
   storage?: { codec: 'raw' | 'gzip', storedSize: number, sha256: string }
 }
 
@@ -48,6 +53,6 @@ export function filterLibraryEntries(
   entries: readonly LibraryEntry[], scope: string | null | undefined, query: string,
 ): LibraryEntry[] {
   const needle = catalogKey(query)
-  return entries.filter(entry => (scope === undefined || entry.sectionId === scope)
+  return entries.filter(entry => entry.deletedAt === undefined && (scope === undefined || entry.sectionId === scope)
     && (!needle || [entry.displayName, entry.name, ...entry.tags].some(value => catalogKey(value).includes(needle))))
 }

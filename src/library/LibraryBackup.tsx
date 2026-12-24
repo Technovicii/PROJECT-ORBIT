@@ -5,6 +5,7 @@ import { BACKUP_LIMITS, STREAM_BACKUP_LIMITS } from './backupTypes'
 import { readStreamBackup, writeStreamBackup } from './streamBackup'
 import { backupFilename, canChooseBackupLocation, chooseBackupFile, downloadBackup, openBackupTarget } from './backupSave'
 import { formatSize } from './filePolicy'
+import { formatStorageBytes } from './storageStats'
 import { libraryService, storageMessage, type LibraryEntry } from './libraryService'
 
 type Stage = Awaited<ReturnType<typeof libraryService.beginStagedRestore>>
@@ -13,7 +14,8 @@ type Capture = { files: number, sections: number, bytes: number }
 type Job = { controller: AbortController, finalizing: boolean, lastProgress: number, phase: string }
 type Preview = { info: Info, name: string, available?: number } &
   ({ stage: Stage, legacy?: never } | { stage?: never, legacy: LibraryBackupData })
-type Report = Awaited<ReturnType<typeof writeStreamBackup>>
+type Report = Awaited<ReturnType<typeof writeStreamBackup>> & { excludedTrash: {count:number, storedBytes:number} }
+type TrashInfo = { trashCount: number, trashBytes:number, onTrash: () => void }
 
 const bytesText = (bytes: number) => bytes.toLocaleString('zh-CN') + ' 字节'
 const capText = (bytes: number) => bytes === 1024 ** 3 ? '1 GiB' : formatSize(bytes)
@@ -52,7 +54,7 @@ function suggestedName() {
   return 'ORBIT-个人资料库-' + local.replace('T', '_').replaceAll(':', '-') + '.zip'
 }
 
-function BackupDialog({ onClose, capture }: { onClose: () => void, capture?: Capture }) {
+function BackupDialog({ onClose, capture, trashCount, trashBytes, onTrash }: { onClose: () => void, capture?: Capture } & TrashInfo) {
   const dialog = useRef<HTMLDialogElement>(null)
   const running = useRef<Job | null>(null)
   const pendingStage = useRef<Stage | undefined>(undefined)
@@ -188,7 +190,7 @@ function BackupDialog({ onClose, capture }: { onClose: () => void, capture?: Cap
         downloadBackup(download, name)
         setStatus(`已发起下载「${name}」。无法确认实际保存位置或下载是否完成，请在浏览器下载记录中核对。`)
       } else throw new Error('浏览器未交付备份。')
-      setReport(result)
+      setReport({...result, excludedTrash:snapshot.excludedTrash})
     } catch (reason) {
       await target?.abort()
       const caution = hasHandle ? ' 若目标位置出现空文件或不完整的 ZIP，请勿用作备份。' : ''
@@ -293,12 +295,15 @@ function BackupDialog({ onClose, capture }: { onClose: () => void, capture?: Cap
         <p className="library-note">{nativeSave ? '保存方式：流式另存为。边打包边写入所选文件；不会记住目录权限。'
           : '保存方式：有界浏览器下载。最多 128 MiB 原件、135 MiB ZIP；可在下载设置中开启「每次询问保存位置」。'}</p>
         {capture && <p className="library-note">当前目录：{capture.files} 份，原件 {capText(capture.bytes)}。本方式上限：{capText((large ? STREAM_BACKUP_LIMITS : BACKUP_LIMITS).totalBytes)} 原件。</p>}
+        {capture && <p className="library-note">按当前目录估算，本次备份包含 {capture.files} 份资料，不含回收站 {trashCount} 份（估计载荷 {formatStorageBytes(trashBytes)}）。其他标签页可能正在修改资料，最终范围以导出时固定的快照为准。若要备份回收站资料，请先恢复。</p>}
+        {trashCount > 0 && <button className="library-action" disabled={locked} onClick={()=>{ dismiss(); onTrash() }}>查看回收站</button>}
         {note && <p className="backup-warning">{note}</p>}
         <button className="library-action" disabled={locked || over || !filename.trim()} onClick={exportZip}><Download aria-hidden="true" />导出备份</button>
       </section>
       <section className="backup-section library-form" aria-labelledby="backup-restore-title">
         <h3 id="backup-restore-title">从备份恢复</h3>
-        <p className="library-note">只恢复到空库。已有资料或自定义板块时不会合并、覆盖或清空。可在新浏览器配置中验证。</p>
+        <p className="library-note">只恢复到空库。已有资料（含回收站）或自定义板块时不会合并、覆盖或清空。可在新浏览器配置中验证。</p>
+        {capture?.files === 0 && trashCount > 0 && <p className="backup-warning">当前只有回收站资料，也不属于空库；恢复不会自动清空回收站。</p>}
         <p className="library-note">{canStage
           ? '预检时逐份校验并暂存；取消后清理，意外关闭后再次打开资料库会尝试回收。请为暂存、最终副本和处理单件文件留足空间。'
           : '当前环境没有跨页暂存保护，可完整恢复小型 V1/V2（原件合计 128 MiB、ZIP 135 MiB 以内）。更大备份需支持 Web Locks 的浏览器。'}</p>
@@ -328,6 +333,8 @@ function BackupDialog({ onClose, capture }: { onClose: () => void, capture?: Cap
         {report && <dl aria-label="导出统计">
           <dt>逻辑原件</dt><dd>{bytesText(report.logicalBytes)}</dd>
           <dt>库内载荷</dt><dd>{bytesText(report.storedBytes)}</dd>
+          <dt>实际纳入资料</dt><dd>{report.deflated + report.stored} 份</dd>
+          <dt>未纳入的回收站资料</dt><dd>{report.excludedTrash.count} 份（{formatStorageBytes(report.excludedTrash.storedBytes)}）</dd>
           <dt>实际 ZIP</dt><dd>{bytesText(report.archiveBytes)}</dd>
           <dt>ZIP 内的原件</dt><dd>{report.deflated} 份 DEFLATE，{report.stored} 份 STORE</dd>
         </dl>}
@@ -338,7 +345,7 @@ function BackupDialog({ onClose, capture }: { onClose: () => void, capture?: Cap
   )
 }
 
-export function LibraryBackup({ files, sections }: { files?: LibraryEntry[], sections?: number }) {
+export function LibraryBackup({ files, sections, ...trash }: { files?: LibraryEntry[], sections?: number } & TrashInfo) {
   const capture = useMemo(() => files && sections !== undefined
     ? { files: files.length, sections, bytes: files.reduce((total, file) => total + file.size, 0) } : undefined, [files, sections])
   const { note } = capacity(capture, canChooseBackupLocation() && libraryService.canStageRestore())
@@ -349,6 +356,6 @@ export function LibraryBackup({ files, sections }: { files?: LibraryEntry[], sec
       <Archive aria-hidden="true" />备份与恢复
     </button>
     {!open && note && <p className="library-note">{note}</p>}
-    {open && <BackupDialog capture={capture} onClose={() => { setOpen(false); trigger.current?.focus() }} />}
+    {open && <BackupDialog {...trash} capture={capture} onClose={() => { setOpen(false); trigger.current?.focus() }} />}
   </>
 }

@@ -214,7 +214,7 @@ test('超限、坏格式、不支持、原件完整性失败各有回退；延�
   const office=input('图表.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document','metadata-only')
   const tooBig=input('大文本.txt','text/plain',Buffer.alloc(2*1024*1024+1,65))
   const bad=input('半个.json','application/json','{"甲":')
-  const files=[office,tooBig,bad,input('坏图.png','image/png','ordinary text'),input('坏文件.pdf','application/pdf','ordinary text'),input('坏音频.mp3','audio/mpeg','ordinary text'),input('坏编码.txt','text/plain',[0xff,0x82,0xff]),input('切换甲.txt','text/plain','旧件即将关闭'),input('切换乙.txt','text/plain','仅显示当前文件')]
+  const files=[office,tooBig,bad,input('坏图.png','image/png','non-image text'),input('坏文件.pdf','application/pdf','non-PDF text'),input('坏音频.mp3','audio/mpeg','non-audio text'),input('坏编码.txt','text/plain',[0xff,0x82,0xff]),input('切换甲.txt','text/plain','旧件即将关闭'),input('切换乙.txt','text/plain','仅显示当前文件')]
   await upload(page,...files)
   for(const [file,reason] of [[office,/不支持预览/],[tooBig,/预览上限/],[files[3],/图片头损坏|图片无法解码/],[files[4],/无法解析 PDF|PDF 页面无法渲染/],[files[5],/媒体文件头/],[files[6],/编码/]]){
     const d=await open(page,file.name);await d.getByRole('status').filter({hasText:reason}).first().waitFor()

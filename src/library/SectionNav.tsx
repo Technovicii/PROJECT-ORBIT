@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { FolderPlus } from 'lucide-react'
+import { FolderPlus, HardDrive, Trash2 } from 'lucide-react'
 import { libraryService, storageMessage, type LibrarySection } from './libraryService'
 
 type Scope = string | null | undefined
@@ -8,10 +8,13 @@ type Props = {
   sections: LibrarySection[]
   scope: Scope
   counts: ReadonlyMap<Scope, number>
+  view: 'files' | 'storage' | 'trash'
+  trashCount: number
+  manage: (view: 'storage' | 'trash') => void
   onSelect: (value: Scope) => void
 }
 
-export function SectionNav({ sections, scope, counts, onSelect }: Props) {
+export function SectionNav({ sections, scope, counts, onSelect, view, trashCount, manage }: Props) {
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
@@ -49,7 +52,7 @@ export function SectionNav({ sections, scope, counts, onSelect }: Props) {
   function sectionButton(id: Scope, label: string) {
     return (
       <button key={id ?? (id === null ? 'view-unfiled' : 'view-all')} type="button"
-        aria-label={label} aria-pressed={scope === id} className="library-section-button" onClick={() => onSelect(id)}>
+        aria-label={label} aria-pressed={view === 'files' && scope === id} className="library-section-button" onClick={() => onSelect(id)}>
         <span><bdi>{label}</bdi></span><small aria-hidden="true">{counts.get(id) ?? 0}</small>
       </button>
     )
@@ -79,6 +82,12 @@ export function SectionNav({ sections, scope, counts, onSelect }: Props) {
         {sectionButton(undefined, '全部资料')}
         {sectionButton(null, '未分类')}
         {sections.map(section => sectionButton(section.id, section.name))}
+      </nav>
+      <nav aria-label="资料库管理" className="storage-nav">
+        <button className="library-section-button" aria-label="存储管理" aria-pressed={view === 'storage'} onClick={()=>manage('storage')}>
+          <span><HardDrive aria-hidden="true"/>存储管理</span></button>
+        <button className="library-section-button" aria-label="回收站" aria-pressed={view === 'trash'} onClick={()=>manage('trash')}>
+          <span><Trash2 aria-hidden="true"/>回收站</span><small aria-hidden="true">{trashCount}</small></button>
       </nav>
     </div>
   )

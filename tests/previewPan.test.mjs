@@ -58,7 +58,7 @@ async function setup(page) {
     return c.toDataURL('image/' + format, .95).split(',')[1]
   }))
   const files = [['四角图.png', Buffer.from(png, 'base64')], ['四角图.pdf', portraitPdf(Buffer.from(jpg, 'base64'))]]
-  const filler = Array.from({ length: 14 }, (_, i) => ['四角说明' + i + '.txt', 'sample'])
+  const filler = Array.from({ length: 14 }, (_, i) => ['四角说明' + i + '.txt', 'sample ' + i])
   const archive = await zipFixture([...filler, ...files])
   const types = { png: 'image/png', pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain' }
   const inputs = [...files, ['四角图.zip', archive], ...filler].map(([name, data]) => ({

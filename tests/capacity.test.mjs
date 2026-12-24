@@ -129,8 +129,8 @@ test('真实持久配置：混合原件完整流式导出，Python 逐字节核�
   const zip=JSON.parse((await py('inspect',temp.path,file)).stdout)
   if (mib===160) assert.ok(zip.archiveBytes>135*MiB, 'The dense corpus must exceed V1 physical ZIP size')
   const displayed=await s.locator('dl[aria-label="导出统计"] dd').allTextContents()
-  assert.deepEqual(displayed,[logicalBytes,storedBytes,zip.archiveBytes].map(b=>b.toLocaleString('zh-CN')+' 字节')
-    .concat(zip.deflate+' 份 DEFLATE，'+zip.store+' 份 STORE'))
+  assert.deepEqual(displayed,[logicalBytes,storedBytes].map(b=>b.toLocaleString('zh-CN')+' 字节')
+    .concat([model.files.length+' 份','0 份（0 B）',zip.archiveBytes.toLocaleString('zh-CN')+' 字节',zip.deflate+' 份 DEFLATE，'+zip.store+' 份 STORE']))
   console.info('CAPACITY independent ZIP verified',JSON.stringify(zip))
   assert.deepEqual(await counts(src.page),[2,17,17]); await src.context.close()
   if (mib>128) {
@@ -165,7 +165,8 @@ test('真实持久配置：混合原件完整流式导出，Python 逐字节核�
   const list=dst.page.getByRole('list',{name:'已保存文件'})
   for (const [i,{entry}] of model.files.entries()) {
     const actual=await dst.page.evaluate(id=>backupQA.row('entries',id),entry.id)
-    const {storage,...meta}=actual
+    const {storage,payloadRevision,...meta}=actual
+    assert.match(payloadRevision,/^[0-9a-f]{32}$/)
     assert.deepEqual(meta,entry)
     await list.getByRole('button').filter({hasText:entry.displayName}).click()
     const details=dst.page.getByRole('dialog',{name:'文件详情'})

@@ -18,6 +18,9 @@ const sample = (name, content, mimeType = 'text/plain') => ({
 
 async function enterLibrary(page) {
   await page.goto(server.resolvedUrls.local[0])
+  // A slow headless host may need longer to cold-parse the built application than
+  // the subsequent interactive assertions allow. Wait for the actual dashboard, not a sleep.
+  await page.locator('.module-card[data-module="knowledge"]').waitFor({ timeout: 45_000 })
   await page.locator('.module-card[data-module="knowledge"]').click()
   await page.getByRole('button', { name: '添加资料' }).waitFor()
 }
@@ -117,7 +120,7 @@ async function verifyDownload(page, name, bytes) {
   await download.delete()
 }
 
-test('窄屏列表、详情、下载、取消和确认删除', async () => {
+test('窄屏列表、详情、下载、软删除及撤销', async () => {
   await page.setViewportSize({ width: 320, height: 640 })
   await enterLibrary(page)
   const name = '测试' + 'x'.repeat(80) + '.txt'
@@ -132,27 +135,28 @@ test('窄屏列表、详情、下载、取消和确认删除', async () => {
     return el.scrollWidth <= el.clientWidth
   })))
   await verifyDownload(page, name, file.buffer)
-  await details.getByRole('button', { name: '删除' }).click()
-  await page.getByRole('button', { name: '取消' }).click()
-  await details.getByRole('button', { name: '删除' }).click()
-  await page.getByRole('button', { name: '确认删除' }).click()
+  await details.getByRole('button', { name: '移入回收站', exact: true }).click()
   await row.waitFor({ state: 'detached' })
   const result = await records(page)
-  assert.ok(!result.names.includes(name))
+  assert.ok(result.names.includes(name), 'soft deletion retains catalog and payload')
   assert.deepEqual(result.keys, result.ids)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await row.waitFor()
+  assert.deepEqual(await records(page), result)
 })
 
-test('相同文件重复导入、同名不同内容均可独立取回', async () => {
+test('同批重复仅跳过原件，同名不同内容仍独立取回', async () => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await enterLibrary(page)
   const name = '同名.txt'
   const files = ['AAA', 'BBB', 'AAA'].map(text => sample(name, text))
   await saveFiles(page, files)
-  await page.getByText('已保存 3 份资料').waitFor()
   const rows = page.getByRole('list', { name: '已保存文件' }).locator('button.library-row').filter({ hasText: name })
-  await rows.nth(2).waitFor()
-  assert.equal(new Set(await rows.allTextContents()).size, 3)
-  for (const [index, file] of files.reverse().entries()) {
+  await rows.nth(1).waitFor()
+  await page.getByText(/已存在\s*1/).first().waitFor()
+  assert.equal(await rows.count(), 2)
+  assert.equal((await records(page)).names.filter(n => n === name).length, 2)
+  for (const [index, file] of files.slice(0, 2).reverse().entries()) {
     await rows.nth(index).click()
     await verifyDownload(page, name, file.buffer)
     await page.keyboard.press('Escape')
@@ -249,29 +253,27 @@ test('只在下载时读取原件，删除失败保留副本，重试后源文�
         return original.apply(this, args)
       }
     }
-    const remove = IDBObjectStore.prototype.delete
-    IDBObjectStore.prototype.delete = function (...args) {
-      if (this.name === 'originals') {
-        IDBObjectStore.prototype.delete = remove
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'entries' && args[0].deletedAt !== undefined) {
+        IDBObjectStore.prototype.put = put
         throw new DOMException('', 'AbortError')
       }
-      return remove.apply(this, args)
+      return put.apply(this, args)
     }
   })
   await enterLibrary(tab)
   await tab.getByRole('list', { name: '已保存文件' }).getByText(name).click()
   assert.equal(await tab.evaluate(() => window.originalReads), 0)
-  const confirm = tab.getByRole('button', { name: '确认删除' })
-  await tab.getByRole('button', { name: '删除', exact: true }).click()
-  await confirm.click()
-  await tab.getByText(/未能删除/).waitFor()
-  await tab.getByRole('button', { name: '取消' }).click()
+  await tab.getByRole('button', { name: '移入回收站', exact: true }).click()
+  await tab.getByRole('alert').first().waitFor()
   await verifyDownload(tab, name, bytes)
   assert.equal(await tab.evaluate(() => window.originalReads), 1)
-  await tab.getByRole('button', { name: '删除', exact: true }).click()
-  await confirm.click()
-  await tab.getByText(/还没有文件/).waitFor()
-  assert.deepEqual(await records(tab), { keys: [], ids: [], names: [] })
+  await tab.getByRole('button', { name: '移入回收站', exact: true }).click()
+  await tab.getByText(/还没有文件/).first().waitFor()
+  const state = await records(tab)
+  assert.deepEqual(state.keys, state.ids)
+  assert.deepEqual(state.names, [name])
   assert.ok(bytes.equals(await readFile(path)))
 })
 

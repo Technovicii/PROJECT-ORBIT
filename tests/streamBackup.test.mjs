@@ -138,7 +138,15 @@ test('无 Web Locks、无系统另存为：本环境导出的小 V2 可在同能
   await destDialog.getByLabel('选择备份 ZIP').setInputFiles(await zip.path())
   await status(destDialog,/预检通过/);assert.deepEqual(await records(target.page),empty)
   await button(destDialog,'确认恢复').click();await status(destDialog,/恢复成功/)
-  assert.deepEqual(await records(target.page),expected)
+  const restored=await records(target.page)
+  // Local transaction generations are intentionally not serialised in V2. The new
+  // pair must get a new generation while the original ids, bytes and metadata match.
+  for(const [i,e] of restored.entries.entries()){
+    assert.match(e.payloadRevision,/^[a-f0-9]{32}$/)
+    assert.notEqual(e.payloadRevision,expected.entries[i].payloadRevision)
+  }
+  const compare=db=>({...db,entries:db.entries.map(({payloadRevision,...logical})=>logical)})
+  assert.deepEqual(compare(restored),compare(expected))
 })
 
 test('第 2 件暂存或第 2 件正式写入模拟配额失败：正式库仍空，暂存可完整清理并重试',async t=>{

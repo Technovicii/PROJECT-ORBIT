@@ -49,7 +49,7 @@ test('自动编码、收益双阈值、稳定摘要与身份：刷新后取回�
   const cases = [
     [high, 'gzip'],
     [entropy, 'raw'],
-    [high, 'gzip'],
+    [Buffer.concat([high, Buffer.from('second')]), 'gzip'],
     [Buffer.alloc(4095), 'raw'],
     [Buffer.alloc(4096), 'gzip'],
     [almostRaw, 'raw'],
@@ -102,12 +102,14 @@ test('压缩器缺失、抛错及候选解码不一致只回退已验证的 raw�
   const { page } = await profile(t)
   const result = await page.evaluate(async () => {
     const { service, rawRecords } = backupQA
+    let generation = 0
     const file = () =>
-      new File(['ORBIT_PRIVATE_FIXTURE'.repeat(1000)], 'ORBIT_PRIVATE_FIXTURE.txt', { type: 'text/plain' })
+      new File(['ORBIT_PRIVATE_FIXTURE'.repeat(1000) + String(generation)], 'ORBIT_PRIVATE_FIXTURE.txt', { type: 'text/plain' })
     const originalCS = window.CompressionStream,
       originalDS = window.DecompressionStream
     const fallbacks = []
     for (const mode of ['unsupported', 'throws', 'mismatch']) {
+      generation++ // separate content; exercise all codec paths, not a prior duplicate
       let exercised = false
       if (mode === 'unsupported') window.CompressionStream = undefined
       if (mode === 'throws')
@@ -156,6 +158,7 @@ test('压缩器缺失、抛错及候选解码不一致只回退已验证的 raw�
       'cancel-compress',
       'cancel-between-writes-and-commit',
     ]) {
+      generation++
       const source = file(),
         controller = new AbortController()
       const digest = SubtleCrypto.prototype.digest
@@ -210,7 +213,7 @@ test('压缩器缺失、抛错及候选解码不一致只回退已验证的 raw�
   for (const [mode, used, codec, sha, ok] of result.fallbacks)
     assert.deepEqual(
       [used, codec, sha, ok],
-      [true, 'raw', hash(Buffer.from('ORBIT_PRIVATE_FIXTURE'.repeat(1000))), true],
+      [true, 'raw', hash(Buffer.from('ORBIT_PRIVATE_FIXTURE'.repeat(1000) + String(['unsupported', 'throws', 'mismatch'].indexOf(mode) + 1))), true],
       mode,
     )
   for (const { mode, exercised, rejected, unchanged } of result.failures)
@@ -299,7 +302,10 @@ test('读取、实际下载按钮和备份一律拒绝损坏；不交付文件�
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
     assert.deepEqual(await records(page), before, mode)
     assert.equal(downloads, 0, mode)
-    await page.evaluate((id) => backupQA.service.remove(id), e.id) // isolated synthetic case cleanup
+    await page.evaluate(async id => { // raw cleanup of deliberately corrupt synthetic fixture, not application behavior
+      await backupQA.mutateStore('entries', 'delete', id)
+      await backupQA.mutateStore('originals', 'delete', id)
+    }, e.id)
   }
 })
 

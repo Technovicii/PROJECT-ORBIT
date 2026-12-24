@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Download, Eye, Pencil, Trash2, X } from 'lucide-react'
 import { libraryService, storageMessage, type LibraryEntry, type LibrarySection } from './libraryService'
 
-type Props = { entry: LibraryEntry, sections: LibrarySection[], focusPreview: boolean, onPreview: () => void, onClose: () => void }
+type Props = { entry: LibraryEntry, sections: LibrarySection[], focusPreview: boolean, onPreview: () => void, onClose: () => void, onMove: (entry:LibraryEntry) => Promise<void> }
 
 const bytes = (size: number) => `${size.toLocaleString('zh-CN')} 字节`
 
@@ -27,10 +27,10 @@ function StorageDetails({ entry }: { entry: LibraryEntry }) {
   </>
 }
 
-export function FileDetails({ entry, sections, focusPreview, onPreview, onClose }: Props) {
+export function FileDetails({ entry, sections, focusPreview, onPreview, onClose, onMove }: Props) {
   const previewButton = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
-  const [mode, setMode] = useState<'view' | 'edit' | 'confirm'>('view')
+  const [mode, setMode] = useState<'view' | 'edit'>('view')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -101,10 +101,10 @@ export function FileDetails({ entry, sections, focusPreview, onPreview, onClose 
     setBusy(true)
     setError('')
     try {
-      await libraryService.remove(entry.id)
+      await onMove(entry)
       onClose()
     } catch (reason) {
-      setError(`未能删除。${storageMessage(reason)}`)
+      setError(`未能移入回收站。${storageMessage(reason)}`)
       setBusy(false)
     }
   }
@@ -113,7 +113,7 @@ export function FileDetails({ entry, sections, focusPreview, onPreview, onClose 
     <dialog ref={dialog} className="library-details" aria-labelledby="details-heading"
       onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
       <div className="library-toolbar">
-        <h2 id="details-heading">{mode === 'confirm' ? '删除这份资料？' : '文件详情'}</h2>
+        <h2 id="details-heading">文件详情</h2>
         <button className="icon-button" disabled={busy} onClick={onClose} aria-label="关闭详情"><X /></button>
       </div>
       {mode === 'edit' ? (
@@ -147,26 +147,17 @@ export function FileDetails({ entry, sections, focusPreview, onPreview, onClose 
             <dt>导入时间</dt><dd>{new Date(entry.importedAt).toLocaleString('zh-CN')}</dd>
             <dt>资料编号</dt><dd>{entry.id}</dd>
           </dl>
-          {mode === 'view' && <p className="library-note storage-note">
+          <p className="library-note storage-note">
             载荷是库内文件数据，不含数据库开销，不代表实际磁盘占用。详情显示保存时的记录；SHA-256 不是加密或签名。
-          </p>}
-          {mode === 'confirm' && <p>将永久删除资料库中的这份副本，电脑上的源文件不受影响。</p>}
+          </p>
+
           {notice && <p role="status">{notice}</p>}
           {error && <p role="alert">{error}</p>}
           <div className="library-buttons">
-            {mode === 'confirm' ? (
-              <>
-                <button className="library-action" disabled={busy} onClick={() => switchMode('view')}>取消</button>
-                <button className="library-action danger" disabled={busy} onClick={remove}>确认删除</button>
-              </>
-            ) : (
-              <>
-                <button className="library-action danger" disabled={busy} onClick={() => switchMode('confirm')}><Trash2 />删除</button>
-                <button className="library-action" disabled={busy} onClick={() => switchMode('edit')}><Pencil />编辑资料</button>
-                <button className="library-action" ref={previewButton} disabled={busy} onClick={onPreview} aria-haspopup="dialog"><Eye />预览</button>
-                <button className="library-action solid" disabled={busy} onClick={download}><Download />下载原件</button>
-              </>
-            )}
+            <button className="library-action" disabled={busy} onClick={remove}><Trash2 />移入回收站</button>
+            <button className="library-action" disabled={busy} onClick={() => switchMode('edit')}><Pencil />编辑资料</button>
+            <button className="library-action" ref={previewButton} disabled={busy} onClick={onPreview} aria-haspopup="dialog"><Eye />预览</button>
+            <button className="library-action solid" disabled={busy} onClick={download}><Download />下载原件</button>
           </div>
         </>
       )}

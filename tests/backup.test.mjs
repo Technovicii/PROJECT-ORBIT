@@ -7,6 +7,9 @@ import { duplicatePath, fixture, fixtureId, fixturePath, inconsistentSize, manif
 
 import { enter, origin, profile } from './browserProfile.mjs'
 
+// Rehydration creates a new concurrency generation for the same logical bytes.
+const comparable = db => ({ ...db, entries: db.entries.map(({ payloadRevision, ...e }) => e),
+  originals: db.originals.map(({ payloadRevision, ...r }) => r) })
 const empty = { entries: [], sections: [], originals: [] }
 async function openDialog(page) {
   await page.getByRole('button', { name: '备份与恢复' }).click()
@@ -66,7 +69,7 @@ test('离线下载 → 清除源站数据 → 独立空配置预检、取消、�
   await button(restore, '关闭').click()
   await dest.getByRole('button', { name: '备份与恢复' }).and(dest.locator(':focus')).waitFor()
   await enter(dest)
-  assert.deepEqual(await records(dest), before)
+  assert.deepEqual(comparable(await records(dest)), comparable(before))
   const rows = dest.getByRole('list', { name: '已保存文件' }).locator('button.library-row')
   await rows.filter({ hasText: '虚构显示名' }).click()
   const retrieved = dest.waitForEvent('download')
@@ -165,7 +168,9 @@ test('恢复事务中途容量错误、IDB 中断或主动取消：三表全部�
     await seed()
     const before = await rawRecords()
     const data = await decodeBackup(await encodeBackup(await service.backupSnapshot()))
-    for (const file of data.files) await service.remove(file.entry.id)
+    const tokens = []
+    for (const file of data.files) tokens.push(await service.moveToTrash(file.entry.id))
+    await service.purgeTrash(tokens, 'all')
     for (const section of data.sections) await mutateStore('sections', 'delete', section.id)
     const failures = []
     for (const mode of ['quota', 'idb-abort', 'cancel']) {
@@ -195,7 +200,7 @@ test('恢复事务中途容量错误、IDB 中断或主动取消：三表全部�
     return { before, failures, after: await rawRecords() }
   })
   assert.deepEqual(result.failures, Array(3).fill({ exercised: true, rejected: true, state: empty }))
-  assert.deepEqual(result.after, result.before)
+  assert.deepEqual(comparable(result.after), comparable(result.before))
 })
 
 test('另一窗口在导出过程中移除资料：ZIP 内是完整一致的快照', async t => {
@@ -208,7 +213,7 @@ test('另一窗口在导出过程中移除资料：ZIP 内是完整一致的快�
   await writer.evaluate(({ channel, entry }) => {
     const pipe = new BroadcastChannel(channel)
     window.writerDone = new Promise((resolve, reject) => {
-      pipe.onmessage = () => { pipe.close(); backupQA.service.remove(entry).then(resolve, reject) }
+      pipe.onmessage = () => { pipe.close(); backupQA.service.moveToTrash(entry).then(token => backupQA.service.purgeTrash([token], 'selected')).then(resolve, reject) }
     })
   }, { channel, entry: original.entries[1].id })
   const extracted = await page.evaluate(async channel => {
