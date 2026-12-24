@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarDays } from 'lucide-react'
+import { LibraryPage } from '../library/LibraryPage'
 import { library, pageLabel, workspace, tools, type Module, type Navigate, type Page } from '../navigation'
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
@@ -93,7 +94,7 @@ function WorkspaceArt({ id }: { id: typeof workspace[number]['id'] }) {
   )
 }
 
-function LibraryEmptyState() {
+function Library() {
   useEffect(() => {
     const previousTitle = document.title
     document.title = `${pageLabel(library)} · PROJECT ORBIT`
@@ -101,12 +102,9 @@ function LibraryEmptyState() {
   }, [])
 
   return (
-    <section className="placeholder library-empty" data-module={library.id} aria-labelledby="library-heading">
+    <LibraryPage>
       <WorkspaceArt id={library.id} />
-      <h2 id="library-heading">{library.title}</h2>
-      <p>这里将用于{library.description}。<br />按类别整理课程讲义、校务通知、成绩单和证书。</p>
-      <span className="status">归档与查找功能规划中</span>
-    </section>
+    </LibraryPage>
   )
 }
 
@@ -122,7 +120,7 @@ function Placeholder({ page }: { page: Module }) {
 }
 
 export function PageContent({ page, onNavigate }: { page: Page, onNavigate: Navigate }) {
-  if (page.id === library.id) return <LibraryEmptyState />
+  if (page.id === library.id) return <Library />
   if (page.id !== 'dashboard') return <Placeholder page={page} />
 
   return (

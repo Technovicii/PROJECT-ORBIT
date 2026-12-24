@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "test": "npm run build && node --test tests/filePolicy.test.mjs tests/library.test.mjs",
     "lint": "oxlint src vite.config.ts",
     "preview": "vite preview"
   },
   "dependencies": {
+    "dexie": "^4.4.7",
     "lucide-react": "^1.95.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -20,6 +22,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "oxlint": "^1.98.0",
+    "playwright-core": "^1.66.1",
     "typescript": "~7.1.2",
     "vite": "^8.4.5"
   }
