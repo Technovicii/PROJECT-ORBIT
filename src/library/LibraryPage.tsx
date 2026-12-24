@@ -6,6 +6,7 @@ import { filterLibraryEntries, libraryService, storageMessage, type LibraryEntry
 import { LibraryBackup } from './LibraryBackup'
 import { LibraryImport } from './LibraryImport'
 import { FileDetails } from './FileDetails'
+import { FilePreviewDialog } from './preview/FilePreviewDialog'
 import { SectionNav } from './SectionNav'
 import './library.css'
 
@@ -17,6 +18,7 @@ export function LibraryPage({ children }: { children: ReactNode }) {
   const [sections, setSections] = useState<LibrarySection[]>()
   const [scope, setScope] = useState<Scope>()
   const [query, setQuery] = useState('')
+  const [preview, setPreview] = useState<string>()
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -37,6 +39,7 @@ export function LibraryPage({ children }: { children: ReactNode }) {
   const visible = useMemo(() => filterLibraryEntries(files ?? [], scope, query), [files, scope, query])
   const scopeName = scope === undefined ? '全部资料' : scope === null ? '未分类' : sectionNames.get(scope) ?? '当前板块'
   const entry = files?.find(file => file.id === selected)
+  const previewEntry = files?.find(file => file.id === preview)
   const filtered = scope !== undefined || !!query
 
   function resetFilters() {
@@ -83,7 +86,7 @@ export function LibraryPage({ children }: { children: ReactNode }) {
                   const Icon = file.type.startsWith('image/') ? FileImage : FileText
                   const section = file.sectionId ? sectionNames.get(file.sectionId) ?? '未知板块' : '未分类'
                   return (
-                    <li key={file.id}>
+                    <li className="library-file-row" key={file.id}>
                       <button className="library-row" onClick={() => setSelected(file.id)} aria-haspopup="dialog">
                         <span className="module-icon"><Icon aria-hidden="true" /></span>
                         <span className="library-name">
@@ -95,6 +98,8 @@ export function LibraryPage({ children }: { children: ReactNode }) {
                         <time dateTime={new Date(file.importedAt).toISOString()}>{date.format(file.importedAt)}</time>
                         <ChevronRight aria-hidden="true" />
                       </button>
+                      <button type="button" className="library-row-preview" aria-haspopup="dialog"
+                        aria-label={`预览：${file.displayName}`} onClick={() => setPreview(file.id)}>预览</button>
                     </li>
                   )
                 })}
@@ -111,7 +116,9 @@ export function LibraryPage({ children }: { children: ReactNode }) {
           </section>
         </div>
       )}
-      {entry && sections && <FileDetails key={entry.id} entry={entry} sections={sections} onClose={() => setSelected(undefined)} />}
+      {entry && sections && <FileDetails key={entry.id} entry={entry} sections={sections} onPreview={() => setPreview(entry.id)} onClose={() => setSelected(undefined)} />}
+      {previewEntry && <FilePreviewDialog key={JSON.stringify([previewEntry.id, previewEntry.name, previewEntry.type, previewEntry.size, previewEntry.storage?.sha256])}
+        entry={previewEntry} onClose={() => setPreview(undefined)} />}
     </section>
   )
 }

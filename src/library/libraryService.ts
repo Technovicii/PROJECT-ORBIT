@@ -186,10 +186,21 @@ function checkedRecord(entry: LibraryEntry, record: StoredOriginal | undefined):
   return record
 }
 
-async function readOriginal(entry: LibraryEntry, options: BackupOptions = {}) {
+async function readOriginal(entry: Pick<LibraryEntry, 'id' | 'type' | 'size' | 'name'>, options: BackupOptions = {}, previewLimit?: number) {
   // A stale view is not the source of truth. Capture the current pair together, then verify outside IDB.
   const { current, record } = await storageTransaction('r', [entries, originals], options.signal, async () => {
-    const [current, original] = await Promise.all([entries.get(entry.id), originals.get(entry.id)])
+    const catalog = entries.get(entry.id)
+    // Ordinary downloads still fetch both records in parallel. For previews, gate
+    // even the payload lookup on the live catalog, before decoding or creating a URL.
+    const payload = previewLimit === undefined ? originals.get(entry.id) : catalog.then(live => {
+      if (!live) invalidCatalog()
+      if (!Number.isSafeInteger(live.size) || live.size <= 0 || live.size > previewLimit
+        || live.size !== entry.size || live.name !== entry.name || live.type !== entry.type) {
+        throw new CatalogInputError('资料信息已变化或超过预览限制；请重新打开文件。')
+      }
+      return originals.get(entry.id)
+    })
+    const [current, original] = await Promise.all([catalog, payload])
     if (!current) invalidCatalog()
     return { current, record: checkedRecord(current, original) }
   })

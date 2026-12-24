@@ -149,7 +149,7 @@ test('相同文件重复导入、同名不同内容均可独立取回', async ()
   const files = ['AAA', 'BBB', 'AAA'].map(text => sample(name, text))
   await saveFiles(page, files)
   await page.getByText('已保存 3 份资料').waitFor()
-  const rows = page.getByRole('list', { name: '已保存文件' }).getByRole('button').filter({ hasText: name })
+  const rows = page.getByRole('list', { name: '已保存文件' }).locator('button.library-row').filter({ hasText: name })
   await rows.nth(2).waitFor()
   assert.equal(new Set(await rows.allTextContents()).size, 3)
   for (const [index, file] of files.reverse().entries()) {
@@ -341,7 +341,7 @@ for (const [layout, width] of [['桌面', 1280], ['手机', 375]]) {
 // 分类功能使用各自独立的浏览器上下文，不污染原件导入/取回的回归用例。
 const sectionButton = (tab, name) => tab.getByRole('navigation', { name: '资料板块' })
   .getByRole('button', { name, exact: true })
-const results = tab => tab.getByRole('list', { name: '已保存文件' }).getByRole('button')
+const results = tab => tab.getByRole('list', { name: '已保存文件' }).locator('button.library-row')
 const details = tab => tab.getByRole('dialog', { name: '文件详情' })
 const search = tab => tab.getByRole('searchbox', { name: '搜索资料' })
 const resetFilters = tab => tab.getByRole('button', { name: '清除筛选', exact: true })

@@ -13,6 +13,7 @@ V0.0.3 使用 React、TypeScript 和 Vite。个人资料库已有独立的本地
 | Dexie.js | 封装 IndexedDB 的查询、事务和版本升级操作 |
 | Git + GitHub | 管理变更历史和远程仓库 |
 | @zip.js/zip.js 2.28.1 | 本地标准 ZIP32 读写 |
+| pdfjs-dist 6.5.438 | 本地 PDF 按页渲染，锁定阅读 API、模块 worker 及资源版本 |
 | @noble/hashes 2.5.1 | 已获所有者批准、固定版本的归档层增量 SHA-256（MIT，零运行时转依赖） |
 
 ## Library 本地文件与资料目录（Issue #3、#4）
@@ -27,8 +28,12 @@ V0.0.3 使用 React、TypeScript 和 Vite。个人资料库已有独立的本地
 
 - `importFile` 逐份读取独立副本，每份文件的两个写入在同一事务内完成。只在事务成功后报告保存成功。空间不足或中断时回滚该份文件，成功项不随重试重复导入。同名文件不覆盖。
 - `remove` 仅在用户确认后按编号对两张表执行事务删除。应用不保存桌面路径，不修改电脑上的文件，不向外部服务发送文件名或内容。
-- [文件校验](../src/library/filePolicy.ts) 检查扩展名、浏览器提供的 MIME 与大小，不解析正文。支持 PDF、PNG、JPG/JPEG、GIF、WebP、BMP、AVIF、HEIC、DOC/DOCX、XLS/XLSX、PPT/PPTX、TXT、MD、CSV 和 ZIP。MIME 缺失时按扩展名补充，允许通用二进制类型。
+- [文件校验](../src/library/filePolicy.ts) 检查扩展名、浏览器提供的 MIME 与大小，不解析正文。支持 PDF、PNG、JPG/JPEG、GIF、WebP、BMP、AVIF、HEIC、DOC/DOCX、XLS/XLSX、PPT/PPTX、TXT、MD、CSV、JSON、白名单代码文件、MP3、WAV、MP4、WebM 和 ZIP。MIME 缺失时按扩展名补充，允许通用二进制类型。
 - 单文件范围为 1 字节至 100 MiB。导入时在内存中读取整份文件，批量操作顺序执行。设备内存和浏览器配额可能使更小文件也无法保存。本地存储会受到站点清理和浏览器回收策略影响，须保留独立原件。
+
+### 本地只读预览（Issue #15）
+
+由列表或详情进入，先按元数据检查预览预算，再经 `readOriginal` 获取逻辑原件；ZIP 目录与成员解析复用同一原件校验，不直接访问数据库载荷。格式分流和 PDF 延迟加载见[预览实现](../src/library/preview/FileRenderer.tsx)。未新增数据表、云端接口或持久派生数据。[预览说明](LIBRARY_PREVIEW.md)记录格式、硬上限、PDF 资源与许可；[验收记录](LIBRARY_PREVIEW_VALIDATION.md)单列实测范围。
 
 ### 板块与检索
 

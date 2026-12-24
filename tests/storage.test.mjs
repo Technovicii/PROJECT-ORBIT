@@ -11,7 +11,7 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const logicalKeys = ['id', 'name', 'displayName', 'type', 'size', 'importedAt', 'sectionId', 'tags']
 const logical = (e) => Object.fromEntries(logicalKeys.map((key) => [key, e[key]]))
 const records = (p) => p.evaluate(() => backupQA.rawRecords())
-const rows = (p) => p.getByRole('list', { name: '已保存文件' }).getByRole('button')
+const rows = (p) => p.getByRole('list', { name: '已保存文件' }).locator('button.library-row')
 const detail = (p) => p.getByRole('dialog', { name: '文件详情' })
 const arr = (b) => [...b]
 function noise(n) {
