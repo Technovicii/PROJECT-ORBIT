@@ -5,27 +5,85 @@
   color: var(--accent-text); background: var(--selected); font-size: 13px; font-weight: 600;
 }
 .library-row-preview:hover { background: var(--hover); }
-dialog.file-preview {
-  inset: 0; margin: auto; width: min(860px, 95vw); max-width: 95vw;
-  height: fit-content; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
-  padding: clamp(14px, 2.5vw, 26px); color: var(--text); background: var(--surface);
-  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--panel-shadow);
-  overflow-wrap: anywhere; text-align: start;
+.library-row-preview[aria-expanded=true] { outline: 2px solid var(--accent); }
+.library { container-type: inline-size; }
+main:has(.file-preview[open]) {
+  --panel-size: clamp(360px, var(--preview-width, 42vw), calc(100vw - var(--sidebar-width) - 390px));
+  margin-right: var(--panel-size);
+  overflow-anchor: none;
 }
-.preview-header, .preview-footer { display: flex; align-items: center; gap: 12px; }
-.preview-header { justify-content: space-between; }
-.preview-header h2, .preview-meta h3 { margin: 0; }
+dialog.file-preview {
+  position: fixed;
+  z-index: 2;
+  inset: var(--header-height) 0 0 auto;
+  width: var(--panel-size);
+  height: calc(100dvh - var(--header-height));
+  max-width: none;
+  padding: 18px 20px;
+  background: var(--surface);
+  border-left: 1px solid var(--edge);
+  box-shadow: var(--panel-shadow);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+dialog.file-preview[open] { display: flex; flex-direction: column; gap: 12px; }
+dialog.file-preview:modal { inset: 0; width: 100%; height: 100dvh; border: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.file-preview[open] { animation: preview-in var(--transition); }
+}
+@keyframes preview-in { from { transform: translateX(40px); opacity: 0; } }
+.preview-divider {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 10px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.preview-divider::after {
+  content: '';
+  position: absolute;
+  inset: 45% 4px;
+  background: var(--edge);
+  border-radius: 3px;
+}
+.preview-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+.preview-header, .preview-footer { display: flex; align-items: center; gap: 8px; }
+.preview-header div { margin-right: auto; }
+.preview-header h2, .preview-meta h3 { margin: 0; font-size: 17px; }
 .preview-kicker { color: var(--accent-text); font-size: 12px; }
-.preview-header .icon-button { flex: none; }
-.preview-meta { margin: 14px 0; }
+.preview-header .icon-button, .preview-footer button { flex: none; }
+.preview-meta { flex: none; max-height: 15dvh; overflow: auto; }
+.preview-meta h3 { font-size: 15px; }
 .preview-meta small, .preview-footer small { color: var(--muted); }
 .preview-surface {
-  padding: clamp(10px, 2vw, 18px); min-height: 5rem; max-height: 58dvh; overflow: auto;
-  border: 1px solid var(--edge); border-radius: var(--compact-radius); background: var(--banner);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--edge);
+  border-radius: var(--compact-radius);
+  background: var(--banner);
+  padding: 12px;
 }
-.preview-footer { margin-top: 14px; flex-wrap: wrap; }
+.preview-surface:has(.zoom-view) { padding: 0; overflow: hidden; }
+.preview-footer small { max-height: 10dvh; overflow: auto; }
 .file-preview [role=alert] { color: var(--rose); }
-@media (width < 480px) {
-  .library-row-preview { margin-right: 8px; padding-inline: 8px; }
-  .file-preview .preview-surface { max-height: 52dvh; }
+@container (width < 740px) {
+  .library .library-browser { grid-template-columns: minmax(0, 1fr); }
+  .library:has(.file-preview) .library-sections nav { display: flex; overflow-x: auto; gap: 6px; }
+  .library .library-section-button { flex: none; max-width: 100%; }
+  .library-row time, .library-row > .lucide { display: none; }
+  .library .library-row { padding: 12px; gap: 8px; }
+  .library-row-preview { margin-right: 10px; }
+}
+@media (width < 960px) {
+  main:has(.file-preview[open]) { margin-right: 0; }
+}
+@media (width < 480px), (height < 560px) {
+  dialog.file-preview[open] { padding: 8px; gap: 6px; }
+  .preview-kicker { display: none; }
+}
+@media (height < 500px) {
+  .preview-meta { max-height: 26px; }
+  .preview-footer button { min-height: 32px; padding-block: 4px; }
 }

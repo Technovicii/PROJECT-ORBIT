@@ -109,7 +109,7 @@ dialog {
 }
 
 dialog::backdrop { background: rgb(7 12 22 / 45%); }
-.shell:has(dialog[open]) main { overflow: hidden; }
+.shell:has(dialog:modal) main { overflow: hidden; }
 
 /* 顶部工具与外观菜单 */
 .topbar {

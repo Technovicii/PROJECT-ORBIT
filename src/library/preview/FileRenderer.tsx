@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { byteGuard, displayMime, previewKind } from './previewPolicy'
 import { checkImage } from './imageHeader'
 import { markdownBlocks } from './Markdown'
+import { ZoomView } from './ZoomView'
 import './renderer.css'
 const PdfPreview = lazy(() => import('./PdfPreview'))
 type Props = { blob: Blob; name: string; mime?: string }
@@ -70,7 +71,7 @@ function MediaPlayer({kind,name,url,onFailure}:{kind:'audio'|'video';name:string
   return kind==='video'?<video ref={attach} className="orb-preview-media" aria-label={name} controls playsInline preload="metadata"/>:<audio ref={attach} className="orb-preview-media" aria-label={name} controls preload="metadata"/>
 }
 function NativeView({blob,name,kind}:{blob:Blob;name:string;kind:'image'|'audio'|'video'}){
-  const [url,setUrl]=useState(''),[error,setError]=useState(''),[zoom,setZoom]=useState(0)
+  const [url,setUrl]=useState(''),[error,setError]=useState(''),[size,setSize]=useState<{width:number,height:number}>()
   const ownedUrl=useRef<string|undefined>(undefined)
   const releaseUrl=useCallback(()=>{const value=ownedUrl.current;if(value){ownedUrl.current=undefined;URL.revokeObjectURL(value)}},[])
   useEffect(()=>{let active=true
@@ -85,10 +86,12 @@ function NativeView({blob,name,kind}:{blob:Blob;name:string;kind:'image'|'audio'
   const failed=useCallback(()=>{releaseUrl();setError(kind==='image'?'图片无法解码，可能已损坏，请下载原件查看。':'媒体无法播放：编码不受此浏览器支持，或文件已损坏。可下载原件。')},[kind,releaseUrl])
   if(error)return <Message text={error}/>
   if(!url)return <Message text="正在读取预览…"/>
-  if(kind==='image')return <div><div className="orb-preview-controls"><button type="button" onClick={()=>setZoom(0)}>适应窗口</button>
-    <button type="button" aria-label="缩小图片" disabled={zoom===50} onClick={()=>setZoom(Math.max(50,(zoom||100)-25))}>缩小</button>
-    <button type="button" aria-label="放大图片" disabled={zoom===200} onClick={()=>setZoom(Math.min(200,(zoom||100)+25))}>放大</button><span>{zoom?zoom+'%':'适应'}</span></div>
-    <div className="orb-preview-image"><img alt={name} src={url} onError={failed} style={zoom?{width:zoom+'%',maxWidth:'none',maxHeight:'none'}:undefined}/></div></div>
+  if (kind === 'image') return (
+    <ZoomView kind="图片" size={size}>
+      {() => <img alt={name} src={url} onError={failed} draggable={false}
+        onLoad={({ currentTarget }) => setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })} />}
+    </ZoomView>
+  )
   return <MediaPlayer kind={kind} name={name} url={url} onFailure={failed}/>
 }
 

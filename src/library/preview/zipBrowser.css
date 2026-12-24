@@ -1,8 +1,13 @@
-.zip-browser { min-width: 0; overflow-wrap: anywhere; }
+.zip-browser { min-width: 0; height: 100%; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.zip-directory, .zip-content { flex: 1; overflow: auto; overscroll-behavior: contain; }
+.zip-content:has(.zoom-view) { overflow: hidden; }
+.zip-member-tools { display: flex; align-items: center; gap: 6px; padding: 6px; font-size: 13px; }
+.zip-member-tools button { flex: none; }
+.zip-member-tools .zip-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zip-browser h4 { margin: .75rem 0; }
-.zip-browser button { color: inherit; font: inherit; cursor: pointer; border: 1px solid currentColor; border-radius: .35rem; padding: .25rem .5rem; background: transparent; }
-.zip-browser button:disabled { opacity: .55; cursor: wait; }
-.zip-browser button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.zip-browser button:not(.orb-preview-controls button) { color: inherit; font: inherit; cursor: pointer; border: 1px solid currentColor; border-radius: .35rem; padding: .25rem .5rem; background: transparent; }
+.zip-browser button:not(.orb-preview-controls button):disabled { opacity: .55; cursor: wait; }
+.zip-browser button:not(.orb-preview-controls button):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .zip-entries { list-style: none; padding: 0; margin: .4rem 0; }
 .zip-entries .zip-entries { padding-inline-start: min(1rem, 2vw); border-inline-start: 1px solid currentColor; }
 .zip-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; padding: .35rem 0; }
