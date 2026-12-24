@@ -1,57 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtempDisposable, readdir, readFile } from 'node:fs/promises'
+import { mkdtempDisposable, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { after, before, test } from 'node:test'
-import { chromium } from 'playwright-core'
-import { build } from 'vite'
+import { join } from 'node:path'
+import { test } from 'node:test'
 import { duplicatePath, fixture, fixtureId, fixturePath, inconsistentSize, manifest } from './backupFixtures.mjs'
 
-const options = process.env.ORBIT_TEST_BROWSER_PATH
-  ? { executablePath: process.env.ORBIT_TEST_BROWSER_PATH } : { channel: 'msedge' }
-const origin = 'http://127.0.0.1:43217'
-const assets = new Map([['/', 'dist/index.html'], ['/orbit.svg', 'dist/orbit.svg']])
+import { enter, origin, profile } from './browserProfile.mjs'
+
 const empty = { entries: [], sections: [], originals: [] }
-let browser, helper
-before(async () => {
-  for (const file of await readdir('dist/assets')) assets.set('/assets/' + file, join('dist/assets', file))
-  // Build only the test helper in memory. UI tests still run the production dist.
-  const output = await build({ configFile: false, logLevel: 'error', build: {
-    write: false, lib: { entry: resolve('tests/backupHarness.mjs'), name: 'orbitBackupTests', formats: ['iife'] },
-  } })
-  helper = (Array.isArray(output) ? output[0] : output).output.find(item => item.type === 'chunk').code
-  browser = await chromium.launch(options)
-})
-after(async () => { await browser?.close() })
-
-async function profile(t, width = 1100) {
-  const context = await browser.newContext({ offline: true, serviceWorkers: 'block', viewport: { width, height: 800 } })
-  const unexpected = []
-  await context.route('**/*', route => {
-    const r = route.request(), u = new URL(r.url())
-    const path = u.origin === origin && !u.search && r.method() === 'GET' && assets.get(u.pathname)
-    if (path) return route.fulfill({ path })
-    unexpected.push(r.method() + ' ' + u.origin + ' ' + r.resourceType())
-    return route.abort()
-  })
-  t.after(async () => { await context.close(); assert.deepEqual(unexpected, [], 'No unapproved network requests') })
-  const tab = async () => {
-    const page = await context.newPage()
-    page.setDefaultTimeout(12000)
-    page.on('console', msg => { if (msg.text().includes('虚构同名') || msg.text().includes('example A')) unexpected.push('logged sample') })
-    await enter(page)
-    return page
-  }
-  return { context, tab, page: await tab() }
-}
-
-async function enter(page) {
-  await page.goto(origin)
-  await page.locator('.module-card[data-module="knowledge"]').click()
-  await page.getByRole('button', { name: '备份与恢复' }).waitFor()
-  await page.addScriptTag({ content: helper })
-  await page.evaluate(() => backupQA.service.backupSnapshot())
-}
 async function openDialog(page) {
   await page.getByRole('button', { name: '备份与恢复' }).click()
   return page.getByRole('dialog', { name: '备份与恢复' })
@@ -258,7 +214,7 @@ test('另一窗口在导出过程中移除资料：ZIP 内是完整一致的快�
   const extracted = await page.evaluate(async channel => {
     const { service, encodeBackup, decodeBackup } = backupQA, pipe = new BroadcastChannel(channel)
     const snapshot = await service.backupSnapshot({ onProgress(phase, done) {
-      if (phase === '读取原件' && done === 1) pipe.postMessage('remove')
+      if (phase === '固定原件快照' && done === 1) pipe.postMessage('remove')
     } })
     pipe.close()
     const data = await decodeBackup(await encodeBackup(snapshot))
@@ -267,7 +223,8 @@ test('另一窗口在导出过程中移除资料：ZIP 内是完整一致的快�
   }, channel)
   await writer.evaluate(() => writerDone)
   assert.equal((await records(writer)).entries.length, 2)
-  assert.deepEqual(extracted.entries, original.entries)
+  assert.deepEqual(extracted.entries, original.entries.map(({ id, name, displayName, type, size, importedAt, sectionId, tags }) =>
+    ({ id, name, displayName, type, size, importedAt, sectionId, tags }))) // V1 deliberately omits storage-only metadata.
   assert.deepEqual(extracted.bytes, original.originals.map(f => f.bytes))
   assert.deepEqual(extracted.sections, original.sections.map(({ id, name }) => ({ id, name })))
 })

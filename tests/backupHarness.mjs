@@ -26,8 +26,8 @@ async function rawRecords() {
     const tx = db.transaction(['sections', 'entries', 'originals'])
     const [sections, entries, originals] = await Promise.all(
       ['sections', 'entries', 'originals'].map(table => read(tx.objectStore(table).getAll())))
-    return { sections, entries, originals: await Promise.all(originals.map(async row => ({
-      id: row.id, type: row.data.type, bytes: Array.from(new Uint8Array(await row.data.arrayBuffer())),
+    return { sections, entries, originals: await Promise.all(originals.map(async ({ data, ...meta }) => ({
+      ...meta, type: data?.type, bytes: data ? Array.from(new Uint8Array(await data.arrayBuffer())) : null,
     }))) }
   } finally { db.close() }
 }
@@ -46,4 +46,18 @@ async function mutateStore(store, method, arg) {
   })
 }
 
-window.backupQA = { service, encodeBackup, decodeBackup, seed, rawRecords, mutateStore }
+// Read a single physical row, including its immutable Blob, for test-only corruption and baseline inspection.
+async function row(store, id) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('orbit.library')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const req = db.transaction(store).objectStore(store).get(id)
+      req.onsuccess = () => { db.close(); resolve(req.result) }
+      req.onerror = () => { db.close(); reject(req.error) }
+    }
+  })
+}
+
+window.backupQA = { row, service, encodeBackup, decodeBackup, seed, rawRecords, mutateStore }

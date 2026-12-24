@@ -74,6 +74,8 @@ dialog.library-details {
   width: min(460px, 92vw);
   height: fit-content;
   max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--card-inset);
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -85,6 +87,7 @@ dialog.library-details {
 .library-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 20px; }
 .library-details dt { color: var(--muted); }
 .library-details dd { margin: 0; }
+.storage-note { margin-top: 12px; line-height: 1.5; }
 .library-buttons { margin-top: 24px; justify-content: space-between; flex-wrap: wrap; }
 @media (width < 640px) {
   .library-import .library-toolbar { align-items: start; flex-direction: column; }

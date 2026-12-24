@@ -1,4 +1,4 @@
-export type LibraryEntry = {
+export type LogicalEntry = {
   id: string
   name: string // 原文件名；改显示名称不影响原件下载。
   displayName: string
@@ -7,6 +7,15 @@ export type LibraryEntry = {
   importedAt: number
   sectionId: string | null
   tags: string[]
+}
+
+// Only these logical fields may enter a V1 manifest. Storage summaries are IDB metadata.
+export function logicalEntry({ id, name, displayName, type, size, importedAt, sectionId, tags }: LogicalEntry): LogicalEntry {
+  return { id, name, displayName, type, size, importedAt, sectionId, tags: Array.isArray(tags) ? [...tags] : tags }
+}
+
+export type LibraryEntry = LogicalEntry & {
+  storage?: { codec: 'raw' | 'gzip', storedSize: number, sha256: string }
 }
 
 export type LibrarySection = { id: string, name: string }

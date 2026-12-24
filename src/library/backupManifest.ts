@@ -1,8 +1,8 @@
-import { catalogKey, DEFAULT_SECTIONS, type LibraryEntry, type LibrarySection } from './libraryCatalog'
+import { catalogKey, DEFAULT_SECTIONS, type LogicalEntry, type LibrarySection } from './libraryCatalog'
 import { inspectFile } from './filePolicy'
 import { BACKUP_LIMITS as L, requireBackup } from './backupTypes'
 
-export type ManifestFile = LibraryEntry & { path: string, sha256: string }
+export type ManifestFile = LogicalEntry & { path: string, sha256: string }
 export type BackupManifest = {
   formatVersion: 1, appVersion: string, exportedAt: string,
   sections: LibrarySection[], files: ManifestFile[],

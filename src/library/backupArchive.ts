@@ -2,6 +2,7 @@ import {
   BlobReader, BlobWriter, configure, Reader, ZipReader, ZipWriter, type FileEntry,
 } from '@zip.js/zip.js/lib/zip-core-custom.js'
 import { version } from '../../package.json'
+import { logicalEntry } from './libraryCatalog'
 import { validateManifest, type BackupManifest } from './backupManifest'
 import { BACKUP_LIMITS as L, BackupError, checkBackupAbort, requireBackup,
   type BackupOptions, type LibraryBackupData } from './backupTypes'
@@ -39,8 +40,9 @@ async function sha256(data: Blob, signal?: AbortSignal) {
 export function encodeBackup(snapshot: LibraryBackupData, options: BackupOptions = {}): Promise<Blob> {
   return guard(options, async () => {
     const manifest = validateManifest({
-      formatVersion: 1, appVersion: version, exportedAt: new Date().toISOString(), sections: snapshot.sections,
-      files: snapshot.files.map(({ entry }) => ({ ...entry, path: 'files/' + entry.id, sha256: '0'.repeat(64) })),
+      formatVersion: 1, appVersion: version, exportedAt: new Date().toISOString(),
+      sections: snapshot.sections.map(({ id, name }) => ({ id, name })),
+      files: snapshot.files.map(({ entry }) => ({ ...logicalEntry(entry), path: 'files/' + entry.id, sha256: '0'.repeat(64) })),
     })
     const sizeEstimate = JSON.stringify(manifest)
     requireBackup(sizeEstimate.length <= L.manifestBytes && utf8.encode(sizeEstimate).length <= L.manifestBytes,
@@ -54,9 +56,10 @@ export function encodeBackup(snapshot: LibraryBackupData, options: BackupOptions
     try {
       options.onProgress?.('校验并打包原件', 0, count)
       for (const [i, file] of manifest.files.entries()) {
-        const { data } = snapshot.files[i]
+        const { data, sha256: baseline } = snapshot.files[i]
         requireBackup(data instanceof Blob && data.size === file.size, '快照原件缺失或大小不符，未生成备份。')
         file.sha256 = await sha256(data, options.signal)
+        requireBackup(baseline === undefined || baseline === file.sha256, '原件 SHA-256 与已有基准不符，未生成备份。')
         await writer.add(file.path, new BlobReader(data), { signal: options.signal })
         options.onProgress?.('校验并打包原件', i + 1, count)
       }
@@ -187,7 +190,7 @@ export function decodeBackup(zip: Blob, options: BackupOptions = {}): Promise<Li
         const data = await extract(member, Math.min(entry.size, L.totalBytes - actual), entry.type, options)
         actual += data.size
         requireBackup(await sha256(data, options.signal) === expectedHash, '原件 SHA-256 不匹配，备份可能已损坏。')
-        files.push({ entry, data })
+        files.push({ entry, data, sha256: expectedHash })
         options.onProgress?.('验证并读取原件', files.length, manifest.files.length)
       }
       // Every byte before the central directory must belong to one known entry, never a hidden local record.

@@ -1,5 +1,5 @@
 import { maxFileMiB } from './filePolicy'
-import type { LibraryEntry, LibrarySection } from './libraryCatalog'
+import type { LogicalEntry, LibrarySection } from './libraryCatalog'
 
 const MiB = 1024 ** 2
 export const BACKUP_LIMITS = {
@@ -10,7 +10,7 @@ export const BACKUP_LIMITS = {
 /** Storage-neutral logical original, not a database row or an encoded storage blob. */
 export type LibraryBackupData = {
   sections: LibrarySection[]
-  files: { entry: LibraryEntry, data: Blob }[]
+  files: { entry: LogicalEntry, data: Blob, sha256?: string }[]
 }
 export type BackupOptions = {
   signal?: AbortSignal
