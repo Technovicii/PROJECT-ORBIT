@@ -51,7 +51,7 @@ export function LibraryPage({ children }: { children: ReactNode }) {
         <p className="library-note local-note">
           <HardDrive aria-hidden="true" />资料仅保存在当前浏览器。清除站点数据会丢失副本，请保留原件和独立备份。
         </p>
-        <LibraryBackup />
+        <LibraryBackup files={files} sections={sections?.length} />
       </div>
       {error ? (
         <div role="alert">

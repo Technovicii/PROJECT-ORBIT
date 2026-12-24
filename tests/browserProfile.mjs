@@ -33,12 +33,15 @@ after(async () => {
   await browser?.close()
 })
 
-export async function profile(t, width = 1100, enterApp = true) {
-  const context = await browser.newContext({
+export async function profile(t, width = 1100, enterApp = true, persistentRoot) {
+  const settings = {
     offline: true,
     serviceWorkers: 'block',
     viewport: { width, height: 800 },
-  })
+  }
+  const context = persistentRoot
+    ? await chromium.launchPersistentContext(persistentRoot, { ...options, ...settings })
+    : await browser.newContext(settings)
   const unexpected = []
   await context.route('**/*', (route) => {
     const r = route.request(),

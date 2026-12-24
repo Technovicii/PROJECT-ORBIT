@@ -1,8 +1,11 @@
 import Dexie, { liveQuery, type Table } from 'dexie'
 import { CodecError, decodeOriginal, inspectOriginal, prepareOriginal, type PayloadOriginal, type StoredOriginal } from './originalCodec'
 import { inspectFile } from './filePolicy'
-import { BACKUP_LIMITS, checkBackupAbort, type BackupOptions, type LibraryBackupData } from './backupTypes'
+import { BACKUP_LIMITS, STREAM_BACKUP_LIMITS, checkBackupAbort, type BackupOptions, type LibraryBackupData } from './backupTypes'
 import { catalogKey, DEFAULT_SECTIONS, logicalEntry, normalizeTags, type LibraryEntry, type LibrarySection } from './libraryCatalog'
+
+import { canStageRestore, cleanupRestoreStage, openStage, StageError } from './restoreStage'
+import type { StreamBackupSnapshot } from './streamBackup'
 
 export { DEFAULT_SECTIONS, filterLibraryEntries, type LibraryEntry, type LibrarySection } from './libraryCatalog'
 
@@ -59,7 +62,7 @@ const entries: Table<LibraryEntry, string> = db.table('entries')
 const originals: Table<StoredOriginal, string> = db.table('originals')
 
 export function storageMessage(error: unknown) {
-  if (error instanceof CatalogInputError || error instanceof CodecError) return error.message
+  if (error instanceof CatalogInputError || error instanceof CodecError || error instanceof StageError) return error.message
   switch (error instanceof Error ? error.name : '') {
     case 'QuotaExceededError':
       return '本地空间不足，请释放空间后重试。'
@@ -233,10 +236,10 @@ function checkCount(fileCount: number, sectionCount: number) {
   }
 }
 
-function addFileSize(totalBytes: number, size: number) {
+function addFileSize(totalBytes: number, size: number, maxTotal: number = BACKUP_LIMITS.totalBytes) {
   if (!Number.isSafeInteger(size) || size < 1) invalidCatalog()
-  if (size > BACKUP_LIMITS.fileBytes || totalBytes + size > BACKUP_LIMITS.totalBytes) {
-    throw new CatalogInputError('原件大小超过单文件或总备份容量上限。')
+  if (size > BACKUP_LIMITS.fileBytes || totalBytes + size > maxTotal) {
+    throw new CatalogInputError(`超过备份上限：单件 100 MiB、原件总量 ${maxTotal / 1024 ** 2} MiB。操作已停止，不会截断资料。`)
   }
   return totalBytes + size
 }
@@ -260,16 +263,16 @@ async function checkedEach<T>(table: Table<T, string>, expectedCount: number, ac
 }
 
 // 浏览器交给服务的是不可变 Blob；不在事务中解压、读取 ArrayBuffer 或计算摘要。
-async function backupSnapshot(options: BackupOptions = {}): Promise<LibraryBackupData> {
-  const captured = await storageTransaction('r', [sections, entries, originals], options.signal, async () => {
+async function captureBackup(maxTotal: number, options: BackupOptions): Promise<StreamBackupSnapshot> {
+  return storageTransaction('r', [sections, entries, originals], options.signal, async () => {
     const [fileCount, sectionCount, originalCount] = await Promise.all([entries.count(), sections.count(), originals.count()])
     checkCount(fileCount, sectionCount)
     if (originalCount !== fileCount) invalidCatalog()
 
     const capturedSections: LibrarySection[] = []
-    const files: { entry: LibraryEntry, record: StoredOriginal }[] = []
+    const files: StreamBackupSnapshot['files'] = []
     const sectionIds = new Set(DEFAULT_SECTIONS.map(section => section.id))
-    let metadataChars = 0, totalBytes = 0
+    let metadataChars = 0, totalBytes = 0, storedBytes = 0
     const boundMetadata = (length: number) => {
       // 字符数只是 JSON 字节数的保守下界；编码器还会检查实际 UTF-8 清单大小。
       metadataChars += length
@@ -287,7 +290,7 @@ async function backupSnapshot(options: BackupOptions = {}): Promise<LibraryBacku
     await checkedEach(entries, fileCount, entry => {
       checkBackupAbort(options.signal)
       if (entry.sectionId !== null && !sectionIds.has(entry.sectionId)) invalidCatalog()
-      totalBytes = addFileSize(totalBytes, entry.size)
+      totalBytes = addFileSize(totalBytes, entry.size, maxTotal)
       if (typeof entry.name !== 'string' || typeof entry.displayName !== 'string'
         || typeof entry.type !== 'string' || !Array.isArray(entry.tags)) invalidCatalog()
       boundMetadata(entry.name.length + entry.displayName.length + entry.type.length + entry.tags.length)
@@ -299,17 +302,34 @@ async function backupSnapshot(options: BackupOptions = {}): Promise<LibraryBacku
     })
     for (const entry of metadata) {
       checkBackupAbort(options.signal)
-      files.push({ entry, record: checkedRecord(entry, await originals.get(entry.id)) })
+      const record = checkedRecord(entry, await originals.get(entry.id))
+      // A structured-cloned IDB Blob is immutable. Pin its handle, not any expanded bytes; metadata and
+      // bytes still refer to the same snapshot if another tab removes/edits the live record afterwards.
+      const size = entry.size, type = entry.type
+      storedBytes += record.data.size
+      files.push({
+        entry: logicalEntry(entry), storedSize: record.data.size, sha256: entry.storage?.sha256,
+        read(readOptions: BackupOptions = options) {
+          return withCodecSlot(readOptions, () => decodeOriginal(record, size, type, readOptions))
+        },
+      })
       options.onProgress?.('固定原件快照', files.length, fileCount)
     }
     checkBackupAbort(options.signal)
-    return { sections: capturedSections, files }
+    return { sections: capturedSections, files, logicalBytes: totalBytes, storedBytes }
   })
-  // All immutable encoded blobs and matching metadata are now pinned, including records another tab deletes.
+}
+
+function streamingBackupSnapshot(options: BackupOptions = {}) {
+  return captureBackup(STREAM_BACKUP_LIMITS.totalBytes, options)
+}
+
+// Preserve the V1 logical snapshot API and its original, lower capacity limit.
+async function backupSnapshot(options: BackupOptions = {}): Promise<LibraryBackupData> {
+  const captured = await captureBackup(BACKUP_LIMITS.totalBytes, options)
   const snapshot: LibraryBackupData = { sections: captured.sections, files: [] }
-  for (const { entry, record } of captured.files) {
-    const data = await withCodecSlot(options, () => decodeOriginal(record, entry.size, entry.type, options))
-    snapshot.files.push({ entry: logicalEntry(entry), data, sha256: entry.storage?.sha256 })
+  for (const file of captured.files) {
+    snapshot.files.push({ entry: file.entry, data: await file.read(options), sha256: file.sha256 })
     options.onProgress?.('读取原件', snapshot.files.length, captured.files.length)
   }
   checkBackupAbort(options.signal)
@@ -373,7 +393,86 @@ async function restoreBackup(snapshot: LibraryBackupData, options: BackupOptions
   }) // 只在数据库确认提交后兑现；不要在此再次根据 signal 将成功改判为取消。
 }
 
+type RestoredMember = Omit<LibraryBackupData['files'][number], 'sha256'> & { sha256: string }
+type RestoreSummary = { sections: LibrarySection[], count: number, logicalBytes: number }
+
+/** No codec, hash or external database awaits in the single target publication transaction. */
+async function beginStagedRestore(options: BackupOptions = {}) {
+  checkBackupAbort(options.signal)
+  await requireEmptyForRestore()
+  checkBackupAbort(options.signal)
+  const stage = await openStage(options.signal)
+  let count = 0, logicalBytes = 0, storedBytes = 0
+  return {
+    get storedBytes() { return storedBytes },
+    add(file: RestoredMember, opts: BackupOptions = {}) {
+      return stage.run(async table => {
+        checkBackupAbort(opts.signal)
+        const entry = logicalEntry(file.entry)
+        if (++count > STREAM_BACKUP_LIMITS.files || !(file.data instanceof Blob) || entry.size !== file.data.size
+          || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(file.sha256)) invalidCatalog()
+        logicalBytes = addFileSize(logicalBytes, entry.size, STREAM_BACKUP_LIMITS.totalBytes)
+        // Only this member's bytes: verify against manifest and choose a fresh #7 raw/gzip encoding.
+        const codecOptions = { ...opts, expectedSha256: file.sha256 }
+        const record = await withCodecSlot(codecOptions, () => prepareOriginal(entry.id, file.data, codecOptions))
+        checkBackupAbort(opts.signal)
+        await table.add({ id: entry.id, entry: { ...entry, storage: storageSummary(record) }, record })
+        storedBytes += record.storedSize
+        opts.onProgress?.('已验证并暂存原件', count, 0)
+        checkBackupAbort(opts.signal)
+      })
+    },
+    commit(summary: RestoreSummary, opts: BackupOptions = {}) {
+      return stage.run(async table => {
+        checkBackupAbort(opts.signal)
+        if (summary.count !== count || summary.logicalBytes !== logicalBytes
+          || summary.sections.length > STREAM_BACKUP_LIMITS.sections || await table.count() !== count) invalidCatalog()
+        const sectionIds = new Set(DEFAULT_SECTIONS.map(section => section.id))
+        const names = new Set(reservedNames)
+        const custom = summary.sections.map(({ id, name }) => {
+          const nameKey = catalogKey(name)
+          if (!nameKey || sectionIds.has(id) || names.has(nameKey)) invalidCatalog()
+          sectionIds.add(id)
+          names.add(nameKey)
+          return { id, name, nameKey }
+        })
+        // IDB returns immutable, already persisted Blob handles, not ArrayBuffers. Avoid keeping the
+        // newly computed in-memory blobs for every member. Two separate databases cannot share a txn.
+        const rows = await table.toArray()
+        if (rows.length !== count) invalidCatalog()
+        let capturedLogical = 0, capturedStored = 0
+        for (const { id, entry, record } of rows) {
+          checkBackupAbort(opts.signal)
+          if (id !== entry.id || sectionIds.has(id)
+            || (entry.sectionId !== null && !sectionIds.has(entry.sectionId))) invalidCatalog()
+          checkedRecord(entry, record)
+          capturedLogical = addFileSize(capturedLogical, entry.size, STREAM_BACKUP_LIMITS.totalBytes)
+          capturedStored += record.storedSize
+        }
+        if (capturedLogical !== logicalBytes || capturedStored !== storedBytes) invalidCatalog()
+        await storageTransaction('rw', [sections, entries, originals], opts.signal, async () => {
+          await checkRestoreTarget()
+          for (const section of custom) {
+            checkBackupAbort(opts.signal)
+            await sections.add(section)
+          }
+          let done = 0
+          for (const { entry, record } of rows) {
+            checkBackupAbort(opts.signal)
+            await entries.add(entry)
+            await originals.add(record)
+            opts.onProgress?.('写入资料', ++done, count)
+          }
+          checkBackupAbort(opts.signal)
+        })
+      }, true)
+    },
+    dispose: stage.dispose,
+  }
+}
+
 export const libraryService = {
   importFile, watchEntries, watchSections, createSection, updateMetadata, readOriginal, remove,
   backupSnapshot, requireEmptyForRestore, restoreBackup,
+  streamingBackupSnapshot, beginStagedRestore, canStageRestore, cleanupRestoreStage,
 }

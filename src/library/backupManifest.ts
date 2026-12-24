@@ -1,10 +1,10 @@
 import { catalogKey, DEFAULT_SECTIONS, type LogicalEntry, type LibrarySection } from './libraryCatalog'
 import { inspectFile } from './filePolicy'
-import { BACKUP_LIMITS as L, requireBackup } from './backupTypes'
+import { BACKUP_LIMITS as L, STREAM_BACKUP_LIMITS, requireBackup } from './backupTypes'
 
 export type ManifestFile = LogicalEntry & { path: string, sha256: string }
-export type BackupManifest = {
-  formatVersion: 1, appVersion: string, exportedAt: string,
+export type BackupManifest<V extends 1 | 2 = 1> = {
+  formatVersion: V, appVersion: string, exportedAt: string,
   sections: LibrarySection[], files: ManifestFile[],
 }
 
@@ -30,9 +30,28 @@ function timestamp(value: unknown): asserts value is number {
 
 /** Validate both read and written manifests using identical V1 rules. Never repair by dropping records. */
 export function validateManifest(raw: unknown): BackupManifest {
+  return validateVersion(raw, 1)
+}
+
+/** V2 carries the same strict logical fields as V1, but is explicitly versioned for larger totals. */
+export function validateStreamManifest(raw: unknown): BackupManifest<1 | 2> {
+  const version = typeof raw === 'object' && raw !== null && 'formatVersion' in raw ? raw.formatVersion : undefined
+  requireBackup(version === 1 || version === 2, '不支持此备份格式版本；仅支持 V1 和 V2。')
+  return validateVersion(raw, version)
+}
+
+function validateVersion<V extends 1 | 2>(raw: unknown, version: V): BackupManifest<V> {
   fields(raw, ['formatVersion', 'appVersion', 'exportedAt', 'sections', 'files'])
-  requireBackup(raw.formatVersion === 1, '不支持此备份格式版本；仅支持 V1。')
-  text(raw.appVersion)
+  requireBackup(raw.formatVersion === version, '不支持此备份格式版本；仅支持 V1。')
+  const limits = version === 1 ? L : STREAM_BACKUP_LIMITS
+  // Bound cumulative string content before serializing user-edited metadata.
+  let remaining = limits.manifestBytes
+  function budget(value: unknown): asserts value is string {
+    text(value)
+    remaining -= Math.max(1, value.length)
+    requireBackup(remaining >= 0, '备份清单超过 2 MiB。')
+  }
+  budget(raw.appVersion)
   const date = typeof raw.exportedAt === 'string' ? new Date(raw.exportedAt) : null
   requireBackup(date && !Number.isNaN(date.getTime()) && date.toISOString() === raw.exportedAt,
     '备份清单中的导出时间无效。')
@@ -43,7 +62,7 @@ export function validateManifest(raw: unknown): BackupManifest {
   const sections: LibrarySection[] = raw.sections.map((s: unknown) => {
     fields(s, ['id', 'name'])
     id(s.id)
-    text(s.name)
+    budget(s.name)
     const key = catalogKey(s.name)
     requireBackup(s.name === s.name.trim() && key && !names.has(key) && !sectionIds.has(s.id),
       '板块的编号或名称无效、重复或与内置板块冲突。')
@@ -58,21 +77,21 @@ export function validateManifest(raw: unknown): BackupManifest {
     id(f.id)
     requireBackup(!ids.has(f.id), '备份含有重复的资料或板块编号。')
     ids.add(f.id)
-    text(f.name)
-    text(f.displayName)
-    text(f.type)
+    budget(f.name)
+    budget(f.displayName)
+    budget(f.type)
     timestamp(f.importedAt)
     requireBackup(typeof f.size === 'number' && Number.isSafeInteger(f.size) && f.size > 0 && f.size <= L.fileBytes,
       '资料大小无效或超过单文件 100 MiB 上限。')
     requireBackup(!inspectFile({ name: f.name, type: f.type, size: f.size }).error, '备份中的文件名或 MIME 类型不符合资料库导入规则。')
     total += f.size
-    requireBackup(total <= L.totalBytes, '备份原件总大小超过 128 MiB。')
+    requireBackup(total <= limits.totalBytes, version === 1 ? '备份原件总大小超过 128 MiB。' : '备份原件总大小超过 1 GiB。')
     const sectionId = f.sectionId
     requireBackup(sectionId === null || (typeof sectionId === 'string' && sectionIds.has(sectionId)), '资料引用了不存在的板块。')
     requireBackup(Array.isArray(f.tags), '资料标签必须是字符串列表。')
     const tagKeys = new Set<string>()
     const tags = f.tags.map((tag: unknown) => {
-      text(tag)
+      budget(tag)
       const key = catalogKey(tag)
       requireBackup(key && tag.trim() === tag && !tagKeys.has(key), '资料标签无效或重复。')
       tagKeys.add(key)
@@ -84,5 +103,5 @@ export function validateManifest(raw: unknown): BackupManifest {
     return { id: f.id, name: f.name, displayName: f.displayName, type: f.type, size: f.size,
       importedAt: f.importedAt, sectionId, tags, path: f.path, sha256: f.sha256 }
   })
-  return { formatVersion: 1, appVersion: raw.appVersion, exportedAt: date.toISOString(), sections, files }
+  return { formatVersion: version, appVersion: raw.appVersion, exportedAt: date.toISOString(), sections, files }
 }

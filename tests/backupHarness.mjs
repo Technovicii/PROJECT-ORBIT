@@ -1,6 +1,7 @@
 // Browser-only test entry, bundled in memory; never imported by the application.
 import { libraryService as service } from '../src/library/libraryService'
 import { encodeBackup, decodeBackup } from '../src/library/backupArchive'
+import { readStreamBackup } from '../src/library/streamBackup'
 
 async function seed() {
   const section = await service.createSection('虚构档案组')
@@ -60,4 +61,4 @@ async function row(store, id) {
   })
 }
 
-window.backupQA = { row, service, encodeBackup, decodeBackup, seed, rawRecords, mutateStore }
+window.backupQA = { row, service, encodeBackup, decodeBackup, readStreamBackup, seed, rawRecords, mutateStore }

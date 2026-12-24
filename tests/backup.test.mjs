@@ -82,12 +82,12 @@ test('另存为：直接用户激活、选择的文件名、成功边界、取�
   page.on('download', () => { downloads++ })
   await page.evaluate(() => {
     window.pickerCalls = []
-    window.saved = {}
+    window.saved = { chunks: [] }
     window.showSaveFilePicker = async opts => {
       pickerCalls.push([opts.suggestedName, navigator.userActivation.isActive])
       if (window.mode === 'cancel') throw new DOMException('Cancelled', 'AbortError')
       return { name: '用户另选.zip', createWritable: async () => ({
-        write: async blob => { if (window.mode === 'failure') throw new Error('injected I/O failure'); saved.data = blob },
+        write: async bytes => { if (window.mode === 'failure') throw new Error('injected I/O failure'); saved.chunks.push(bytes) },
         close: async () => { await new Promise(resolve => { window.finishClose = resolve }); saved.closed = true },
         abort: async () => { saved.aborted = true },
       }) }
@@ -102,7 +102,7 @@ test('另存为：直接用户激活、选择的文件名、成功边界、取�
   await page.evaluate(() => finishClose())
   await status(dialog, /已写入.*用户另选.zip/)
   assert.deepEqual(await page.evaluate(async () => ({
-    closed: saved.closed, magic: [...new Uint8Array(await saved.data.slice(0, 4).arrayBuffer())],
+    closed: saved.closed, magic: [...new Uint8Array(await new Blob(saved.chunks).slice(0, 4).arrayBuffer())],
   })), { closed: true, magic: [80, 75, 3, 4] })
   await page.evaluate(() => { window.mode = 'cancel' })
   await button(dialog, '导出备份').click()
@@ -124,8 +124,8 @@ test('另存为：直接用户激活、选择的文件名、成功边界、取�
   await status(dialog, /已写入.*chosen.zip/)
   assert.deepEqual(await page.evaluate(async () => {
     const archive = await selectedHandle.getFile()
-    const { files, sections } = await backupQA.decodeBackup(archive)
-    return [archive.name, files.length, sections.length]
+    const decoded = await backupQA.readStreamBackup(archive, () => { throw Error('empty archive must have no members') })
+    return [archive.name, decoded.count, decoded.sections.length]
   }), ['chosen.zip', 0, 0])
   assert.equal(downloads, 0)
 })

@@ -15,7 +15,7 @@ const utf8 = new TextEncoder()
 // No external worker, codecs, WASM or URLs: STORE needs no codec; DEFLATE uses the browser.
 configure({ chunkSize: 16 * 1024, useWebWorkers: false })
 
-async function guard<T>(options: BackupOptions, work: () => Promise<T>, message: string) {
+export async function guard<T>(options: BackupOptions, work: () => Promise<T>, message: string) {
   try {
     checkBackupAbort(options.signal)
     return await work()
@@ -81,7 +81,7 @@ export function encodeBackup(snapshot: LibraryBackupData, options: BackupOptions
 }
 
 // Bound central-directory/header reads, before zip.js has had a chance to emit a single entry.
-class BoundedArchiveReader extends Reader<Blob> {
+export class BoundedArchiveReader extends Reader<Blob> {
   readonly source: Blob
   constructor(source: Blob) {
     super(source)
@@ -98,8 +98,8 @@ class BoundedArchiveReader extends Reader<Blob> {
 }
 
 /** V1 accepts ordinary, single-disk ZIP32 without archive comments, with a bounded central directory. */
-async function directoryBounds(zip: Blob) {
-  requireBackup(zip.size >= 22 && zip.size <= L.archiveBytes, 'ZIP 大小不合法或超过 135 MiB。')
+export async function directoryBounds(zip: Blob, archiveLimit: number = L.archiveBytes) {
+  requireBackup(zip.size >= 22 && zip.size <= archiveLimit, `ZIP 大小不合法或超过 ${archiveLimit / 1024 ** 2} MiB。`)
   const end = new DataView(await zip.slice(-22).arrayBuffer())
   const u16 = (n: number) => end.getUint16(n, true)
   const u32 = (n: number) => end.getUint32(n, true)
@@ -111,14 +111,14 @@ async function directoryBounds(zip: Blob) {
   return { count, start }
 }
 
-function validPath(name: string) {
+export function validPath(name: string) {
   return name === MANIFEST || (name.length === 38 && /^files\/[a-f0-9]{32}$/u.test(name))
 }
-function rawMatches(bytes: Uint8Array | undefined, path: string) {
+export function rawMatches(bytes: Uint8Array | undefined, path: string) {
   return bytes?.length === path.length && bytes.every((v, i) => v === path.charCodeAt(i))
 }
 
-async function extract(entry: FileEntry, expected: number, type: string, options: BackupOptions) {
+export async function extract(entry: FileEntry, expected: number, type: string, options: BackupOptions) {
   const parts: BlobPart[] = []
   let bytes = 0
   await entry.getData(new WritableStream<Uint8Array<ArrayBuffer>>({
@@ -134,7 +134,7 @@ async function extract(entry: FileEntry, expected: number, type: string, options
   return new Blob(parts, { type })
 }
 
-function physicalEnd(entry: FileEntry) {
+export function physicalEnd(entry: FileEntry) {
   const local = entry.localDirectory
   requireBackup(local && rawMatches(local.rawFilename, entry.filename) && !local.extraFieldUnicodePath
     && !local.extraFieldZip64 && local.rawBitFlag === entry.rawBitFlag && !local.encrypted,
