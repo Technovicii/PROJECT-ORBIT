@@ -7,6 +7,10 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { samples } from './samples.mjs'
 
+// 默认使用 Edge；无 Edge 的测试环境可以指定兼容的 Chromium 可执行文件。
+const browserOptions = process.env.ORBIT_TEST_BROWSER_PATH
+  ? { executablePath: process.env.ORBIT_TEST_BROWSER_PATH, headless: true }
+  : { channel: 'msedge', headless: true }
 let server, browser, page
 const sample = (name, content, mimeType = 'text/plain') => ({
   name, mimeType, buffer: Buffer.from(content),
@@ -20,7 +24,7 @@ async function enterLibrary(page) {
 
 before(async () => {
   server = await preview({ preview: { host: '127.0.0.1', port: 0 } })
-  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  browser = await chromium.launch(browserOptions)
   page = await browser.newPage()
   page.setDefaultTimeout(5000)
   await enterLibrary(page)
@@ -155,7 +159,7 @@ test('相同文件重复导入、同名不同内容均可独立取回', async ()
   }
 })
 
-test('移动磁盘样本后，刷新、关闭并重新启动 Edge，逐字节取回 PDF、PNG 和 DOCX', async t => {
+test('移动磁盘样本后，刷新、关闭并重新启动浏览器，逐字节取回 PDF、PNG 和 DOCX', async t => {
   const temp = await mkdtempDisposable(join(tmpdir(), 'orbit-restart-'))
   t.after(() => temp.remove())
   const paths = samples.map(([name]) => join(temp.path, name))
@@ -165,9 +169,7 @@ test('移动磁盘样本后，刷新、关闭并重新启动 Edge，逐字节取
   const assets = new Map([['', 'dist/index.html'], ['orbit.svg', 'dist/orbit.svg']])
   for (const name of await readdir('dist/assets')) assets.set('assets/' + name, join('dist/assets', name))
   for (const restart of [false, true]) {
-    const context = await chromium.launchPersistentContext(join(temp.path, 'profile'), {
-      channel: 'msedge', headless: true,
-    })
+    const context = await chromium.launchPersistentContext(join(temp.path, 'profile'), browserOptions)
     try {
       const tab = context.pages()[0] ?? await context.newPage()
       tab.setDefaultTimeout(10000)
@@ -272,3 +274,66 @@ test('只在下载时读取原件，删除失败保留副本，重试后源文�
   assert.deepEqual(await records(tab), { keys: [], ids: [], names: [] })
   assert.ok(bytes.equals(await readFile(path)))
 })
+
+// 暂停第二份文件的读取，让页面切换确定发生在批量导入期间。
+for (const [layout, width] of [['桌面', 1280], ['手机', 375]]) {
+  test(layout + '导航切换后保留后台导入结果，只重试失败项', async t => {
+    const tab = await browser.newPage({ viewport: { width, height: 800 } })
+    t.after(() => tab.close())
+    tab.setDefaultTimeout(10000)
+    await enterLibrary(tab)
+    await tab.getByText(/还没有文件/).waitFor()
+    const files = ['a.txt', 'b.txt', 'c.txt'].map((name, i) => sample(name, 'sample-' + i))
+    await tab.evaluate(() => {
+      const read = File.prototype.arrayBuffer
+      File.prototype.arrayBuffer = async function () {
+        if (this.name === 'b.txt') {
+          File.prototype.arrayBuffer = read
+          await new Promise(resolve => { window.releaseFileRead = resolve })
+          const add = IDBObjectStore.prototype.add
+          IDBObjectStore.prototype.add = function (...args) {
+            if (this.name === 'originals') {
+              IDBObjectStore.prototype.add = add
+              throw new DOMException('', 'QuotaExceededError')
+            }
+            return add.apply(this, args)
+          }
+        }
+        return read.call(this)
+      }
+    })
+    async function navigate(name) {
+      if (width < 900) await tab.getByRole('button', { name: '打开导航' }).click()
+      const nav = tab.locator(width < 900 ? 'dialog[open]' : 'aside')
+      await nav.getByRole('button', { name, exact: true }).click()
+      await tab.getByRole('heading', { name, level: 1, exact: true }).waitFor()
+    }
+    await tab.locator('input[type=file]').setInputFiles(files)
+    assert.deepEqual((await records(tab)).names, [])
+    await tab.getByRole('button', { name: /确认导入/ }).click()
+    await tab.waitForFunction(() => typeof window.releaseFileRead === 'function')
+    await navigate('Dashboard')
+    await tab.evaluate(() => window.releaseFileRead())
+    await navigate('Library 个人资料库')
+    await tab.getByText('已保存 2 份资料，1 份未保存', { exact: true }).waitFor()
+    const queue = tab.getByRole('list', { name: '待导入文件' })
+    const failed = queue.getByRole('listitem')
+    assert.equal(await failed.count(), 1)
+    await failed.getByText('b.txt', { exact: true }).waitFor()
+    await failed.getByRole('alert').filter({ hasText: '空间不足' }).waitFor()
+    const before = await records(tab)
+    assert.deepEqual(before.names, ['a.txt', 'c.txt'])
+    assert.deepEqual(before.keys, before.ids)
+    await tab.getByRole('button', { name: /重试导入/ }).click()
+    await tab.getByText('已保存 1 份资料', { exact: true }).waitFor()
+    const after = await records(tab)
+    assert.deepEqual(after.names, files.map(f => f.name))
+    assert.deepEqual(after.keys, after.ids)
+    assert.ok(before.ids.every(id => after.ids.includes(id)))
+    for (const { name, buffer } of files) {
+      await tab.getByRole('list', { name: '已保存文件' }).getByText(name, { exact: true }).click()
+      await verifyDownload(tab, name, buffer)
+      await tab.getByRole('button', { name: '关闭详情' }).click()
+    }
+  })
+}
