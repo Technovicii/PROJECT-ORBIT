@@ -150,3 +150,17 @@ dialog.library-details {
   .library-browser { grid-template-columns: minmax(0, 1fr); }
   .library-sections nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.library-backup-entry { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-block: 16px; }
+.library-backup-entry .local-note { margin: 0; }
+dialog.library-backup { width: min(540px, 92vw); overflow-y: auto; overscroll-behavior: contain; }
+.backup-warning, .backup-preview { padding: 12px; margin-block: 12px; background: var(--banner); border-radius: var(--compact-radius); }
+.backup-warning { border-inline-start: 3px solid var(--accent); }
+.backup-section { border-top: 1px solid var(--border); padding-top: 14px; }
+.backup-section h3, .backup-preview h4 { margin: 0; }
+.backup-section .library-action, .backup-feedback .library-action { justify-self: start; }
+.backup-section input[type=file] { height: auto; }
+.backup-preview dl { gap: 4px 12px; }
+.backup-preview .library-action { margin-top: 12px; }
+.backup-feedback { display: grid; gap: 8px; margin-top: 12px; }
+.backup-feedback p:empty { margin: 0; }

@@ -14,7 +14,7 @@ const types: Record<string, string> = {
 
 export const acceptedFiles = Object.keys(types).map(ext => '.' + ext).join(',')
 
-export function inspectFile(file: File) {
+export function inspectFile(file: Pick<File, 'name' | 'size' | 'type'>) {
   const extension = /\.(\w+)$/u.exec(file.name)?.[1].toLowerCase()
   const expected = extension && Object.hasOwn(types, extension) ? types[extension] : undefined
   const type = file.type || expected || 'application/octet-stream'
