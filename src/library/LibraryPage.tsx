@@ -3,6 +3,7 @@ import { ChevronRight, FileImage, FileText, HardDrive, Search } from 'lucide-rea
 import { library } from '../navigation'
 import { formatSize } from './filePolicy'
 import { filterLibraryEntries, libraryService, storageMessage, type LibraryEntry, type LibrarySection } from './libraryService'
+import { LibraryBackup } from './LibraryBackup'
 import { LibraryImport } from './LibraryImport'
 import { FileDetails } from './FileDetails'
 import { SectionNav } from './SectionNav'
@@ -46,9 +47,12 @@ export function LibraryPage({ children }: { children: ReactNode }) {
   return (
     <section className="library" data-module={library.id} aria-labelledby="library-heading">
       <LibraryImport />
-      <p className="library-note local-note">
-        <HardDrive aria-hidden="true" />资料仅保存在当前浏览器。清除站点数据会丢失副本，请另行保留原件。
-      </p>
+      <div className="library-backup-entry">
+        <p className="library-note local-note">
+          <HardDrive aria-hidden="true" />资料仅保存在当前浏览器。清除站点数据会丢失副本，请保留原件和独立备份。
+        </p>
+        <LibraryBackup />
+      </div>
       {error ? (
         <div role="alert">
           无法加载资料库。{error}
