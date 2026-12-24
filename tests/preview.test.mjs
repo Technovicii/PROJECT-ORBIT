@@ -233,7 +233,7 @@ test('超限、坏格式、不支持、原件完整性失败各有回退；延�
     }
   })
   await open(page,'切换甲.txt'); await page.waitForFunction(()=>window.previewWaiting===true)
-  await close(page);await open(page,'切换乙.txt');await page.evaluate(()=>window.previewRelease())
+  await open(page,'切换乙.txt');await page.evaluate(()=>window.previewRelease())
   await assertText(dialog(page),'仅显示当前文件');await close(page)
   await page.evaluate(async()=>{
     const {entries}=await backupQA.rawRecords(),entry=entries.find(x=>x.name==='切换乙.txt')

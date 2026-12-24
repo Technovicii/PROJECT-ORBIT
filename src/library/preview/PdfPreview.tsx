@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentProxy, type PDFDocumentLoadingTask, type RenderTask } from 'pdfjs-dist'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AnnotationMode, getDocument, PDFWorker, type PDFPageProxy, type PDFDocumentProxy, type PDFDocumentLoadingTask, type RenderTask } from 'pdfjs-dist'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ZoomView } from './ZoomView'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { PREVIEW_LIMITS as L } from './previewPolicy'
 
@@ -21,8 +23,8 @@ function localPdfAssets(signal:AbortSignal){return class LocalPdfAssets {
 }}
 type State={document:PDFDocumentProxy; stop:()=>void}
 export default function PdfPreview({blob}:{blob:Blob}) {
-  const [state,setState]=useState<State>(),[page,setPage]=useState(1),[zoom,setZoom]=useState(100),[message,setMessage]=useState('')
-  const [ready,setReady]=useState(false), box=useRef<HTMLDivElement>(null)
+  const [state,setState]=useState<State>(),[page,setPage]=useState(1),[message,setMessage]=useState('')
+  const [loaded, setLoaded] = useState<{ pdf: PDFPageProxy, size: { width: number, height: number } }>()
   useEffect(()=>{
     let active=true, task:PDFDocumentLoadingTask|undefined, worker:Worker|undefined, pdfWorker:PDFWorker|undefined,timer:number|undefined
     const abort=new AbortController()
@@ -56,39 +58,90 @@ export default function PdfPreview({blob}:{blob:Blob}) {
     void load().catch(e=>error(e?.name==='PasswordException'?'此 PDF 需要密码，当前不支持加密 PDF 预览，请下载原件。':'无法解析 PDF：文件损坏、格式不一致或当前浏览器不支持。请下载原件查看。'))
     return()=>{active=false;stop()}
   },[blob])
-  useEffect(()=>{
-    if(!state||!box.current)return
-    const holder=box.current,canvas=document.createElement('canvas')
-    canvas.setAttribute('aria-label','PDF 第 '+page+' 页')
-    let active=true,render:RenderTask|undefined
-    setReady(false)
-    holder.replaceChildren(canvas)
-    // Do not expose partial content; use visibility (not hidden) to keep layout stable.
-    canvas.style.visibility='hidden'
-    function fail(msg:string){if(!active)return;active=false;render?.cancel();state!.stop();setState(undefined);setMessage(msg)}
-    const timer=window.setTimeout(()=>fail('PDF 页面渲染超时，请下载原件查看。'),20000)
-    async function paint(){
-      const current=await state!.document.getPage(page)
-      if(!active)return
-      const base=current.getViewport({scale:1})
-      if(!(base.width>0&&base.height>0&&Number.isFinite(base.width)&&Number.isFinite(base.height)))throw Error('invalid PDF size')
-      const fit=Math.min(Math.max(1,holder.clientWidth-4)/base.width,1.5)
-      const scale=Math.min(fit*zoom/100,Math.sqrt(L.canvasPixels/base.width/base.height),8192/Math.max(base.width,base.height))
-      const view=current.getViewport({scale})
-      canvas.width=Math.max(1,Math.floor(view.width));canvas.height=Math.max(1,Math.floor(view.height))
-      render=current.render({canvas,viewport:view,annotationMode:AnnotationMode.DISABLE})
+  useEffect(() => {
+    if (!state) return
+    let active = true
+    function fail() {
+      if (!active) return
+      active = false
+      state!.stop()
+      setState(undefined)
+      setMessage('PDF 页面无法加载，请下载原件查看。')
+    }
+    const timer = setTimeout(fail, 20000)
+    void state.document.getPage(page).then(pdf => {
+      if (!active) return
+      const { width, height } = pdf.getViewport({ scale: 1 })
+      if (![width, height].every(n => n > 0 && Number.isFinite(n) && n <= 1_000_000)) return fail()
+      clearTimeout(timer)
+      setLoaded({ pdf, size: { width, height } })
+    }).catch(fail)
+    return () => { active = false; clearTimeout(timer) }
+  }, [state, page])
+
+  useEffect(() => {
+    if (message) state?.stop()
+  }, [message, state])
+
+  if (message) return <p role="status">{message}</p>
+  if (!state) return <p role="status">正在解析 PDF…</p>
+  const current = loaded?.pdf.pageNumber === page ? loaded : undefined
+  const nav = (
+    <div className="pdf-navigation">
+      <button type="button" aria-label="上一页" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft /></button>
+      <span aria-live="polite">第 {page} / {state.document.numPages} 页</span>
+      <button type="button" aria-label="下一页" disabled={page >= state.document.numPages} onClick={() => setPage(page + 1)}><ChevronRight /></button>
+    </div>
+  )
+  return (
+    <ZoomView kind="PDF" navigation={nav} size={current?.size} page={page}>
+      {scale => current ? <PageCanvas key={page + ':' + scale} pdf={current.pdf} scale={scale} onError={setMessage} />
+        : <p role="status">正在读取页面…</p>}
+    </ZoomView>
+  )
+}
+
+function PageCanvas({ pdf, scale, onError }: {
+  pdf: PDFPageProxy, scale: number, onError: (message: string) => void
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [ready, setReady] = useState(false)
+  useLayoutEffect(() => {
+    const element = canvas.current!
+    let active = true, render: RenderTask | undefined
+    function fail() {
+      if (!active) return
+      active = false
+      render?.cancel()
+      onError('PDF 页面无法渲染或超时，请下载原件查看。')
+    }
+    const timer = setTimeout(fail, 20000)
+    async function paint() {
+      const base = pdf.getViewport({ scale: 1 })
+      // Keep the CSS reading position independent of the bounded canvas allocation.
+      const resolution = Math.min(scale * window.devicePixelRatio,
+        Math.sqrt(L.canvasPixels / base.width / base.height), 8192 / Math.max(base.width, base.height))
+      const view = pdf.getViewport({ scale: resolution })
+      element.width = Math.max(1, Math.floor(view.width))
+      element.height = Math.max(1, Math.floor(view.height))
+      render = pdf.render({ canvas: element, viewport: view, annotationMode: AnnotationMode.DISABLE })
       await render.promise
-      if(active){clearTimeout(timer);canvas.style.visibility='visible';setReady(true);current.cleanup()}
-    }void paint().catch(()=>fail('PDF 页面无法渲染，请下载原件查看。'))
-    return()=>{active=false;clearTimeout(timer);render?.cancel();canvas.remove();canvas.width=canvas.height=0}
-  },[state,page,zoom])
-  if(message)return <p role="status">{message}</p>
-  if(!state)return <p role="status">正在解析 PDF…</p>
-  return <section aria-label="PDF 预览"><div className="orb-preview-controls">
-    <button type="button" aria-label="上一页" disabled={page<=1} onClick={()=>setPage(v=>v-1)}>上一页</button>
-    <span aria-live="polite">第 {page} / {state.document.numPages} 页</span>
-    <button type="button" aria-label="下一页" disabled={page>=state.document.numPages} onClick={()=>setPage(v=>v+1)}>下一页</button>
-    <button type="button" aria-label="缩小 PDF" disabled={zoom<=50} onClick={()=>setZoom(v=>v-25)}>缩小</button><span>{zoom}%</span>
-    <button type="button" aria-label="放大 PDF" disabled={zoom>=200} onClick={()=>setZoom(v=>v+25)}>放大</button></div>
-    {!ready&&<p role="status">正在渲染页面…</p>}<div ref={box} className="orb-preview-pdf"/></section>
+      if (active) {
+        clearTimeout(timer)
+        setReady(true)
+        pdf.cleanup()
+      }
+    }
+    void paint().catch(fail)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      render?.cancel()
+      element.width = element.height = 0
+    }
+  }, [pdf, scale, onError])
+  return <>
+    {!ready && <p role="status">正在渲染页面…</p>}
+    <canvas ref={canvas} aria-label={'PDF 第 ' + pdf.pageNumber + ' 页'} style={{ visibility: ready ? 'visible' : 'hidden' }} />
+  </>
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Download, Eye, Pencil, Trash2, X } from 'lucide-react'
 import { libraryService, storageMessage, type LibraryEntry, type LibrarySection } from './libraryService'
 
-type Props = { entry: LibraryEntry, sections: LibrarySection[], onPreview: () => void, onClose: () => void }
+type Props = { entry: LibraryEntry, sections: LibrarySection[], focusPreview: boolean, onPreview: () => void, onClose: () => void }
 
 const bytes = (size: number) => `${size.toLocaleString('zh-CN')} 字节`
 
@@ -27,7 +27,8 @@ function StorageDetails({ entry }: { entry: LibraryEntry }) {
   </>
 }
 
-export function FileDetails({ entry, sections, onPreview, onClose }: Props) {
+export function FileDetails({ entry, sections, focusPreview, onPreview, onClose }: Props) {
+  const previewButton = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const [mode, setMode] = useState<'view' | 'edit' | 'confirm'>('view')
   const [busy, setBusy] = useState(false)
@@ -41,8 +42,9 @@ export function FileDetails({ entry, sections, onPreview, onClose }: Props) {
   useEffect(() => {
     const element = dialog.current!
     element.showModal()
+    if (focusPreview) previewButton.current?.focus()
     return () => element.close()
-  }, [])
+  }, [focusPreview])
 
   function switchMode(next: typeof mode) {
     setError('')
@@ -161,7 +163,7 @@ export function FileDetails({ entry, sections, onPreview, onClose }: Props) {
               <>
                 <button className="library-action danger" disabled={busy} onClick={() => switchMode('confirm')}><Trash2 />删除</button>
                 <button className="library-action" disabled={busy} onClick={() => switchMode('edit')}><Pencil />编辑资料</button>
-                <button className="library-action" disabled={busy} onClick={onPreview} aria-haspopup="dialog"><Eye />预览</button>
+                <button className="library-action" ref={previewButton} disabled={busy} onClick={onPreview} aria-haspopup="dialog"><Eye />预览</button>
                 <button className="library-action solid" disabled={busy} onClick={download}><Download />下载原件</button>
               </>
             )}

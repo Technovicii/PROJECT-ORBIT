@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, FileImage, FileText, HardDrive, Search } from 'lucide-react'
 import { library } from '../navigation'
 import { formatSize } from './filePolicy'
@@ -18,7 +18,9 @@ export function LibraryPage({ children }: { children: ReactNode }) {
   const [sections, setSections] = useState<LibrarySection[]>()
   const [scope, setScope] = useState<Scope>()
   const [query, setQuery] = useState('')
-  const [preview, setPreview] = useState<string>()
+  const [preview, setPreview] = useState<{ id: string, fromDetails?: boolean }>()
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const [returnToDetails, setReturnToDetails] = useState(false)
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -39,8 +41,20 @@ export function LibraryPage({ children }: { children: ReactNode }) {
   const visible = useMemo(() => filterLibraryEntries(files ?? [], scope, query), [files, scope, query])
   const scopeName = scope === undefined ? '全部资料' : scope === null ? '未分类' : sectionNames.get(scope) ?? '当前板块'
   const entry = files?.find(file => file.id === selected)
-  const previewEntry = files?.find(file => file.id === preview)
+  const previewEntry = files?.find(file => file.id === preview?.id)
   const filtered = scope !== undefined || !!query
+
+  function closePreview() {
+    setPreview(undefined)
+    if (preview?.fromDetails) {
+      setReturnToDetails(true)
+      setSelected(preview.id)
+    } else {
+      const target = trigger.current
+      if (target?.isConnected) target.focus({ preventScroll: true })
+      else document.querySelector<HTMLInputElement>('.library-search input')?.focus({ preventScroll: true })
+    }
+  }
 
   function resetFilters() {
     setScope(undefined)
@@ -87,7 +101,7 @@ export function LibraryPage({ children }: { children: ReactNode }) {
                   const section = file.sectionId ? sectionNames.get(file.sectionId) ?? '未知板块' : '未分类'
                   return (
                     <li className="library-file-row" key={file.id}>
-                      <button className="library-row" onClick={() => setSelected(file.id)} aria-haspopup="dialog">
+                      <button className="library-row" onClick={() => { setReturnToDetails(false); setSelected(file.id) }} aria-haspopup="dialog">
                         <span className="module-icon"><Icon aria-hidden="true" /></span>
                         <span className="library-name">
                           <strong><bdi>{file.displayName}</bdi></strong>
@@ -99,7 +113,8 @@ export function LibraryPage({ children }: { children: ReactNode }) {
                         <ChevronRight aria-hidden="true" />
                       </button>
                       <button type="button" className="library-row-preview" aria-haspopup="dialog"
-                        aria-label={`预览：${file.displayName}`} onClick={() => setPreview(file.id)}>预览</button>
+                        aria-label={`预览：${file.displayName}`} aria-expanded={previewEntry?.id === file.id}
+                        onClick={event => { trigger.current = event.currentTarget; setPreview({ id: file.id }) }}>预览</button>
                     </li>
                   )
                 })}
@@ -116,9 +131,11 @@ export function LibraryPage({ children }: { children: ReactNode }) {
           </section>
         </div>
       )}
-      {entry && sections && <FileDetails key={entry.id} entry={entry} sections={sections} onPreview={() => setPreview(entry.id)} onClose={() => setSelected(undefined)} />}
-      {previewEntry && <FilePreviewDialog key={JSON.stringify([previewEntry.id, previewEntry.name, previewEntry.type, previewEntry.size, previewEntry.storage?.sha256])}
-        entry={previewEntry} onClose={() => setPreview(undefined)} />}
+      {entry && sections && <FileDetails key={entry.id} entry={entry} sections={sections}
+        focusPreview={returnToDetails}
+        onPreview={() => { setSelected(undefined); setPreview({ id: entry.id, fromDetails: true }) }}
+        onClose={() => setSelected(undefined)} />}
+      {previewEntry && <FilePreviewDialog entry={previewEntry} onClose={closePreview} />}
     </section>
   )
 }

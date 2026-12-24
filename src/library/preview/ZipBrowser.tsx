@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { formatSize as size } from '../filePolicy'
 import { openZipPreview, type ZipIndex, type ZipMember } from './zipPreviewService'
 import { previewByteLimit, previewKind } from './previewPolicy'
@@ -41,6 +41,11 @@ function ZipSession({file, renderMember}: Props) {
   const [busy,setBusy]=useState(false)
   const [notice,setNotice]=useState('')
   const region=useRef<HTMLElement>(null)
+  const directory = useRef<HTMLDivElement>(null)
+  const scroll = useRef(0)
+  useLayoutEffect(() => {
+    if (directory.current) directory.current.scrollTop = scroll.current
+  }, [current, folder, index])
   const focusNext=useRef<{kind:string; path?:string} | null>(null)
   useEffect(()=>{
     const target=focusNext.current
@@ -81,6 +86,7 @@ function ZipSession({file, renderMember}: Props) {
   }
   async function act(item:ZipMember,mode:'preview'|'download') {
     if (!index || busy || item.directory || item.blocked) return
+    if (directory.current) scroll.current = directory.current.scrollTop
     const cached=current?.item===item ? current.file : undefined
     clear()
     if (mode==='preview') {
@@ -112,7 +118,7 @@ function ZipSession({file, renderMember}: Props) {
           <button type="button" aria-expanded={expanded.has(item.path)} aria-label={(expanded.has(item.path)?'折叠目录 ':'展开目录 ')+item.name}
             onClick={()=>setExpanded(last=>{const next=new Set(last);if(next.has(item.path))next.delete(item.path);else next.add(item.path);return next})}>
             {expanded.has(item.path)?'−':'＋'}</button>
-          <button type="button" className="zip-name" data-zip-focus="open" data-zip-path={item.path} aria-label={'打开目录 '+item.name} onClick={()=>{clear();focusNext.current={kind:'up'};setFolder(item.path);setExpanded(new Set())}}>{item.name}/</button>
+          <button type="button" className="zip-name" data-zip-focus="open" data-zip-path={item.path} aria-label={'打开目录 '+item.name} onClick={()=>{clear();focusNext.current={kind:'up'};scroll.current=0;setFolder(item.path);setExpanded(new Set())}}>{item.name}/</button>
         </div>
         {expanded.has(item.path)&&tree(item.path)}
       </> : <div className="zip-row">
@@ -125,19 +131,24 @@ function ZipSession({file, renderMember}: Props) {
     </li>)}</ul>
   }
   return <section ref={region} className="zip-browser" aria-label="ZIP 目录浏览">
-    <h4>{current?'ZIP 内部文件':'ZIP 目录'}</h4>
+    {!current && <h4>ZIP 目录</h4>}
     {error&&<p role="alert">{error}</p>}
     {busy&&<p role="status">正在校验和提取所选条目… <button type="button" onClick={clear}>取消提取</button></p>}
     {notice&&<p role="status">{notice}</p>}
     {!index ? (!error&&<p role="status">正在读取 ZIP 目录…</p>) : current ? <>
-      <p className="zip-name">{current.item.path} · {size(current.item.size??0)}</p>
+      <div className="zip-member-tools">
+      <span className="zip-name" title={current.item.path}>{current.item.path} · {size(current.item.size??0)}</span>
       <button type="button" data-zip-focus="back" onClick={()=>{focusNext.current={kind:'preview',path:current.item.path};clear()}}>返回 ZIP 目录</button>{' '}
       <button type="button" disabled={busy} aria-label={'提取下载 '+current.item.name} onClick={()=>void act(current.item,'download')}>提取下载</button>
-      {current.message?<p>{current.message}</p>:current.file&&renderMember(current.file)}
+      </div>
+      <div className="zip-content">
+        {current.message?<p>{current.message}</p>:current.file&&renderMember(current.file)}
+      </div>
     </>:<>
       <div className="zip-row"><span className="zip-name">位置：/{folder}</span>
-        {folder&&<button type="button" data-zip-focus="up" onClick={()=>{clear();focusNext.current={kind:'open',path:folder};setFolder(directoryOf(folder));setExpanded(new Set())}}>上一级目录</button>}
-      </div>{tree(folder)}
+        {folder&&<button type="button" data-zip-focus="up" onClick={()=>{clear();focusNext.current={kind:'open',path:folder};scroll.current=0;setFolder(directoryOf(folder));setExpanded(new Set())}}>上一级目录</button>}
+      </div>
+      <div className="zip-directory" ref={directory}>{tree(folder)}</div>
     </>}
   </section>
 }
