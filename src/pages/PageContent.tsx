@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarDays } from 'lucide-react'
-import { workspace, tools, type Module, type Navigate, type Page } from '../navigation'
+import { library, pageLabel, workspace, tools, type Module, type Navigate, type Page } from '../navigation'
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
 const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' })
@@ -63,7 +63,7 @@ function OrbitArt() {
   )
 }
 
-function WorkspaceArt({ id }: { id: 'projects' | 'knowledge' }) {
+function WorkspaceArt({ id }: { id: typeof workspace[number]['id'] }) {
   return (
     <svg className="workspace-art" viewBox="0 0 160 128" aria-hidden="true"
       stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
@@ -76,17 +76,37 @@ function WorkspaceArt({ id }: { id: 'projects' | 'knowledge' }) {
           <path d="M36 66h25m-23 6h15" strokeWidth="2.2" />
         </g>
       ) : (
-        <g transform="rotate(-5 80 64)">
-          <path fill="var(--art-back)" d="M25 73 87 46l51 21v16l-63 27-50-21q-8-8 0-16Z" />
-          <path fill="var(--art-paper)" d="m75 96 61-26v10L75 106Z" />
-          <path fill="var(--art-paper)" d="m25 50 62-26 49 20v15L75 86 25 65q-7-8 0-15Z" />
-          <path fill="var(--art-front)" d="m25 49 62-27 53 21-65 28Z" />
-          <path fill="var(--art-back)" d="m25 49 50 22v15L25 65q-9-8 0-16Z" />
-          <path d="m35 45 51 21m-9-27 25 10" />
-          <path fill="currentColor" d="m97 70 11-5v20l-6-2-5 6Z" />
+        <g transform="rotate(-8 80 64)">
+          <path fill="var(--art-back)" d="M26 51 46 33h83l9 24-13 46H30Z" />
+          <rect x="48" y="21" width="72" height="61" rx="4" fill="var(--art-front)" transform="rotate(9 84 51)" />
+          <path fill="var(--art-paper)" d="M42 75V28q0-4 4-4h46l17 17v34Z" />
+          <path fill="var(--art-front)" d="M92 24v17h17Z" />
+          <path d="M53 38h24m-24 8h34" />
+          <path fill="var(--art-back)" d="m122 61 16-10v43l-16 12Z" />
+          <rect x="24" y="57" width="98" height="49" rx="5" fill="var(--art-front)" />
+          <rect x="20" y="53" width="106" height="12" rx="3" fill="var(--art-back)" />
+          <rect x="57" y="76" width="32" height="13" rx="3" fill="var(--art-paper)" />
+          <path d="M65 82.5h16" />
         </g>
       )}
     </svg>
+  )
+}
+
+function LibraryEmptyState() {
+  useEffect(() => {
+    const previousTitle = document.title
+    document.title = `${pageLabel(library)} · PROJECT ORBIT`
+    return () => { document.title = previousTitle }
+  }, [])
+
+  return (
+    <section className="placeholder library-empty" data-module={library.id} aria-labelledby="library-heading">
+      <WorkspaceArt id={library.id} />
+      <h2 id="library-heading">{library.title}</h2>
+      <p>这里将用于{library.description}。<br />按类别整理课程讲义、校务通知、成绩单和证书。</p>
+      <span className="status">归档与查找功能规划中</span>
+    </section>
   )
 }
 
@@ -102,6 +122,7 @@ function Placeholder({ page }: { page: Module }) {
 }
 
 export function PageContent({ page, onNavigate }: { page: Page, onNavigate: Navigate }) {
+  if (page.id === library.id) return <LibraryEmptyState />
   if (page.id !== 'dashboard') return <Placeholder page={page} />
 
   return (
