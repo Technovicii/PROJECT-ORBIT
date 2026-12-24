@@ -337,3 +337,212 @@ for (const [layout, width] of [['桌面', 1280], ['手机', 375]]) {
     }
   })
 }
+
+// 分类功能使用各自独立的浏览器上下文，不污染原件导入/取回的回归用例。
+const sectionButton = (tab, name) => tab.getByRole('navigation', { name: '资料板块' })
+  .getByRole('button', { name, exact: true })
+const results = tab => tab.getByRole('list', { name: '已保存文件' }).getByRole('button')
+const details = tab => tab.getByRole('dialog', { name: '文件详情' })
+const search = tab => tab.getByRole('searchbox', { name: '搜索资料' })
+const resetFilters = tab => tab.getByRole('button', { name: '清除筛选', exact: true })
+
+async function catalogTab(t, width = 1280) {
+  const tab = await browser.newPage({ viewport: { width, height: 800 } })
+  t.after(() => tab.close())
+  tab.setDefaultTimeout(8000)
+  return tab
+}
+
+async function editCurrent(tab, { displayName, section, tags }) {
+  const dialog = details(tab)
+  await dialog.getByRole('button', { name: '编辑资料' }).click()
+  if (displayName !== undefined) await dialog.getByRole('textbox', { name: '显示名' }).fill(displayName)
+  if (section !== undefined) await dialog.getByRole('combobox', { name: '主板块' }).selectOption({ label: section })
+  if (tags !== undefined) await dialog.getByRole('textbox', { name: '标签' }).fill(tags)
+  await dialog.getByRole('button', { name: '保存修改' }).click()
+  await dialog.getByRole('button', { name: '编辑资料' }).waitFor()
+  await dialog.getByRole('button', { name: '关闭详情' }).click()
+}
+
+async function checkResultNames(tab, names) {
+  const rows = results(tab)
+  if (names.length) await rows.nth(names.length - 1).waitFor()
+  await rows.nth(names.length).waitFor({ state: 'detached' })
+  const texts = await rows.allInnerTexts()
+  assert.equal(texts.length, names.length)
+  for (const name of names) assert.ok(texts.some(text => text.includes(name)), '缺少资料：' + name)
+}
+
+test('五类资料：按板块浏览，交叉检索显示名、原文件名和标签', async t => {
+  const tab = await catalogTab(t)
+  await enterLibrary(tab)
+  await tab.getByText(/还没有文件/).waitFor()
+  await tab.getByRole('button', { name: '添加资料' }).waitFor()
+  const files = [
+    [sample('讲义.txt', 'synthetic notes'), '学习资源'],
+    [sample('成绩单.txt', 'synthetic grades'), '成绩单'],
+    [sample('通知01.pdf', samples[0][1], 'application/pdf'), '学校政策与通知'],
+    [sample('活动.txt', 'synthetic event'), '活动证明'],
+    [sample('证书01.png', samples[1][1], 'image/png'), '获奖证书'],
+  ]
+  await saveFiles(tab, files.map(([file]) => file))
+  await tab.getByText('已保存 5 份资料', { exact: true }).waitFor()
+  for (const [file, section] of files) {
+    await results(tab).filter({ hasText: file.name }).click()
+    await editCurrent(tab, {
+      section, displayName: section === '学校政策与通知' ? '奖学金评定办法' : undefined,
+      tags: section === '获奖证书' ? '奖学金，模拟活动' : undefined,
+    })
+  }
+  for (const [file, section] of files) {
+    await sectionButton(tab, section).click()
+    assert.equal(await sectionButton(tab, section).getAttribute('aria-pressed'), 'true')
+    await checkResultNames(tab, [file.name])
+    assert.ok((await results(tab).innerText()).includes(section))
+  }
+  const names = files.map(([file]) => file.name)
+  await sectionButton(tab, '全部资料').click()
+  await checkResultNames(tab, names)
+  await search(tab).fill('奖学金')
+  await checkResultNames(tab, ['通知01.pdf', '证书01.png'])
+  await sectionButton(tab, '学校政策与通知').click()
+  assert.equal(await search(tab).inputValue(), '奖学金')
+  await checkResultNames(tab, ['奖学金评定办法'])
+  await resetFilters(tab).click()
+  await checkResultNames(tab, names)
+  assert.equal(await sectionButton(tab, '全部资料').getAttribute('aria-pressed'), 'true')
+  await search(tab).fill('通知01')
+  await checkResultNames(tab, ['奖学金评定办法'])
+  await results(tab).click()
+  assert.ok((await details(tab).innerText()).includes('通知01.pdf'))
+  await verifyDownload(tab, '通知01.pdf', samples[0][1])
+  await details(tab).getByRole('button', { name: '关闭详情' }).click()
+  await search(tab).fill('模拟活动')
+  await checkResultNames(tab, ['证书01.png'])
+})
+
+test('自定义板块：从未分类移动同名样本，刷新后能按板块选中正确原件', async t => {
+  const tab = await catalogTab(t)
+  await enterLibrary(tab)
+  const a = sample('证明.txt', 'A123'), b = sample('证明.txt', 'B456')
+  await saveFiles(tab, a)
+  await results(tab).filter({ hasText: a.name }).click()
+  await editCurrent(tab, { section: '活动证明' })
+  await saveFiles(tab, b)
+  await results(tab).nth(1).waitFor()
+  const before = await records(tab)
+  assert.equal(before.ids.length, 2)
+  assert.deepEqual(before.keys, before.ids)
+  await tab.getByRole('button', { name: '新建板块' }).click()
+  await tab.getByRole('textbox', { name: '板块名称' }).fill('实习材料')
+  await tab.getByRole('button', { name: '创建板块' }).click()
+  await sectionButton(tab, '实习材料').waitFor()
+  const trigger = tab.getByRole('button', { name: '新建板块' })
+  await trigger.and(tab.locator(':focus')).waitFor() // 表单收起后，焦点应回到发起按钮。
+  await sectionButton(tab, '未分类').click()
+  await checkResultNames(tab, [b.name])
+  await results(tab).click()
+  await editCurrent(tab, { section: '实习材料' })
+  await checkResultNames(tab, [])
+  await enterLibrary(tab)
+  await sectionButton(tab, '全部资料').click()
+  await results(tab).nth(1).waitFor()
+  assert.equal(await results(tab).count(), 2)
+  for (const [section, file] of [['活动证明', a], ['实习材料', b]]) {
+    await sectionButton(tab, section).click()
+    await checkResultNames(tab, [file.name])
+    await results(tab).click()
+    assert.ok((await details(tab).innerText()).includes(section))
+    assert.ok((await details(tab).innerText()).includes(file.name))
+    await verifyDownload(tab, file.name, file.buffer)
+    await details(tab).getByRole('button', { name: '关闭详情' }).click()
+  }
+  assert.deepEqual(await records(tab), before, '调整归属或刷新不能增加、替换或删除原件')
+})
+
+for (const width of [1280, 320]) {
+  test(width + 'px：无结果能清除，窄屏无需横向滚动即可打开搜索结果和详情', async t => {
+    const tab = await catalogTab(t, width)
+    await enterLibrary(tab)
+    const file = sample('窄屏' + 'a'.repeat(75) + '.txt', 'narrow synthetic data')
+    await saveFiles(tab, file)
+    await sectionButton(tab, '未分类').click()
+    await search(tab).fill('不存在的搜索词')
+    await tab.getByRole('heading', { name: '没有匹配的资料' }).waitFor()
+    await checkResultNames(tab, [])
+    await resetFilters(tab).click()
+    await checkResultNames(tab, [file.name])
+    assert.equal(await search(tab).inputValue(), '')
+    await search(tab).fill('窄屏')
+    const row = results(tab)
+    await row.waitFor()
+    async function assertFits(element) {
+      assert.ok(await element.evaluate(el => {
+        const { left, right } = el.getBoundingClientRect()
+        return left >= -1 && right <= window.innerWidth + 1 &&
+          document.documentElement.scrollWidth <= window.innerWidth + 1
+      }), '操作必须能在当前视口内完成')
+    }
+    await assertFits(row)
+    await row.click()
+    await details(tab).waitFor()
+    // 共用 dialog 从屏幕左侧入场；测量实际可操作状态，而非过渡中的一帧。
+    await details(tab).evaluate(dialog => Promise.all(dialog.getAnimations().map(animation => animation.finished)))
+    await assertFits(details(tab).getByRole('button', { name: '下载原件' }))
+    await verifyDownload(tab, file.name, file.buffer)
+  })
+}
+
+test('V1 原位升级：旧索引和原件可检索、可整理，原始字节和记录 ID 不变', async t => {
+  const tab = await catalogTab(t)
+  const id = '0123456789abcdef0123456789abcdef'
+  const name = '旧样本.pdf'
+  const url = new URL('/test-v1-seed', server.resolvedUrls.local[0]).href
+  await tab.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>V1 fixture</title>' }))
+  await tab.goto(url)
+  // Dexie V1 对应 IndexedDB native version 10；从真实旧表定义升级，而非伪造新版本记录。
+  await tab.evaluate(({ id, name, bytes }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('orbit.library', 10)
+    open.onupgradeneeded = () => {
+      const entries = open.result.createObjectStore('entries', { keyPath: 'id' })
+      entries.createIndex('importedAt', 'importedAt')
+      open.result.createObjectStore('originals', { keyPath: 'id' })
+    }
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction(['entries', 'originals'], 'readwrite')
+      tx.oncomplete = () => { db.close(); resolve() }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+      const data = new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' })
+      tx.objectStore('entries').add({ id, name, type: data.type, size: data.size, importedAt: 1700000000000, sectionId: null })
+      tx.objectStore('originals').add({ id, format: 'raw-v1', data })
+    }
+  }), { id, name, bytes: [...samples[0][1]] })
+  await tab.addInitScript(() => {
+    window.originalOperations = []
+    for (const method of ['get', 'getAll', 'openCursor', 'add', 'put', 'delete', 'clear']) {
+      const original = IDBObjectStore.prototype[method]
+      IDBObjectStore.prototype[method] = function (...args) {
+        if (this.name === 'originals') window.originalOperations.push(method)
+        return original.apply(this, args)
+      }
+    }
+  })
+  await enterLibrary(tab)
+  await sectionButton(tab, '未分类').click()
+  await search(tab).fill('旧样本')
+  await checkResultNames(tab, [name])
+  await results(tab).click()
+  assert.deepEqual(await tab.evaluate(() => window.originalOperations), [], '升级和检索不应读取或重写原件')
+  await verifyDownload(tab, name, samples[0][1])
+  await editCurrent(tab, { section: '学校政策与通知', displayName: '旧资料新标题', tags: '归档标签' })
+  assert.deepEqual(await tab.evaluate(() => window.originalOperations), ['get'], '修改元数据不应访问原件')
+  await enterLibrary(tab)
+  await sectionButton(tab, '学校政策与通知').click()
+  await search(tab).fill('归档标签')
+  await checkResultNames(tab, ['旧资料新标题'])
+  await results(tab).click()
+  await verifyDownload(tab, name, samples[0][1])
+  assert.deepEqual(await records(tab), { ids: [id], keys: [id], names: [name] })
+})

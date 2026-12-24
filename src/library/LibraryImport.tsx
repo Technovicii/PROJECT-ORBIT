@@ -75,6 +75,7 @@ export function LibraryImport() {
         <div>
           <h2 id="library-heading">我的文件</h2>
           <p className="library-note">{supportedFiles} · 单个文件最大 {maxFileMiB} MiB</p>
+          <p className="library-note">新资料先存入「未分类」，导入后可在文件详情中整理。</p>
         </div>
         <button className="library-action solid" disabled={busy} onClick={() => input.current?.click()}>
           <Plus />添加资料

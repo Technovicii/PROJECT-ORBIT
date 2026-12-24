@@ -1,64 +1,113 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronRight, FileImage, FileText, HardDrive } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ChevronRight, FileImage, FileText, HardDrive, Search } from 'lucide-react'
 import { library } from '../navigation'
 import { formatSize } from './filePolicy'
-import { libraryService, storageMessage, type LibraryEntry } from './libraryService'
+import { filterLibraryEntries, libraryService, storageMessage, type LibraryEntry, type LibrarySection } from './libraryService'
 import { LibraryImport } from './LibraryImport'
 import { FileDetails } from './FileDetails'
+import { SectionNav } from './SectionNav'
 import './library.css'
 
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+type Scope = string | null | undefined
 
 export function LibraryPage({ children }: { children: ReactNode }) {
   const [files, setFiles] = useState<LibraryEntry[]>()
+  const [sections, setSections] = useState<LibrarySection[]>()
+  const [scope, setScope] = useState<Scope>()
+  const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const entry = files?.find(file => file.id === selected)
 
-  useEffect(() => libraryService.watchEntries(setFiles, reason => setError(storageMessage(reason))), [attempt])
+  useEffect(() => {
+    const fail = (reason: unknown) => setError(storageMessage(reason))
+    const stopFiles = libraryService.watchEntries(setFiles, fail)
+    const stopSections = libraryService.watchSections(setSections, fail)
+    return () => { stopFiles(); stopSections() }
+  }, [attempt])
+
+  const sectionNames = useMemo(() => new Map(sections?.map(({ id, name }) => [id, name])), [sections])
+  const counts = useMemo(() => {
+    const counts = new Map<Scope, number>([[undefined, files?.length ?? 0]])
+    for (const { sectionId } of files ?? []) counts.set(sectionId, (counts.get(sectionId) ?? 0) + 1)
+    return counts
+  }, [files])
+  const visible = useMemo(() => filterLibraryEntries(files ?? [], scope, query), [files, scope, query])
+  const scopeName = scope === undefined ? '全部资料' : scope === null ? '未分类' : sectionNames.get(scope) ?? '当前板块'
+  const entry = files?.find(file => file.id === selected)
+  const filtered = scope !== undefined || !!query
+
+  function resetFilters() {
+    setScope(undefined)
+    setQuery('')
+  }
 
   return (
     <section className="library" data-module={library.id} aria-labelledby="library-heading">
       <LibraryImport />
       <p className="library-note local-note">
-        <HardDrive />资料仅保存在当前浏览器。清除站点数据会丢失副本，请保留电脑上的原件。
+        <HardDrive aria-hidden="true" />资料仅保存在当前浏览器。清除站点数据会丢失副本，请另行保留原件。
       </p>
       {error ? (
         <div role="alert">
-          无法加载文件列表。{error}
+          无法加载资料库。{error}
           <button className="library-action" onClick={() => { setError(''); setAttempt(attempt + 1) }}>重新加载</button>
         </div>
-      ) : !files ? <p role="status">正在读取资料…</p> : files.length === 0 ? (
-        <div className="placeholder library-empty">
-          {children}
-          <h2>个人资料库</h2>
-          <p>还没有文件。点击「添加资料」，保存课程讲义、校务通知、成绩单或证书的副本。</p>
-        </div>
-      ) : (
-        <div className="library-files">
-          <p>共 {files.length} 份资料 · {formatSize(files.reduce((sum, file) => sum + file.size, 0))}</p>
-          <ul aria-label="已保存文件">
-            {files.map(file => {
-              const Icon = file.type.startsWith('image/') ? FileImage : FileText
-              return (
-                <li key={file.id}>
-                  <button className="library-row" onClick={() => setSelected(file.id)} aria-haspopup="dialog">
-                    <span className="module-icon"><Icon /></span>
-                    <span className="library-name">
-                      <strong><bdi>{file.name}</bdi></strong>
-                      <small>{formatSize(file.size)} · 编号 {file.id.slice(0, 8)}</small>
-                    </span>
-                    <time dateTime={new Date(file.importedAt).toISOString()}>{date.format(file.importedAt)}</time>
-                    <ChevronRight />
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
+      ) : !files || !sections ? <p role="status">正在读取资料…</p> : (
+        <div className="library-browser">
+          <SectionNav sections={sections} scope={scope} counts={counts} onSelect={setScope} />
+          <section className="library-files" aria-labelledby="results-heading">
+            <header className="library-results-header">
+              <div className="library-results-title">
+                <h3 id="results-heading"><bdi>{scopeName}</bdi></h3>
+                <small aria-live="polite">{visible.length} 份资料</small>
+              </div>
+              <div className="library-search-tools">
+                <label className="library-search">
+                  <Search aria-hidden="true" />
+                  <input type="search" aria-label="搜索资料" placeholder="搜索显示名、原文件名或标签"
+                    value={query} onChange={event => setQuery(event.target.value)} />
+                </label>
+                {filtered && <button className="library-action" onClick={resetFilters}>清除筛选</button>}
+              </div>
+              <small className="library-note">搜索范围：<bdi>{scopeName}</bdi></small>
+            </header>
+            {visible.length ? (
+              <ul aria-label="已保存文件">
+                {visible.map(file => {
+                  const Icon = file.type.startsWith('image/') ? FileImage : FileText
+                  const section = file.sectionId ? sectionNames.get(file.sectionId) ?? '未知板块' : '未分类'
+                  return (
+                    <li key={file.id}>
+                      <button className="library-row" onClick={() => setSelected(file.id)} aria-haspopup="dialog">
+                        <span className="module-icon"><Icon aria-hidden="true" /></span>
+                        <span className="library-name">
+                          <strong><bdi>{file.displayName}</bdi></strong>
+                          <small>{file.displayName === file.name ? '显示名同原文件名' : <>原文件：<bdi>{file.name}</bdi></>}</small>
+                          <small><bdi>{section}</bdi> · {formatSize(file.size)} · 编号 {file.id.slice(0, 8)}</small>
+                          {file.tags.length > 0 && <span className="library-tags">{file.tags.map(tag => <bdi key={tag}>{tag}</bdi>)}</span>}
+                        </span>
+                        <time dateTime={new Date(file.importedAt).toISOString()}>{date.format(file.importedAt)}</time>
+                        <ChevronRight aria-hidden="true" />
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <div className="placeholder library-empty">
+                {children}
+                <h3>{query.trim() ? '没有匹配的资料' : files.length ? '这个板块还是空的' : '还没有文件'}</h3>
+                <p>{query.trim() ? '试试原文件名或标签，或清除筛选返回全部资料。' : files.length
+                  ? '从「全部资料」打开文件详情，选择「编辑资料」即可更换主板块。'
+                  : '点击「添加资料」导入第一份文件。新资料先放入「未分类」，可在详情中整理。'}</p>
+              </div>
+            )}
+          </section>
         </div>
       )}
-      {entry && <FileDetails entry={entry} onClose={() => setSelected(undefined)} />}
+      {entry && sections && <FileDetails key={entry.id} entry={entry} sections={sections} onClose={() => setSelected(undefined)} />}
     </section>
   )
 }
