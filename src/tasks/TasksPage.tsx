@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CheckCheck, CircleCheck, ListTodo, Plus, Repeat2, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import type { TaskRevealRequest } from './taskReveal'
 import { dueGroup, dueLabels } from './taskDates'
 import type { Task, TaskPriority } from './taskModel'
 import { selectTaskGroups, taskView, type TaskView } from './taskSelectors'
@@ -30,7 +31,7 @@ const views = [
   { id: 'trash', label: '回收站', icon: Trash2 },
 ] as const
 
-export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: (() => boolean) | null) => void }) {
+export function TasksPage({ registerLeaveGuard, revealRequest }: { revealRequest?: TaskRevealRequest | null; registerLeaveGuard: (guard: (() => boolean) | null) => void }) {
   const { tasks, series, loading, error, retry } = useTasks()
   const now = useTaskNow()
   const [view, setView] = useState<View>('pending')
@@ -151,6 +152,55 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     setActionError('')
     setOpened(t)
   }
+  const [revealed, setRevealed] = useState<{ id: string; group: string; request: TaskRevealRequest } | null>(null)
+  const handledRequest = useRef<TaskRevealRequest | null>(null)
+  useLayoutEffect(() => {
+    if (!revealRequest || handledRequest.current === revealRequest || loading) return
+    handledRequest.current = revealRequest
+    const t = tasks.find(row => row.id === revealRequest.taskId)
+    if (error || !t || taskView(t, seriesById) !== 'pending') {
+      setNotice({text: error ? '无法读取任务，请重试。' : '这条提醒对应的任务已不存在或不再待办。'})
+      revealRequest.resolve(false); return
+    }
+    // Never jump through an active dialog or interrupt a pending write. A dirty
+    // detail editor is only discarded after its *own* guard allows the switch.
+    const modal = document.querySelector('dialog:modal')
+    if (lock.current || pendingChecklists.current.size || createOpen || decision ||
+      (modal && !modal.matches('.task-detail')) ||
+      (currentOpened.current?.id !== t.id && !editorGuard.current())) {
+      revealRequest.resolve(false); return
+    }
+    setView('pending')
+    if (query && !selectTaskGroups([t], 'pending', query, 'all', now, series).length) setQuery('')
+    if (priority !== 'all' && priority !== t.priority) setPriority('all')
+    if (kind !== 'all' && (kind === 'recurring') !== !!t.seriesId) setKind('all')
+    setFocusSubtasks(0); setActionError('')
+    editorScroll.current = null
+    origin.current = addButton.current
+    setOpened(t)
+    setRevealed({id:t.id, group:dueGroup(t,now), request:revealRequest})
+  }, [revealRequest, loading, error, tasks, seriesById, createOpen, decision, query, priority, kind, now, series])
+  useEffect(() => {
+    if (!revealed) return
+    const timer = window.setTimeout(() => setRevealed(null), 2300)
+    return () => window.clearTimeout(timer)
+  }, [revealed])
+  useLayoutEffect(() => {
+    if (!revealed || revealRequest !== revealed.request || opened?.id !== revealed.id) return
+    const frame = requestAnimationFrame(() => {
+      const row = list.current?.querySelector<HTMLButtonElement>('[data-task-id="'+CSS.escape(revealed.id)+'"]')
+      const detail = list.current?.parentElement?.querySelector<HTMLDialogElement>('dialog.task-detail[open]')
+      const title = detail?.querySelector<HTMLInputElement>('input[name=title]')
+      const target = currentTasks.current.find(t => t.id === revealed.id)
+      if (!row || !title || detail?.dataset.detailTaskId !== revealed.id || !target ||
+        taskView(target, currentSeries.current) !== 'pending') { revealed.request.resolve(false); return }
+      origin.current = row
+      if (!detail.matches(':modal')) row.scrollIntoView({block:'nearest'})
+      title.focus()
+      revealed.request.resolve(document.activeElement === title)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [revealed, revealRequest, opened?.id])
   function switchView(next: View) {
     if (next === view || lock.current || pendingChecklists.current.size || !editorGuard.current()) return
     closeEditor(false)
@@ -266,7 +316,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         setNotice({ text: '任务已永久删除。' })
         requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }))
       } else if (change === 'copy' || change === 'copyAllDay' || change === 'copyUndated') {
-        await taskService.create({ ...task, dueDate: change === 'copyUndated' ? null : task.dueDate,
+        await taskService.create({ ...task, reminder:null, dueDate: change === 'copyUndated' ? null : task.dueDate,
           dueTime: change === 'copy' ? task.dueTime : null })
         setNotice({ text: '已另建一条单次待办，系列历史未改变。' })
       } else if (s && (change === 'complete' || change === 'completeRemaining' || change === 'skip')) {
@@ -346,7 +396,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         {notice.text}{notice.action && (!notice.action.afterSeen || tasks.some(t => t.id === notice.action!.afterSeen)) && <button className="task-text-btn" onClick={notice.action.run} disabled={busy || writingChecklist}>{notice.action.label}</button>}</div>}</div>
       {actionError && !decision && !opened && <p className="task-error" role="alert">{actionError}</p>}
     </div>
-    <div className={'task-workarea' + (opened ? ' task-with-detail' : '')}>
+    <div data-reminder-reveal={revealed && opened?.id === revealed.id ? 'true' : undefined} className={'task-workarea' + (opened ? ' task-with-detail' : '')}>
       <div ref={list} className="task-scroll" aria-label="任务清单">
         {error ? <div className="task-empty" role="alert"><h3>读取任务失败</h3><p>{error}</p>
           <button className="task-btn" onClick={retry}>重新读取</button></div> :
@@ -354,7 +404,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
             view === 'series' ? <RecurringSeriesView tasks={tasks} series={series} query={seriesQuery} status={status} busy={busy}
               onSelect={select} onManage={manage} onClear={clearSeries} onAdd={openCreateDialog}
               expanded={expandedSeries} onExpand={setExpandedSeries} /> :
-            <TaskList key={view} query={query} tasks={tasks} appendDrafts={inlineDrafts.current} rememberDraft={rememberInline} writingChecklist={writingChecklist} markPending={markChecklist} seriesById={seriesById} groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
+            <TaskList key={view} revealed={revealed} query={query} tasks={tasks} appendDrafts={inlineDrafts.current} rememberDraft={rememberInline} writingChecklist={writingChecklist} markPending={markChecklist} seriesById={seriesById} groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
               filtered={filtered} selectedId={opened?.id} busy={busy} onSelect={select} onClear={clear}
               onAdd={openCreateDialog} onToggle={toggleParent}
               onRestore={t => void mutate(t, 'restore', t.seriesId ? seriesById.get(t.seriesId) : undefined)}

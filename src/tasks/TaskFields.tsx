@@ -1,7 +1,9 @@
-import { useId, useRef, type Ref, type ReactNode } from 'react'
+import { useId, useRef, useState, type Ref, type ReactNode } from 'react'
 import { Check, Flag } from 'lucide-react'
 import { addLocalDays, deadlineWarning, localDateKey } from './taskDates'
 import type { TaskDraft, TaskPriority } from './taskModel'
+
+import { ReminderFields } from './ReminderFields'
 
 const priorityLabels: Record<TaskPriority, string> = { high: '高', medium: '中', low: '低' }
 
@@ -18,6 +20,9 @@ type FieldError = { field: keyof TaskDraft; message: string }
 type FieldProps = {
   draft: TaskDraft
   change: (patch: Partial<TaskDraft>) => void
+  now: Date
+  reminderKey?: string | number
+  reminderDisabled?: boolean
   create?: boolean
   readOnly?: boolean
   error?: FieldError
@@ -32,19 +37,21 @@ function FieldMessage({ error, field, id }: ErrorProps) {
   return error?.field === field ? <p className="task-field-error" role="alert" id={id}>{error.message}</p> : null
 }
 
-function ScheduleFields({ draft, change, create, readOnly, error }: FieldProps) {
+function ScheduleFields({ draft, change, create, readOnly, reminderDisabled, now, error }: FieldProps) {
   const id = useId()
   const date = { error, field: 'dueDate', id: id + '-date-error' } as const
   const time = { error, field: 'dueTime', id: id + '-time-error' } as const
   const prefix = create ? '新任务' : ''
   const dateInput = useRef<HTMLInputElement>(null)
   const timeInput = useRef<HTMLInputElement>(null)
+  const [resetHint,setResetHint] = useState('')
   function clear(clearDateEditor: boolean) {
     // A partially typed native control may have value="" even while it displays
     // editable segments. Reset those too without interrupting manual date entry.
     if (clearDateEditor && dateInput.current) dateInput.current.value = ''
     if (timeInput.current) timeInput.current.value = ''
-    change({ dueDate: null, dueTime: null })
+    setResetHint('')
+    change({ dueDate: null, dueTime: null, reminder: null })
   }
   const warning = !create && deadlineWarning(draft)
   return <fieldset className="task-detail-schedule" disabled={readOnly}>
@@ -55,7 +62,13 @@ function ScheduleFields({ draft, change, create, readOnly, error }: FieldProps) 
         <FieldMessage {...date} /></div>
       <div><label>截止时间 <small>{create && !draft.dueTime ? '可选 · 全天' : '可选'}</small>
         <input ref={timeInput} name="dueTime" type="time" aria-label={prefix + '截止时间'} {...errorAttrs(time)}
-          disabled={!draft.dueDate} value={draft.dueTime ?? ''} onChange={e => change({ dueTime: e.target.value || null })} /></label>
+          disabled={!draft.dueDate} value={draft.dueTime ?? ''} onChange={e => {
+            const dueTime = e.target.value || null
+            if (draft.reminder && !!dueTime !== !!draft.dueTime) {
+              setResetHint(dueTime ? '已改为精确截止时间，请重新选择提醒方式。' : '已改为全天截止，请重新选择全天提醒方式。')
+              change({dueTime,reminder:null})
+            } else change({dueTime})
+          }} /></label>
         <FieldMessage {...time} /></div>
     </div>
     {create && <div className="task-shortcuts" role="group" aria-label="快捷日期">
@@ -63,6 +76,9 @@ function ScheduleFields({ draft, change, create, readOnly, error }: FieldProps) 
       <button type="button" onClick={() => change({ dueDate: addLocalDays(new Date(), 1) })}>明天</button>
       <button type="button" onClick={() => clear(true)}>清除日期</button>
     </div>}
+    <ReminderFields draft={draft} now={now} disabled={readOnly || reminderDisabled} focusDate={() => dateInput.current?.focus()}
+      setRule={reminder => { setResetHint(''); change({reminder}) }} resetHint={resetHint}
+      error={error?.field === 'reminder' ? error.message : undefined}/>
     {warning && <p className="task-time-warning">{warning}</p>}
   </fieldset>
 }
@@ -104,7 +120,8 @@ export function TaskFormFields({ titleRef, afterNotes, afterSchedule, ...props }
       {...errorAttrs(notes)} onChange={e => change({ notes: e.target.value })} /></label>
       <FieldMessage {...notes} /></div>
     {afterNotes}
-    <ScheduleFields {...props} />
+    {/* Scope/reset keys must not collide with the adjacent recurrence editor. */}
+    <ScheduleFields key={`reminder-schedule:${props.reminderKey ?? 'default'}`} {...props} />
     {afterSchedule}
     <PriorityField {...props} />
   </>

@@ -1,12 +1,13 @@
-import { Bell, Menu, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
+import { Menu, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
+import { ReminderCenter } from '../reminders/ReminderCenter'
 import { ThemeSwitcher } from './ThemeSwitcher'
 
 type Props = {
   name: string; onMenu: () => void; drawerOpen: boolean; sidebarExpanded: boolean
-  onToggleSidebar: () => void
+  onToggleSidebar: () => void; onViewTask: (taskId: string) => Promise<boolean>
 }
 
-export function Header({ name, onMenu, drawerOpen, sidebarExpanded, onToggleSidebar }: Props) {
+export function Header({ name, onMenu, drawerOpen, sidebarExpanded, onToggleSidebar, onViewTask }: Props) {
   const sidebarLabel = sidebarExpanded ? '隐藏侧边栏' : '显示侧边栏'
   return (
     <header className="topbar">
@@ -24,7 +25,7 @@ export function Header({ name, onMenu, drawerOpen, sidebarExpanded, onToggleSide
             <Search /><span>搜索工作台</span>
           </button>
           <ThemeSwitcher />
-          <button className="icon-button" disabled aria-label="通知（暂未开放）"><Bell /></button>
+          <ReminderCenter onViewTask={onViewTask} />
           <span className="divider" />
           <span className="avatar" role="img" aria-label="用户头像占位" />
         </div>

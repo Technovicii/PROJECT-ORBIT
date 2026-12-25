@@ -5,6 +5,8 @@ import { isTaskConflict, taskErrorMessage, taskService } from './taskService'
 import { SubtaskFields, SubtaskReadOnly, type SubtaskEditor } from './SubtaskFields'
 import { submittedRows } from './subtaskDraft'
 import { previewTemplateChange, sameSubtaskTemplates, subtaskTemplates } from './subtaskModel'
+import { confirmNewPastReminder, reminderProblem } from './reminderForm'
+import { sameReminder } from './reminderModel'
 import { TaskFormFields } from './TaskFields'
 
 import { RecurrenceFields } from './RecurrenceFields'
@@ -35,10 +37,10 @@ type Props = {
 function equalDraft(a: TaskDraft, b: TaskDraft) {
   return a.title === b.title && a.notes === b.notes && a.priority === b.priority &&
     a.dueDate === b.dueDate && a.dueTime === b.dueTime &&
-    sameSubtaskTemplates(submittedRows(a.subtasks,b.subtasks), b.subtasks)
+    sameReminder(a.reminder,b.reminder) && sameSubtaskTemplates(submittedRows(a.subtasks,b.subtasks), b.subtasks)
 }
-function toDraft({ title, notes, priority, dueDate, dueTime, subtasks }: Task): TaskDraft {
-  return { title, notes, priority, dueDate, dueTime, subtasks: subtaskTemplates(subtasks) }
+function toDraft({ title, notes, priority, dueDate, dueTime, subtasks, reminder }: Task): TaskDraft {
+  return { title, notes, priority, dueDate, dueTime, reminder, subtasks: subtaskTemplates(subtasks) }
 }
 
 function forScope(task: Task, series: RecurrenceSeries | undefined, scope: Scope): Edit {
@@ -153,7 +155,10 @@ export function TaskDetails({ initial, focusSubtasks, live, tasks, series: liveS
     setError('')
     try {
       const validate = rule || series ? normalizeRecurringTaskDraft : normalizeTaskDraft
-      const { subtasks, ...scalar } = draft
+      const { subtasks, reminder, ...fields } = draft
+      const scalar = sameReminder(reminder, original.draft.reminder) ? fields : {...fields, reminder:reminder ?? null}
+      const invalidReminder = reminderProblem(reminder)
+      if (invalidReminder) { setError(invalidReminder); return }
       const rows = submittedRows(subtasks,original.draft.subtasks)
       // Omission is intentional: a scalar-only change must preserve current-only edits.
       const input = !checklistReadOnly && !sameSubtaskTemplates(rows,original.draft.subtasks) ? {...scalar,subtasks:rows} : scalar
@@ -173,6 +178,7 @@ export function TaskDetails({ initial, focusSubtasks, live, tasks, series: liveS
           setConfirmRule(true); return
         }
       }
+      if (!confirmNewPastReminder(draft, original.draft)) return
       updating.current = true
       setSaving(true)
       if (series && current) {
@@ -189,7 +195,7 @@ export function TaskDetails({ initial, focusSubtasks, live, tasks, series: liveS
       if (isTaskConflict(cause)) setConflict(true)
     } finally { updating.current = false; setSaving(false) }
   }
-  return <dialog className="task-detail" ref={dialog} aria-label="任务详情"
+  return <dialog data-detail-task-id={base.id} className="task-detail" ref={dialog} aria-label="任务详情"
     onCancel={e => { e.preventDefault(); if (!composing.current && !editor.current?.dismiss()) onClose() }}
     onKeyDown={e => {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 &&
@@ -234,7 +240,7 @@ export function TaskDetails({ initial, focusSubtasks, live, tasks, series: liveS
             onChange={e => changeScope(e.target.value as Scope)}><option value="this">仅本次</option>
             <option value="future">本次及以后</option></select><small>{scope === 'this' ? '仅修改本次，不会更改重复日期和系列模板。' :
               '以下是系列默认值。请核对新首日和预览；确认后生效，旧历史不变。'}</small></label>}
-          <TaskFormFields draft={draft} change={change} titleRef={title} readOnly={readOnly}
+          <TaskFormFields now={now} reminderKey={scope+':'+reloadKey} reminderDisabled={checklistReadOnly || locked} draft={draft} change={change} titleRef={title} readOnly={readOnly}
             afterNotes={checklistReadOnly ? <SubtaskReadOnly items={base.subtasks} /> :
               <SubtaskFields key={scope+':'+reloadKey} ref={editor} setPending={pending => {
                 setBulkPending(pending)

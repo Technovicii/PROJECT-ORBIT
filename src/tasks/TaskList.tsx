@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { ChevronDown, ClipboardCheck, Flag, Repeat2, RotateCcw, Trash2 } from 'lucide-react'
 import type { Task } from './taskModel'
 import { deadlineWarning } from './taskDates'
@@ -23,6 +23,7 @@ type Props = {
   filtered: boolean
   hasAny: boolean
   hasCompleted: boolean
+  revealed?: { id: string; group: string } | null
   selectedId?: string
   busy: boolean
   onSelect: (task: Task, trigger: HTMLElement, organize?: boolean) => void
@@ -33,10 +34,17 @@ type Props = {
   onAdd: (trigger: HTMLElement) => void
 }
 
-export function TaskList({ groups, tasks, seriesById, view, query, appendDrafts, rememberDraft, writingChecklist, markPending, filtered, hasAny, hasCompleted, selectedId, busy,
+export function TaskList({ revealed, groups, tasks, seriesById, view, query, appendDrafts, rememberDraft, writingChecklist, markPending, filtered, hasAny, hasCompleted, selectedId, busy,
   onSelect, onToggle, onRestore, onPurge, onClear, onAdd }: Props) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [expanded,setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  useLayoutEffect(() => {
+    if (!revealed) return
+    setCollapsed(previous => {
+      if (!previous.has(revealed.group)) return previous
+      const next = new Set(previous); next.delete(revealed.group); return next
+    })
+  }, [revealed])
   function toggle(id:string) {
     setExpanded(prev => { const next=new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
   }
@@ -68,7 +76,7 @@ export function TaskList({ groups, tasks, seriesById, view, query, appendDrafts,
         const reopen = !series || !done || (series.undo?.previousTaskId === task.id && taskService.canReopen(task, series, tasks))
         const overdue = group.key === 'overdue'
         const warning = deadlineWarning(task)
-        return <li key={task.id} className={'task-row' + (selectedId === task.id ? ' task-selected' : '')}>
+        return <li key={task.id} className={'task-row' + (selectedId === task.id ? ' task-selected' : '') + (revealed?.id === task.id ? ' task-reminder-highlight' : '')}>
           {view !== 'trash' && <label className="task-check-area"><input type="checkbox" checked={done}
             aria-label={(!reopen ? '已完成：' : done ? '重新打开：' : '完成：') + task.title} disabled={busy || writingChecklist || !reopen}
             onChange={() => onToggle(task)} /></label>}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarDays } from 'lucide-react'
+import type { TaskRevealRequest } from '../tasks/taskReveal'
 import { TasksPage } from '../tasks/TasksPage'
 import { LibraryPage } from '../library/LibraryPage'
 import { library, pageLabel, workspace, tasks, tools, type Module, type Navigate, type Page, type RegisterLeaveGuard } from '../navigation'
@@ -131,11 +132,11 @@ function Placeholder({ page }: { page: Module }) {
   )
 }
 
-export function PageContent({ page, onNavigate, registerLeaveGuard }: {
-  page: Page; onNavigate: Navigate; registerLeaveGuard: RegisterLeaveGuard
+export function PageContent({ page, onNavigate, registerLeaveGuard, revealRequest }: {
+  page: Page; onNavigate: Navigate; registerLeaveGuard: RegisterLeaveGuard; revealRequest?: TaskRevealRequest | null
 }) {
   usePageTitle(page)
-  if (page.id === tasks.id) return <TasksPage registerLeaveGuard={registerLeaveGuard} />
+  if (page.id === tasks.id) return <TasksPage registerLeaveGuard={registerLeaveGuard} revealRequest={revealRequest} />
   if (page.id === library.id) return <Library />
   if (page.id !== 'dashboard') return <Placeholder page={page} />
 

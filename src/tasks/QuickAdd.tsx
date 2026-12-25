@@ -9,6 +9,7 @@ import { TaskFormFields } from './TaskFields'
 import type { RecurrenceRule } from './recurrenceModel'
 import { recurrenceProblem } from './recurrenceDates'
 import { RecurrenceFields } from './RecurrenceFields'
+import { confirmNewPastReminder, reminderProblem } from './reminderForm'
 import { localDateKey } from './taskDates'
 
 export type CreateMode = 'task' | 'series'
@@ -71,7 +72,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
   const heading = useId()
   const description = useId()
   const ruleDirty = seriesOnly ? !(rule?.kind === 'daily' && rule.interval === 1 && rule.endDate === null) : rule !== null
-  const dirty = bulkPending || !!submittedRows(draft.subtasks).length || ruleDirty || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
+  const dirty = !!draft.reminder || bulkPending || !!submittedRows(draft.subtasks).length || ruleDirty || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
 
   useLayoutEffect(() => {
     const node = dialog.current
@@ -143,11 +144,14 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
       const rows = submittedRows(draft.subtasks)
       const input = { ...draft, subtasks: rows.length ? rows : undefined }
       const validate = rule ? normalizeRecurringTaskDraft : normalizeTaskDraft
+      const problem = reminderProblem(input.reminder)
+      if (problem) throw new TaskInputError('reminder', problem)
       const incomplete = incompleteSchedule(dialog.current)
       if (incomplete) {
         // Preserve normal first-error order (title, notes, etc.) before native
         // controls that would otherwise turn a partial value into null.
         validate(input)
+        if (incomplete.name === 'reminderTime') throw new TaskInputError('reminder','请填写完整的全天提醒时刻。')
         if (incomplete.name !== 'dueDate' && incomplete.name !== 'dueTime') {
           setFailure({ nativeField: 'recurrenceEndDate', message: '请填写完整的重复结束日期。' }); setBusy(false); return
         }
@@ -164,6 +168,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
           return
         }
       }
+      if (!confirmNewPastReminder(input)) { locked.current = false; setBusy(false); return }
       row = rule ? await taskService.createRecurring(input, rule) : await taskService.create(input)
     } catch (cause) {
       setFailure({ field: cause instanceof TaskInputError ? cause.field : undefined, message: taskErrorMessage(cause) })
@@ -226,7 +231,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
       onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}>
       <div className="task-create-body">
         <fieldset disabled={busy}>
-          <TaskFormFields create titleRef={title} draft={draft} change={change}
+          <TaskFormFields create now={now} reminderKey={continued} titleRef={title} draft={draft} change={change}
             afterNotes={<><SubtaskFields key={continued} ref={editor} setPending={setBulkPending} rows={draft.subtasks} change={subtasks => change({subtasks})}
               disabled={busy} error={failure?.field === 'subtasks' ? failure.message : undefined} />
               {seriesOnly && <p className="task-recur-help">截止日期是这个系列的首次日期，可在下方修改。</p>}</>}

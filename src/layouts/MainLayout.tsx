@@ -9,9 +9,9 @@ function initialSidebarExpanded() {
   catch { return true }
 }
 
-type Props = { page: Page, onNavigate: Navigate, children: ReactNode }
+type Props = { page: Page, onNavigate: Navigate, onViewTask: (taskId: string) => Promise<boolean>, children: ReactNode }
 
-export function MainLayout({ page, onNavigate, children }: Props) {
+export function MainLayout({ page, onNavigate, onViewTask, children }: Props) {
   const drawer = useRef<HTMLDialogElement>(null)
   const [sidebarExpanded, setSidebarExpanded] = useState(initialSidebarExpanded)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -51,7 +51,7 @@ export function MainLayout({ page, onNavigate, children }: Props) {
       </dialog>
       <div className="workspace">
         <Header name={pageLabel(page)} onMenu={openDrawer} drawerOpen={drawerOpen}
-          sidebarExpanded={sidebarExpanded} onToggleSidebar={toggleSidebar} />
+          sidebarExpanded={sidebarExpanded} onToggleSidebar={toggleSidebar} onViewTask={onViewTask} />
         <main key={page.id}>{children}</main>
       </div>
     </div>

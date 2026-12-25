@@ -1,0 +1,12 @@
+.task-reminder-fields { min-width: 0; margin-block-start: 5px; }
+.task-center .task-reminder-toggle { color: var(--accent-text); text-align: start; white-space: normal; }
+.task-reminder-toggle svg { flex-shrink: 0; }
+.task-reminder-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.task-reminder-options { display: grid; align-items: start; gap: 7px; padding: 9px; margin-block: 3px;
+  min-width: 0; border: 1px solid var(--task-line); background: var(--task-soft); border-radius: 8px; }
+.task-reminder-options :is(select,input) { width: 100%; max-width: 100%; }
+.task-reminder-preview { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.task-reminder-preview time { font-weight: 600; color: var(--text); }
+.task-reminder-preview span { display: block; }
+.task-row.task-reminder-highlight { outline: 2px solid var(--accent-text); outline-offset: -2px; border-radius: 8px; }
+.task-workarea[data-reminder-reveal="true"] .task-detail { outline: 2px solid var(--accent-text); outline-offset: -2px; }

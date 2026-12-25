@@ -1,3 +1,4 @@
+import { validReminder, type ReminderRule } from './reminderModel.ts'
 import { deadlineIssue } from './taskDates.ts'
 import { subtaskTemplates, type Subtask, type SubtaskTemplate } from './subtaskModel.ts'
 import { TaskInputError } from './taskInputError.ts'
@@ -8,6 +9,7 @@ export type TaskPriority = 'high' | 'medium' | 'low'
 export type TaskDraft = {
   /** Omitted means this editor is not changing the checklist. */
   subtasks?: SubtaskTemplate[]
+  reminder?: ReminderRule | null
   title: string
   notes: string
   priority: TaskPriority
@@ -17,6 +19,7 @@ export type TaskDraft = {
 export type Task = Omit<TaskDraft, 'subtasks'> & {
   subtasks?: Subtask[]
   id: string
+  reminderVersion?: number
   /** Ordinary v1 rows intentionally have none of these fields (including no unique key). */
   seriesId?: string
   occurrenceKey?: string
@@ -54,7 +57,13 @@ function normalizeDraft(draft: TaskDraft, recurring: boolean): TaskDraft {
   const issue = deadlineIssue(draft, recurring)
   if (issue) throw new TaskInputError(issue.field, issue.message)
   if (recurring && draft.dueDate === null) throw new TaskInputError('dueDate', '重复任务需要有效的截止日期。')
-  return { title, notes: draft.notes, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime,
+  if (draft.reminder != null && !validReminder(draft.reminder)) throw new TaskInputError('reminder', '请选择有效的提醒规则。')
+  const candidate = draft.reminder
+  const rule = !draft.dueDate || !candidate || ((draft.dueTime === null) !== (candidate.kind === 'allDay'))
+    ? null : candidate
+  const reminder: ReminderRule | null = !rule ? null : rule.kind === 'allDay' ? { kind: rule.kind, daysBefore: rule.daysBefore, time: rule.time }
+    : rule.kind === 'minutes' ? { kind: rule.kind, minutes: rule.minutes } : { kind: rule.kind }
+  return { ...(draft.reminder === undefined ? {} : { reminder }), title, notes: draft.notes, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime,
     ...(draft.subtasks === undefined ? {} : { subtasks: subtaskTemplates(draft.subtasks) }) }
 }
 

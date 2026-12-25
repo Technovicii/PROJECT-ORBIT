@@ -1,6 +1,7 @@
 // #27: production task service / React build, native IndexedDB, isolated offline Chromium.
 // All task text is synthetic. No real user data or external assets.
 import assert from 'node:assert/strict'
+import { fixturePage } from './reminderFixture.mjs'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { before, test } from 'node:test'
@@ -78,13 +79,13 @@ async function seedV2(p, hold=false) {
   },hold)
 }
 
-test('工作区 v2→v3：持有旧连接时不清库；释放后原位升级、旧版不能重新打开',async t=>{
-  const {page,tab}=await profile(t,1280,false);await load(page);await seedV2(page,true)
-  const before=await snap(page,true),other=await tab({enterApp:false});await load(other)
+test('工作区 v2→当前：持有旧连接时不清库；释放后原位升级、旧版不能重新打开',async t=>{
+  const {page,tab}=await profile(t,1280,false);await fixturePage(page);await page.addScriptTag({content:service});await seedV2(page,true)
+  const before=await snap(page,true),other=await tab({enterApp:false});await fixturePage(other);await other.addScriptTag({content:service})
   await assert.rejects(()=>run(other,'create',draft('被阻塞的写入',original)))
   assert.deepEqual(await snap(page,true),before)
   await page.evaluate(()=>window.checklistHeld.close());await tasks(other)
-  assert.deepEqual(await snap(other),{...before,version:30})
+  assert.deepEqual(await snap(other),{...before,version:40,stores:['recurringSeries','reminderEvents','tasks'],indexes:[['occurrenceKey',true],['reminderVersion',false],['seriesId',false]]})
   assert.deepEqual(before.stores,['recurringSeries','tasks'])
   assert.deepEqual(before.indexes,[['occurrenceKey',true],['seriesId',false]])
   assert.equal(await page.evaluate(()=>new Promise(resolve=>{
@@ -92,16 +93,16 @@ test('工作区 v2→v3：持有旧连接时不清库；释放后原位升级、
   })),'VersionError')
 })
 test('工作区 v2 升级 abort 回滚完整历史与回收站，刷新重试不补写空数组',async t=>{
-  const {page}=await profile(t,1280,false);await load(page);await seedV2(page)
+  const {page}=await profile(t,1280,false);await fixturePage(page);await page.addScriptTag({content:service});await seedV2(page)
   const before=await snap(page)
   await page.evaluate(()=>{const open=IDBFactory.prototype.open;IDBFactory.prototype.open=function(...args) {
     const q=open.apply(this,args)
-    if(args[0]==='orbit.workspace'&&args[1]===30)q.addEventListener('upgradeneeded',()=>{window.checklistAborted=true;q.transaction.abort()})
+    if(args[0]==='orbit.workspace'&&args[1]===40)q.addEventListener('upgradeneeded',()=>{window.checklistAborted=true;q.transaction.abort()})
     return q
   }})
   await assert.rejects(()=>run(page,'create',draft('不会留下',original)))
   assert.equal(await page.evaluate(()=>window.checklistAborted),true);assert.deepEqual(await snap(page),before)
-  await tasks(page);assert.deepEqual(await snap(page),{...before,version:30})
+  await tasks(page);assert.deepEqual(await snap(page),{...before,version:40,stores:['recurringSeries','reminderEvents','tasks'],indexes:[['occurrenceKey',true],['reminderVersion',false],['seriesId',false]]})
 })
 test('普通清单：相同标题独立 id；确认前不完成；精确撤销、长期重新打开和回收生命周期',async t=>{
   const {page}=await profile(t,1200,false);await load(page)

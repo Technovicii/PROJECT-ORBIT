@@ -4,6 +4,8 @@ import type { RecurrenceSeries } from './recurrenceModel'
 
 import { instantiateSubtasks, normalizeSubtasks, normalizeSubtaskTemplates, maxSubtasks } from './subtaskModel'
 
+import { sameReminder, type StoredReminderEvent } from './reminderModel'
+
 export class TaskStorageError extends Error {}
 export class TaskConflictError extends TaskStorageError {
   constructor(message = '任务已被修改、移动或删除。请重新加载最新记录后再操作；本次未写入。') { super(message) }
@@ -41,7 +43,7 @@ function storageError(error: unknown, phase: 'open' | 'read' | 'write'): Error {
 }
 
 const workspaceName = 'orbit.workspace'
-const workspaceVersion = 3
+const workspaceVersion = 4
 const nativeVersion = workspaceVersion * 10
 let needsReload = false
 let openingBlocked = false
@@ -73,7 +75,9 @@ const seriesStores = { tasks: 'id,&occurrenceKey,seriesId', recurringSeries: 'id
 db.version(2).stores(seriesStores)
 // v3 embeds bounded checklists in these existing stores. Deliberately no upgrade()
 // data rewrite: the version gate alone prevents older writers dropping new fields.
-db.version(workspaceVersion).stores(seriesStores)
+db.version(3).stores(seriesStores)
+// Sparse rules: existing rows are neither rewritten nor opted in.
+db.version(workspaceVersion).stores({ ...seriesStores, tasks: seriesStores.tasks + ',reminderVersion', reminderEvents: 'taskId' })
 
 // Only an explicit trash operation records the prior series state. Restoring
 // requires the exact resulting version, not merely a still-paused series.
@@ -83,6 +87,7 @@ export type StoredTask = Task & {
 }
 export const tasks: Table<StoredTask, string> = db.table('tasks')
 export const seriesTable: Table<RecurrenceSeries, string> = db.table('recurringSeries')
+export const reminderEvents: Table<StoredReminderEvent, string> = db.table('reminderEvents')
 export type WorkspaceSnapshot = { tasks: Task[]; series: RecurrenceSeries[] }
 
 export function assertStoredSeriesSubtasks(series: RecurrenceSeries) {
@@ -171,7 +176,7 @@ async function ensureOpen() {
   }
 }
 
-export function watchWorkspace(next: (rows: WorkspaceSnapshot) => void, error: (reason: unknown) => void): () => void {
+export function watchData<T>(read: () => Promise<T>, next: (rows: T) => void, error: (reason: unknown) => void): () => void {
   let active = true
   let subscription: { unsubscribe(): void } | undefined
   const stop = () => {
@@ -191,12 +196,7 @@ export function watchWorkspace(next: (rows: WorkspaceSnapshot) => void, error: (
     subscription = liveQuery(async () => {
       try {
         requireConnection(generation)
-        return await db.transaction('r', tasks, seriesTable, async () => {
-          const [items, series] = await Promise.all([tasks.toArray(), seriesTable.toArray()])
-          for (const row of items) assertStoredTaskSubtasks(row)
-          for (const value of series) assertStoredSeriesSubtasks(value)
-          return { tasks: items, series }
-        })
+        return await read()
       }
       catch (reason) { throw storageError(reason, 'read') }
     }).subscribe({
@@ -210,13 +210,27 @@ export function watchWorkspace(next: (rows: WorkspaceSnapshot) => void, error: (
   return stop
 }
 
-export async function write<T>(work: () => Promise<T>): Promise<T> {
+export function watchWorkspace(next: (rows: WorkspaceSnapshot) => void, error: (reason: unknown) => void): () => void {
+  return watchData(() => db.transaction('r', tasks, seriesTable, async () => {
+    const [items, series] = await Promise.all([tasks.toArray(), seriesTable.toArray()])
+    for (const row of items) assertStoredTaskSubtasks(row)
+    for (const value of series) assertStoredSeriesSubtasks(value)
+    return { tasks: items, series }
+  }), next, error)
+}
+
+export function readReminderTables<T>(work: () => Promise<T>) {
+  return db.transaction('r', tasks, seriesTable, reminderEvents, async () => await work())
+}
+export function writeReminderTables<T>(work: () => Promise<T>) { return write(work, true) }
+
+export async function write<T>(work: () => Promise<T>, reminders = false): Promise<T> {
   const generation = await ensureOpen()
   try {
     // Dexie detects a native async scope to keep its transaction context across
     // nested awaits. A plain callback returning work() can commit before the
     // caller observes the result, reporting failure after a successful write.
-    return await db.transaction('rw', tasks, seriesTable, async () => {
+    return await db.transaction('rw', reminders ? [tasks, seriesTable, reminderEvents] : [tasks, seriesTable], async () => {
       // Dexie may reopen automatically after InvalidStateError. A caller must
       // explicitly retry instead of committing later after a lost connection.
       requireConnection(generation)
@@ -250,10 +264,21 @@ export function newId(): string {
 
 export function newTask(fields: TaskDraft, now: number, projectId: string | null = null): StoredTask {
   const { subtasks, ...ordinary } = fields
-  return { ...ordinary, ...(subtasks === undefined ? {} : { subtasks: instantiateSubtasks(subtasks) }),
+  return { ...ordinary, ...(fields.reminder ? { reminderVersion: 1 } : {}), ...(subtasks === undefined ? {} : { subtasks: instantiateSubtasks(subtasks) }),
     id: newId(), projectId, createdAt: now, updatedAt: now, completedAt: null, deletedAt: null, revision: 1 }
 }
 
 export function changed<T extends StoredTask | RecurrenceSeries>(row: T, fields: Partial<NoInfer<T>>, now: number): T {
-  return { ...row, ...fields, updatedAt: now, revision: bump(row.revision) }
+  const next = { ...row, ...fields, updatedAt: now, revision: bump(row.revision) }
+  if ('completedAt' in row && 'completedAt' in next) {
+    // Old field-only callers can change the date without knowing about reminders.
+    if (!next.dueDate || (next.reminder && (next.dueTime === null) !== (next.reminder.kind === 'allDay'))) {
+      if (next.reminder) next.reminder = null
+    }
+    if ((row.reminder || next.reminder) && (!sameReminder(row.reminder, next.reminder) ||
+        row.dueDate !== next.dueDate || row.dueTime !== next.dueTime)) {
+      next.reminderVersion = bump(row.reminderVersion ?? 1)
+    }
+  }
+  return next
 }

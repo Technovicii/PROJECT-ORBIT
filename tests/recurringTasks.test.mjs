@@ -1,6 +1,7 @@
 // #25: production service against real IndexedDB and production React UI in offline Chromium.
 // No pre-existing user data; every test gets isolated profiles. Simulated faults are marked below.
 import assert from 'node:assert/strict'
+import { fixturePage } from './reminderFixture.mjs'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { before, test } from 'node:test'
@@ -77,7 +78,7 @@ async function seedV1(page,hold=false) {
 
 test('周期迁移：旧页阻塞不清库；释放后 v1 原字段逐项不变、索引唯一、低版本不能打开当前版本',async t=>{
   const {page,tab}=await profile(t,1200,false)
-  await page.goto(origin);const old=await seedV1(page,true)
+  await fixturePage(page);const old=await seedV1(page,true)
   const other=await tab({enterApp:false});await other.goto(origin);await card(other)
   await other.getByRole('alert').filter({hasText:/等待|旧页面|其他标签页/}).waitFor()
   assert.ok(await btn(other.locator('.task-heading'),'添加任务').isDisabled())
@@ -85,8 +86,8 @@ test('周期迁移：旧页阻塞不清库；释放后 v1 原字段逐项不变�
   await page.evaluate(()=>window.recurrenceV1Blocker.close())
   await openTasks(other)
   const migrated=await snapshot(other)
-  assert.equal(migrated.version,30);assert.deepEqual(migrated.rows,old);assert.deepEqual(migrated.series,[])
-  assert.deepEqual(migrated.names,['recurringSeries','tasks'])
+  assert.equal(migrated.version,40);assert.deepEqual(migrated.rows,old);assert.deepEqual(migrated.series,[])
+  assert.deepEqual(migrated.names,['recurringSeries','reminderEvents','tasks'])
   assert.ok(migrated.indexes.some(([n,k,u])=>n==='occurrenceKey'&&k==='occurrenceKey'&&u))
   assert.equal(await page.evaluate(()=>new Promise(resolve=>{
     const q=indexedDB.open('orbit.workspace',10);q.onerror=()=>resolve(q.error.name);q.onsuccess=()=>{q.result.close();resolve('opened')}
@@ -96,7 +97,7 @@ test('周期迁移：旧页阻塞不清库；释放后 v1 原字段逐项不变�
 
 test('模式升级中途 abort 原子回退 v1；重新加载后可无损升级',async t=>{
   const {page}=await profile(t,1200,false)
-  await load(page);const old=await seedV1(page)
+  await fixturePage(page);await page.addScriptTag({content:helper});const old=await seedV1(page)
   await page.evaluate(()=>{
     const original=IDBDatabase.prototype.createObjectStore
     IDBDatabase.prototype.createObjectStore=function(...args){
