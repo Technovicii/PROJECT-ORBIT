@@ -261,3 +261,25 @@ html:has(.task-create:modal), .shell:has(.task-create:modal) .sidebar,
   .task-create-body, .task-create-discard { padding-block: 12px; }
   .task-create-body > fieldset { gap: 12px; }
 }
+
+/* Repeats use a quiet secondary label; the actual due date stays prominent. */
+.task-row-repeat { display: inline-flex; vertical-align: middle; align-items: center; gap: 3px; margin-inline: 6px;
+  font-size: 12px; line-height: 1.5; color: var(--accent-text); overflow-wrap: anywhere; }
+.task-row-repeat .lucide { width: 13px; height: 13px; flex: none; }
+.task-repeat-info { padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--task-line);
+  border-radius: 9px; background: var(--task-soft); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.task-repeat-info h3 { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--accent-text); }
+.task-repeat-info dl { margin: 6px 0 0; }
+.task-repeat-info dl > div { display: grid; grid-template-columns: 4.5em minmax(0,1fr); gap: 8px; }
+.task-repeat-info dt { color: var(--muted); }
+.task-repeat-info dd { margin: 0; font-variant-numeric: tabular-nums; }
+.task-repeat-actions,.task-confirm .task-footer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-repeat-actions { margin-top: 6px; }
+.task-repeat-actions .task-chip { background: var(--surface); border: 1px solid var(--edge); }
+.task-center .task-views { max-width: 100%; flex-wrap: wrap; }
+.task-notice { flex-wrap: wrap; }
+@media (max-width: 450px) {
+  .task-views { width: 100%; }
+  .task-views button { flex: 1; padding-inline: 4px; font-size: 12px; gap: 3px; }
+  .task-filters .task-search { flex: 1 0 100%; }
+}

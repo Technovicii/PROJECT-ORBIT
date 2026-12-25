@@ -1,0 +1,24 @@
+.task-recur-fields { min-width: 0; }
+.task-recur-fields .task-recur-mode { display:flex; align-items:center; gap:12px; min-height:38px; }
+.task-recur-fields .task-recur-mode label { display:inline-flex; align-items:center; gap:6px; font-weight:650; }
+.task-recur-fields .task-recur-mode svg { color:var(--accent-text); width:16px; height:16px; }
+.task-recur-fields :is(input,select) { min-height:38px; max-width:100%; }
+.task-recur-options { display:grid; gap:10px; padding:12px; margin-top:8px; border:1px solid var(--task-line); border-radius:10px; background:var(--task-soft); }
+.task-recur-options label { font-size:13px; font-weight:600; }
+.task-recur-options .task-recur-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.task-recur-options .task-recur-pair :is(select,input) { display:block; width:100%; margin-top:4px; font-variant-numeric:tabular-nums; background:var(--input); }
+.task-recur-week legend { font-size:13px; font-weight:600; }
+.task-recur-week > div { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+.task-recur-week button { min-width:36px; min-height:36px; border-radius:8px; border:1px solid var(--edge); background:var(--surface); }
+.task-recur-week button[aria-pressed=true] { background:var(--selected); color:var(--accent-text); border-color:var(--accent-text); font-weight:750; }
+.task-recur-help,.task-recur-preview > p { color:var(--muted); font-size:12px; line-height:1.55; }
+.task-recur-preview { padding-top:8px; border-top:1px solid var(--task-line); overflow-wrap:anywhere; }
+.task-recur-preview strong { font-size:13px; }
+.task-recur-preview ol { display:flex; flex-wrap:wrap; gap:4px 12px; list-style:none; padding:0; margin:4px 0 0; }
+.task-recur-preview time { font-variant-numeric:tabular-nums; font-size:12px; }
+.task-recur-preview li small { display:block; color:var(--task-alert); }
+.task-recur-error { color:var(--task-alert); font-size:13px; overflow-wrap:anywhere; }
+@media(max-width:440px) {
+  .task-recur-options .task-recur-pair { grid-template-columns:minmax(0,1fr); }
+  .task-recur-week button { min-height:42px; }
+}

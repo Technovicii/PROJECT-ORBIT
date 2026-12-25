@@ -1,4 +1,4 @@
-import { useId, useRef, type Ref } from 'react'
+import { useId, useRef, type Ref, type ReactNode } from 'react'
 import { Check, Flag } from 'lucide-react'
 import { addLocalDays, deadlineWarning, localDateKey } from './taskDates'
 import type { TaskDraft, TaskPriority } from './taskModel'
@@ -88,7 +88,7 @@ function PriorityField({ draft, change, create, readOnly, error }: FieldProps) {
   </fieldset>
 }
 
-export function TaskFormFields({ titleRef, ...props }: FieldProps & { titleRef: Ref<HTMLInputElement> }) {
+export function TaskFormFields({ titleRef, afterSchedule, ...props }: FieldProps & { titleRef: Ref<HTMLInputElement>; afterSchedule?: ReactNode }) {
   const { draft, change, create, readOnly, error } = props
   const id = useId()
   const title = { error, field: 'title', id: id + '-title-error' } as const
@@ -104,6 +104,7 @@ export function TaskFormFields({ titleRef, ...props }: FieldProps & { titleRef: 
       {...errorAttrs(notes)} onChange={e => change({ notes: e.target.value })} /></label>
       <FieldMessage {...notes} /></div>
     <ScheduleFields {...props} />
+    {afterSchedule}
     <PriorityField {...props} />
   </>
 }
