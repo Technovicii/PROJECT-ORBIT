@@ -6,7 +6,7 @@
 }
 
 .workspace, aside { min-height: 0; }
-.workspace { display: grid; grid-template-rows: var(--header-height) minmax(0, 1fr); }
+.workspace { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--header-height) minmax(0, 1fr); }
 main { overflow-y: auto; padding: var(--gutter); }
 .dashboard, .topbar-inner { max-width: var(--content-width); margin-inline: auto; }
 .dashboard { display: grid; gap: var(--section-gap); }
@@ -121,7 +121,7 @@ dialog::backdrop { background: rgb(7 12 22 / 45%); }
 }
 
 .topbar-inner { height: 100%; }
-.topbar h1 { font-size: var(--heading-size); font-weight: 600; letter-spacing: -.02em; word-break: keep-all; line-height: 1.3; }
+.topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--heading-size); font-weight: 600; letter-spacing: -.02em; word-break: keep-all; line-height: 1.3; }
 .toolbar { gap: 10px; margin-left: auto; flex: none; }
 .search {
   gap: 10px;
@@ -175,6 +175,22 @@ dialog::backdrop { background: rgb(7 12 22 / 45%); }
 }
 
 .menu-toggle { display: none; }
+.sidebar-toggle { display: grid; flex: none; margin: 0 10px 0 -6px; }
+#desktop-sidebar { min-width: 0; overflow: hidden; }
+#desktop-sidebar > .sidebar { width: var(--sidebar-width); }
+.shell[data-sidebar-expanded="false"] #desktop-sidebar { visibility: hidden; }
+@media (width >= 900px) {
+  .shell[data-sidebar-expanded="false"] { grid-template-columns: 0px minmax(0, 1fr); }
+}
+@media (width >= 900px) and (prefers-reduced-motion: no-preference) {
+  .shell { transition: grid-template-columns var(--transition); }
+  #desktop-sidebar { transition: visibility 0s; }
+  .shell[data-sidebar-expanded="false"] #desktop-sidebar { transition-delay: var(--transition); }
+}
+@media (900px <= width < 1120px) {
+  .topbar .search { width: 40px; justify-content: center; padding: 0; margin: 0; }
+  .topbar .search span { display: none; }
+}
 .theme-switcher { position: relative; }
 .theme-panel {
   position: absolute;
@@ -372,6 +388,7 @@ dialog::backdrop { background: rgb(7 12 22 / 45%); }
   :root { --header-height: 64px; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   aside { display: none; }
+  .sidebar-toggle { display: none; }
   .menu-toggle { display: grid; margin: 0 8px 0 -8px; }
 }
 
