@@ -162,7 +162,7 @@ test('旧标签阻塞升级：真实首次入口提示重试，释放锁不会�
   const {fixturePage}=await import('./reminderFixture.mjs')
   await fixturePage(owner)
   await owner.evaluate(()=>new Promise((resolve,reject)=>{
-    const r=indexedDB.open('orbit.canvas',1);r.onerror=()=>reject(r.error)
+    const r=indexedDB.open('orbit.canvas',10);r.onerror=()=>reject(r.error)
     // Simulated old-format test DB, not a user's records.
     r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('boards',{keyPath:'id'}).createIndex('updatedAt','updatedAt');d.createObjectStore('views',{keyPath:'boardId'})}
     r.onsuccess=()=>{window.qaOldCanvas=r.result;window.qaOldCanvas.onversionchange=()=>{};resolve()}

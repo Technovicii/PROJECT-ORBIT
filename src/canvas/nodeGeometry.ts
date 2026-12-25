@@ -1,0 +1,130 @@
+import { maxNodeCoordinate, maxNodeSize, minNodeSize, orderNodes } from './nodes.ts'
+import type { CanvasNode, NodeKind, NodeBox } from './nodes.ts'
+import type { Point, Size } from './viewport.ts'
+
+export type CanvasTool = 'select' | 'hand' | 'text' | 'note' | 'rectangle' | 'ellipse' | 'diamond' | 'image'
+export type CreateTool = Exclude<CanvasTool, 'select' | 'hand' | 'image'>
+export type { NodeBox } from './nodes.ts'
+export type ResizeHandle = 'tl' | 'tr' | 'bl' | 'br' | 'ml' | 'mr' | 'tm' | 'bm'
+export type WorldBounds = { left: number; top: number; right: number; bottom: number }
+
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
+const coord = (v: number) => clamp(v, -maxNodeCoordinate, maxNodeCoordinate)
+const dim = (v: number) => clamp(v, minNodeSize, maxNodeSize)
+export const bounds = (node: NodeBox): WorldBounds => ({ left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height })
+export const boxOf = (node: NodeBox): NodeBox => ({ x: node.x, y: node.y, width: node.width, height: node.height })
+export const isResizeHandle = (v: string | undefined): v is ResizeHandle => !!v && ['tl','tr','bl','br','ml','mr','tm','bm'].includes(v)
+export const createTool = (v: CanvasTool): v is CreateTool => v !== 'select' && v !== 'hand' && v !== 'image'
+
+export function defaultNodeSize(tool: CreateTool | NodeKind): Size {
+  if (tool === 'text') return { width: 260, height: 48 }
+  if (tool === 'note') return { width: 240, height: 180 }
+  if (tool === 'image') return { width: 320, height: 240 }
+  return { width: 180, height: 120 }
+}
+
+export function createBox(tool: CreateTool, from: Point, to: Point, dragged: boolean, square = false): NodeBox {
+  if (!dragged) return { x: coord(from.x), y: coord(from.y), ...defaultNodeSize(tool) }
+  const dx = to.x - from.x, dy = to.y - from.y
+  const equal = square && tool !== 'text' && tool !== 'note'
+  const width = dim(equal ? Math.max(Math.abs(dx), Math.abs(dy)) : Math.abs(dx))
+  const height = tool === 'text' ? defaultNodeSize(tool).height : dim(equal ? Math.max(Math.abs(dx), Math.abs(dy)) : Math.abs(dy))
+  return { x: coord(dx < 0 ? from.x - width : from.x), y: coord(dy < 0 && tool !== 'text' ? from.y - height : from.y), width, height }
+}
+
+export function moveBox(node: NodeBox, delta: Point): NodeBox {
+  return { ...boxOf(node), x: coord(node.x + delta.x), y: coord(node.y + delta.y) }
+}
+
+export function resizeBox(node: CanvasNode, handle: ResizeHandle, delta: Point, square = false): NodeBox {
+  const left = handle.endsWith('l'), right = handle.endsWith('r'), top = handle.startsWith('t'), bottom = handle.startsWith('b')
+  let width = dim(node.width + (left ? -delta.x : right ? delta.x : 0))
+  let height = node.kind === 'text' ? node.height : dim(node.height + (top ? -delta.y : bottom ? delta.y : 0))
+  if (node.kind === 'image') {
+    // All image resize paths preserve the object's proportion. Choose the more changed axis for a corner.
+    const fx = (node.width + (left ? -delta.x : right ? delta.x : 0)) / node.width
+    const fy = (node.height + (top ? -delta.y : bottom ? delta.y : 0)) / node.height
+    const factor = (left || right) && (top || bottom)
+      ? Math.abs(fx - 1) >= Math.abs(fy - 1) ? fx : fy
+      : left || right ? fx : fy
+    const longest = Math.max(node.width, node.height)
+    const bounded = clamp(factor, Math.min(1, minNodeSize / longest), maxNodeSize / longest)
+    width = node.width * bounded; height = node.height * bounded
+  } else if (node.kind === 'shape' && square) {
+    width = height = Math.max(width, height)
+  }
+  return {
+    x: coord(left ? node.x + node.width - width : right ? node.x : node.x + (node.width - width) / 2),
+    y: coord(node.kind === 'text' ? node.y : top ? node.y + node.height - height : bottom ? node.y : node.y + (node.height - height) / 2),
+    width, height,
+  }
+}
+
+type ShapeNode = Extract<CanvasNode, {kind:'shape'}>
+function contains(n: ShapeNode, p: Point) {
+  const dx = Math.abs(p.x - n.x - n.width / 2) / (n.width / 2)
+  const dy = Math.abs(p.y - n.y - n.height / 2) / (n.height / 2)
+  return n.shape === 'ellipse' ? dx * dx + dy * dy <= 1 : n.shape === 'diamond' ? dx + dy <= 1 : dx <= 1 && dy <= 1
+}
+export function outlinePoints(node: NodeBox & { shape?: ShapeNode['shape'] }): Point[] {
+  const { x, y, width: w, height: h } = node
+  if (node.shape === 'ellipse') return Array.from({length: 96}, (_, i) => {
+    const a = i * Math.PI / 48
+    return { x: x + w / 2 * (1 + Math.cos(a)), y: y + h / 2 * (1 + Math.sin(a)) }
+  })
+  if (node.shape === 'diamond') return [{ x:x+w/2,y }, {x:x+w,y:y+h/2},{x:x+w/2,y:y+h},{x,y:y+h/2}]
+  return [{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}]
+}
+
+export function nodePorts(node: NodeBox): { top: Point; right: Point; bottom: Point; left: Point } {
+  return { top:{ x:node.x+node.width/2,y:node.y }, right:{x:node.x+node.width,y:node.y+node.height/2},
+    bottom:{x:node.x+node.width/2,y:node.y+node.height}, left:{x:node.x,y:node.y+node.height/2} }
+}
+
+function distanceToSegment(p: Point, a: Point, b: Point) {
+  const dx=b.x-a.x, dy=b.y-a.y
+  const t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy),0,1)
+  return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
+}
+export function nodeHit(node: CanvasNode, p: Point, tolerance = 0): boolean {
+  const growth = tolerance + (node.kind === 'shape' ? node.strokeWidth / 2 : 0)
+  if (p.x < node.x-growth || p.y < node.y-growth || p.x > node.x+node.width+growth || p.y > node.y+node.height+growth) return false
+  if (node.kind !== 'shape') return true
+  if (node.fill !== 'transparent' && contains(node,p)) return true
+  if (node.stroke === 'transparent' || node.strokeWidth <= 0) return false
+  // Transparent interior is not a hit; tested in screen-relative tolerance.
+  if (node.shape === 'ellipse') {
+    // Find the nearest arc in the first quadrant, then refine it; unlike a fixed
+    // polyline, this preserves accurate edge hits even when a huge ellipse is zoomed.
+    const a=node.width/2,b=node.height/2
+    const px=Math.abs(p.x-node.x-a),py=Math.abs(p.y-node.y-b)
+    const distance=(t:number)=>Math.hypot(a*Math.cos(t)-px,b*Math.sin(t)-py)
+    const step=Math.PI/64
+    let best=Infinity, angle=0
+    for(let i=0;i<=32;i++){
+      const t=i*step,d=distance(t)
+      if(d<best){best=d;angle=t}
+    }
+    let lo=Math.max(0,angle-step),hi=Math.min(Math.PI/2,angle+step)
+    for(let i=0;i<40;i++){
+      const t1=lo+(hi-lo)/3,t2=hi-(hi-lo)/3
+      if(distance(t1)<distance(t2)) hi=t2;else lo=t1
+    }
+    return Math.min(best,distance((lo+hi)/2))<=growth
+  }
+  const poly = outlinePoints(node)
+  return poly.some((a,i) => distanceToSegment(p,a,poly[(i+1)%poly.length]) <= growth)
+}
+export function hitNode(nodes: readonly CanvasNode[], p: Point, scale: number, touch = false): CanvasNode | null {
+  const tolerance = (touch ? 10 : 4) / scale
+  let best: CanvasNode | null = null
+  for (const node of nodes) if ((!best || orderNodes(node, best) > 0) && nodeHit(node,p,tolerance)) best = node
+  return best
+}
+
+export function visibleNodes(nodes: readonly CanvasNode[], area: WorldBounds | null, keepIds: Iterable<string> = [], padding = 320): CanvasNode[] {
+  const keep = new Set(keepIds)
+  return nodes.filter(node => keep.has(node.id) || !!area && node.x <= area.right+padding && node.y <= area.bottom+padding &&
+    node.x+node.width >= area.left-padding && node.y+node.height >= area.top-padding)
+    .sort(orderNodes)
+}

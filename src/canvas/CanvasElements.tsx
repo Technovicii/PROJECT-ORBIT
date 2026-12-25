@@ -1,0 +1,94 @@
+import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { AlertCircle, Check, RotateCw, X } from 'lucide-react'
+import type { CanvasNode, CanvasAsset } from './nodes'
+import { useCanvasImage } from './useCanvasImage'
+
+function nodeLabel(node: CanvasNode) {
+  const name = node.kind === 'text' ? '文字' : node.kind === 'note' ? '便签' : node.kind === 'shape' ? '图形' : '图片'
+  const text = node.kind === 'image' ? node.alt : node.text
+  return name + (text ? '：' + text.slice(0, 100) : '')
+}
+
+function readableInk(fill: string) {
+  const h = /^#[0-9a-f]{6}$/i.test(fill) ? fill.slice(1) : 'ffffff'
+  const [r,g,b] = [0,2,4].map(i => { const x = parseInt(h.slice(i,i+2),16)/255; return x<=.04045?x/12.92:((x+.055)/1.055)**2.4 })
+  return .2126*r+.7152*g+.0722*b > .179 ? '#182431' : '#ffffff'
+}
+
+export type TextEdit = { node: Exclude<CanvasNode, {kind:'image'}>; isNew: boolean; text: string; height: number; baseRevision: string | null }
+
+function PendingImage({asset,alt}:{asset:CanvasAsset;alt:string}) {
+  const ref=useRef<HTMLImageElement>(null)
+  useLayoutEffect(()=>{const el=ref.current;if(!el)return;const local=URL.createObjectURL(asset.preview);el.src=local;return()=>{el.removeAttribute('src');URL.revokeObjectURL(local)}},[asset])
+  return <img ref={ref} alt={alt} draggable={false}/>
+}
+function ImageContent({node,scale}:{node:Extract<CanvasNode,{kind:'image'}>;scale:number}) {
+  const {url,error,retry} = useCanvasImage(node.assetId, Math.max(node.width,node.height)*scale > 560 ? 'original' : 'preview', node.boardId)
+  return url ? <img alt={node.alt} src={url} draggable={false} /> : <div className="canvas-image-state" aria-label={error ?? '正在读取图片'}>
+    {error ? <><AlertCircle/><span>{error}</span><button data-canvas-interactive aria-label="重试读取图片" title="重试读取图片" onClick={retry}><RotateCw/></button></> : '读取图片…'}
+  </div>
+}
+
+function shapeOutline(node:Extract<CanvasNode,{kind:'shape'}>) {
+  const {width:w,height:h,stroke,strokeWidth,fill}=node
+  const common = {stroke,strokeWidth,fill,strokeLinejoin:'round' as const}
+  return <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+    {node.shape==='ellipse'?<ellipse cx={w/2} cy={h/2} rx={w/2} ry={h/2} {...common}/>:
+      node.shape==='diamond'?<polygon points={`${w/2},0 ${w},${h/2} ${w/2},${h} 0,${h/2}`} {...common}/>:<rect width={w} height={h} {...common}/>}
+  </svg>
+}
+
+function nodeTextStyle(node:Exclude<CanvasNode,{kind:'image'}>):CSSProperties {
+  switch(node.kind) {
+    case 'text': return {fontSize:node.fontSize,fontWeight:node.bold?700:400,color:node.color,textAlign:node.align}
+    case 'note': return {fontSize:node.fontSize,color:readableInk(node.fill),textAlign:node.align}
+    default: return {fontSize:18,color:node.fill==='transparent'?'var(--text)':readableInk(node.fill),textAlign:'center'}
+  }
+}
+
+function TextInput({edit,onChange,onCommit,onCancel,disabled}:{edit:TextEdit;onChange:(text:string,height:number)=>void;onCommit:()=>void;onCancel:()=>void;disabled:boolean}) {
+  const ref=useRef<HTMLTextAreaElement>(null)
+  const composition=useRef(false)
+  useLayoutEffect(()=>{const el=ref.current;if(el){el.focus({preventScroll:true});el.setSelectionRange(el.value.length,el.value.length)}},[])
+  const resize=()=>{
+    const el=ref.current
+    if(!el)return
+    const old=el.style.height
+    el.style.height='0px'
+    const height=el.scrollHeight+2
+    el.style.height=old
+    onChange(el.value,height)
+  }
+  return <textarea ref={ref} data-canvas-interactive aria-label="对象正文" value={edit.text} readOnly={disabled}
+    className="canvas-object-editor" style={nodeTextStyle(edit.node)} spellCheck={false}
+    onChange={resize} onCompositionStart={()=>{composition.current=true}} onCompositionEnd={()=>{composition.current=false;resize()}}
+    onKeyDown={e=>{
+      if(composition.current||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onCancel()}
+      if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();onCommit()}
+    }}/>
+}
+
+export const CanvasElement=memo(function CanvasElement({node,layer,selected,scale,edit,onSelect,onEdit,onTextChange,onTextCommit,onTextCancel,disabled,pendingAsset}: {
+  node:CanvasNode; layer:number; selected:boolean; scale:number; edit:TextEdit|null; onSelect:(id:string)=>void;onEdit:(id:string)=>void;
+  onTextChange:(text:string,height:number)=>void;onTextCommit:()=>void;onTextCancel:()=>void;disabled:boolean;pendingAsset?:CanvasAsset
+}) {
+  const editing=edit?.node.id===node.id ? edit : null
+  return <div data-canvas-node-id={node.id} data-kind={node.kind} className={'canvas-node canvas-node-'+node.kind}
+    role="button" tabIndex={editing?-1:0} aria-label={nodeLabel(node)} aria-pressed={selected} onFocus={e=>{if(e.target===e.currentTarget)onSelect(node.id)}}
+    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'){e.preventDefault();onEdit(node.id)}}}
+    style={{left:node.x,top:node.y,width:node.width,height:node.height,zIndex:layer,...(node.kind==='note'?{background:node.fill}:{})}}>
+    {node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale}/>):<>
+      {node.kind==='shape'&&shapeOutline(node)}
+      {editing?<TextInput edit={editing} disabled={disabled} onChange={onTextChange} onCommit={onTextCommit} onCancel={onTextCancel}/>:
+        <div className="canvas-object-text" style={nodeTextStyle(node)}>{node.text}</div>}
+    </>}
+  </div>
+})
+
+export function CanvasEditActions({onCommit,onCancel,busy}:{onCommit:()=>void;onCancel:()=>void;busy:boolean}) {
+  return <div className="canvas-edit-actions canvas-float" data-canvas-interactive>
+    <button onClick={onCommit} aria-label="提交正文" title="Ctrl + Enter" disabled={busy}><Check/>完成</button>
+    <button onClick={onCancel} aria-label="取消正文" title="Esc" disabled={busy}><X/>取消</button>
+  </div>
+}
