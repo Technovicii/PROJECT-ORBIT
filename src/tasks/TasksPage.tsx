@@ -7,12 +7,13 @@ import { subtaskProgress } from './subtaskModel'
 import { taskErrorMessage, taskService, type CompleteReceipt } from './taskService'
 import { useTaskNow } from './useTaskNow'
 import { useTasks } from './useTasks'
-import { TaskCreateDialog } from './QuickAdd'
+import { TaskCreateDialog, type CreateMode } from './QuickAdd'
 import { TaskDetails } from './TaskDetails'
 import { PriorityOptions } from './TaskFields'
 import { TaskList } from './TaskList'
 import { TaskDecisionDialog, type Decision, type DecisionAction } from './TaskDecisionDialog'
-import { RecurringSeriesView } from './RecurringSeriesView'
+import { RecurringSeriesView, type SeriesExpansion } from './RecurringSeriesView'
+import { selectSeries } from './recurrenceSelectors'
 import type { AdvanceReceipt, RecurrenceSeries } from './recurrenceModel'
 import { nextOccurrence } from './recurrenceDates'
 import { planned, type SeriesAction } from './recurringUi'
@@ -40,7 +41,9 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   const [status, setStatus] = useState<'all'|RecurrenceSeries['status']>('all')
   const [opened, setOpened] = useState<Task | null>(null)
   const [decision, setDecision] = useState<Decision | null>(null)
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createMode, setCreateMode] = useState<CreateMode | null>(null)
+  const createOpen = createMode !== null
+  const [expandedSeries, setExpandedSeries] = useState<SeriesExpansion>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Alert | null>(null)
   const [actionError, setActionError] = useState('')
@@ -75,10 +78,12 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     return () => registerLeaveGuard(null)
   }, [registerLeaveGuard])
   useEffect(() => {
-    if (!notice) return
+    // Behind the modal (e.g. after “创建并继续”) the notice action is inert.
+    // Start its reading time when the creator returns to the list.
+    if (!notice || createOpen) return
     const timer = window.setTimeout(() => setNotice(null), 12000)
     return () => window.clearTimeout(timer)
-  }, [notice])
+  }, [notice, createOpen])
 
   const seriesById = useMemo(() => new Map(series.map(s => [s.id, s])), [series])
   const groups = useMemo(() => view === 'series' ? [] : selectTaskGroups(tasks, view, query, priority, now, series, kind),
@@ -114,7 +119,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     }
     createOrigin.current = { trigger, listTop: list.current?.scrollTop ?? 0,
       mainTop: list.current?.closest('main')?.scrollTop ?? 0, created: false }
-    setCreateOpen(true)
+    setCreateMode(view === 'series' ? 'series' : 'task')
   }
   useLayoutEffect(() => {
     const previous = createOrigin.current
@@ -140,10 +145,28 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     if (next === view || lock.current || pendingChecklists.current.size || !editorGuard.current()) return
     closeEditor(false)
     setView(next)
+    setExpandedSeries(null)
     setActionError('')
   }
   function created(row: Task) {
     if (createOrigin.current) createOrigin.current.created = true
+    const seriesId = row.seriesId
+    if (createMode === 'series' && seriesId) {
+      setNotice({ text: '已创建周期任务：' + row.title, action: { label: '查看系列', afterSeen: row.id, run: () => {
+        const target = currentSeries.current.find(s => s.id === seriesId)
+        if (!target) { setNotice({ text: '这个系列已不在清单中。' }); return }
+        if (lock.current || pendingChecklists.current.size || !editorGuard.current()) return
+        closeEditor(false)
+        // Only the explicit reveal action changes filters, and only those hiding this series.
+        setStatus(previous => previous === 'all' || previous === target.status ? previous : 'all')
+        setSeriesQuery(previous => selectSeries([target], previous, 'all').length ? previous : '')
+        setView('series')
+        setExpandedSeries({ id: seriesId, focus: true })
+        setNotice(null)
+      } } })
+      setActionError('')
+      return
+    }
     const section = dueLabels[dueGroup(row, new Date())]
     setNotice({ text: '已添加到' + section, action: { label: '查看', afterSeen: row.id, run: () => {
       const current = currentTasks.current.find(t => t.id === row.id)
@@ -287,7 +310,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         <button type="button" ref={addButton} aria-haspopup="dialog" className="task-btn task-primary task-create-trigger"
           disabled={loading || !!error || busy || writingChecklist} onClick={e => openCreateDialog(e.currentTarget)}
           onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }}>
-          <Plus aria-hidden="true" />添加任务</button>
+          <Plus aria-hidden="true" />{view === 'series' ? '添加周期任务' : '添加任务'}</button>
       </div></header>
     <div className="task-toolbar">
       <div className="task-views" role="group" aria-label="任务视图">{views.map(({ id, label, icon: Icon }) =>
@@ -319,7 +342,8 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
           <button className="task-btn" onClick={retry}>重新读取</button></div> :
           loading ? <p role="status" className="task-loading">正在读取任务…</p> :
             view === 'series' ? <RecurringSeriesView tasks={tasks} series={series} query={seriesQuery} status={status} busy={busy}
-              onSelect={select} onManage={manage} onClear={clearSeries} /> :
+              onSelect={select} onManage={manage} onClear={clearSeries} onAdd={openCreateDialog}
+              expanded={expandedSeries} onExpand={setExpandedSeries} /> :
             <TaskList key={view} query={query} tasks={tasks} appendDrafts={inlineDrafts.current} rememberDraft={rememberInline} writingChecklist={writingChecklist} markPending={markChecklist} seriesById={seriesById} groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
               filtered={filtered} selectedId={opened?.id} busy={busy} onSelect={select} onClear={clear}
               onAdd={openCreateDialog} onToggle={toggleParent}
@@ -334,8 +358,8 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         onTrash={trash} />}
     </div>
     <p className="task-privacy"><ShieldCheck aria-hidden="true" />任务仅保存在当前站点与浏览器配置；当前资料库备份不包含任务、子任务或周期历史，清除站点数据可能丢失任务。</p>
-    {createOpen && <TaskCreateDialog now={now} leaveGuardRef={createGuard} unavailable={loading || !!error}
-      storageError={error ?? undefined} onRetryStorage={retry} onCreated={created} onClose={() => setCreateOpen(false)} />}
+    {createMode && <TaskCreateDialog mode={createMode} now={now} leaveGuardRef={createGuard} unavailable={loading || !!error}
+      storageError={error ?? undefined} onRetryStorage={retry} onCreated={created} onClose={() => setCreateMode(null)} />}
     {decision && <TaskDecisionDialog value={decision} busy={busy} error={actionError}
       cancel={cancelDecision} confirm={confirmAction} />}
   </div>

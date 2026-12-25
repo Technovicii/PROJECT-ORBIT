@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { ChevronDown, Repeat } from 'lucide-react'
 import type { Task } from './taskModel'
 import type { RecurrenceSeries, SeriesStatus } from './recurrenceModel'
@@ -8,7 +8,12 @@ import { SubtaskReadOnly } from './SubtaskFields'
 import { localDateKey } from './taskDates'
 import './recurringSeriesView.css'
 
+export type SeriesExpansion = { id: string; focus?: boolean } | null
+
 type Props = {
+  expanded: SeriesExpansion
+  onExpand: (target: SeriesExpansion) => void
+  onAdd: (trigger: HTMLElement) => void
   series: readonly RecurrenceSeries[]
   tasks: readonly Task[]
   query: string
@@ -28,8 +33,11 @@ function schedule(task: Task) {
 }
 
 /** One real row per series. Expanded content references only persisted instances. */
-export function RecurringSeriesView({series,tasks,query,status,busy,onSelect,onManage,onClear}: Props) {
-  const [expanded,setExpanded] = useState<string | null>(null)
+export function RecurringSeriesView({series,tasks,query,status,busy,onSelect,onManage,onClear,onAdd,expanded,onExpand}: Props) {
+  const expandedHeading = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (expanded?.focus) expandedHeading.current?.focus()
+  }, [expanded])
   const uid = useId()
   const rows = useMemo(()=>selectSeries(series,query,status),[series,query,status])
   const byId = useMemo(()=>new Map(tasks.map(t=>[t.id,t])),[tasks])
@@ -42,24 +50,26 @@ export function RecurringSeriesView({series,tasks,query,status,busy,onSelect,onM
     }
     return map
   },[tasks])
-  const history = useMemo(()=>expanded ? selectSeriesHistory(tasks,expanded) : [],[tasks,expanded])
+  const history = useMemo(()=>expanded ? selectSeriesHistory(tasks,expanded.id) : [],[tasks,expanded])
   if (!rows.length) {
     const filtered = !!query.trim() || status !== 'all'
     return <div className="task-empty"><Repeat aria-hidden="true"/><h3>{filtered ? '没有匹配的周期任务' : '还没有周期任务'}</h3>
       {filtered ? <button type="button" className="task-text-btn" onClick={onClear}>重置搜索和筛选</button> :
-        <p>添加任务时选择重复规则，便可在此管理整个系列。</p>}</div>
+        <><p>在这里创建和管理重复计划，也可以在添加普通任务时选择重复规则。</p>
+          <button type="button" className="task-btn" aria-haspopup="dialog" disabled={busy}
+            onClick={e=>onAdd(e.currentTarget)}>创建第一个周期任务</button></>}</div>
   }
   return <section aria-label="周期任务列表" className="task-series-view">
     {rows.map(s=>{
       const current = s.activeTaskId ? byId.get(s.activeTaskId) : undefined
       const live = current?.seriesId === s.id && current?.completedAt === null && current.skippedAt == null ? current : undefined
       const canManage = !!live && live.deletedAt === null && s.status !== 'ended'
-      const open = expanded === s.id
+      const open = expanded?.id === s.id
       const last = latest.get(s.id)
       const regionId = uid+'-'+s.id
       return <article className="task-series-item" key={s.id}>
         <button type="button" className="task-series-heading" aria-label={'查看系列：'+s.template.title} aria-expanded={open}
-          aria-controls={regionId} onClick={()=>setExpanded(open ? null : s.id)}>
+          ref={open ? expandedHeading : undefined} aria-controls={regionId} onClick={()=>onExpand(open ? null : {id:s.id})}>
           <ChevronDown aria-hidden="true" className={open ? undefined:'task-folded'} />
           <span className="task-series-title"><strong>{s.template.title}</strong>
             <span><Repeat aria-hidden="true"/>{describeRule(s.rule)}</span></span>

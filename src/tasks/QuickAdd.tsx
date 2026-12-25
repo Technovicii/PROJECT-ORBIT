@@ -9,8 +9,12 @@ import { TaskFormFields } from './TaskFields'
 import type { RecurrenceRule } from './recurrenceModel'
 import { recurrenceProblem } from './recurrenceDates'
 import { RecurrenceFields } from './RecurrenceFields'
+import { localDateKey } from './taskDates'
+
+export type CreateMode = 'task' | 'series'
 
 type Props = {
+  mode: CreateMode
   now: Date
   leaveGuardRef: RefObject<() => boolean>
   unavailable: boolean
@@ -22,7 +26,12 @@ type Props = {
 
 type Failure = { field?: keyof TaskDraft; nativeField?: 'recurrenceEndDate'; message: string }
 
-const defaults = emptyTaskDraft()
+function defaultDraft(mode: CreateMode, now: Date): TaskDraft {
+  return { ...emptyTaskDraft(), dueDate: mode === 'series' ? localDateKey(now) : null }
+}
+function defaultRule(mode: CreateMode): RecurrenceRule | null {
+  return mode === 'series' ? { kind: 'daily', interval: 1, endDate: null } : null
+}
 
 // A partially entered native date or time may have no serializable value yet.
 function incompleteSchedule(node: HTMLDialogElement | null) {
@@ -37,9 +46,13 @@ function isBackdrop(node: HTMLDialogElement, target: EventTarget, x: number, y: 
 }
 
 // 每次从 TasksPage 打开时新建独立草稿，不与详情编辑器共享生命周期。
-export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError, onRetryStorage, onCreated, onClose }: Props) {
-  const [draft, setDraft] = useState(emptyTaskDraft)
-  const [rule, setRule] = useState<RecurrenceRule | null>(null)
+export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storageError, onRetryStorage, onCreated, onClose }: Props) {
+  const seriesOnly = mode === 'series'
+  const headingText = seriesOnly ? '添加周期任务' : '添加任务'
+  // The first date is an editable snapshot, not a value that moves under the user at midnight.
+  const [defaults, setDefaults] = useState(() => defaultDraft(mode, now))
+  const [draft, setDraft] = useState(defaults)
+  const [rule, setRule] = useState(() => defaultRule(mode))
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
@@ -55,7 +68,8 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
   const composing = useRef(false)
   const heading = useId()
   const description = useId()
-  const dirty = !!submittedRows(draft.subtasks).length || rule !== null || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
+  const ruleDirty = seriesOnly ? !(rule?.kind === 'daily' && rule.interval === 1 && rule.endDate === null) : rule !== null
+  const dirty = !!submittedRows(draft.subtasks).length || ruleDirty || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
 
   useLayoutEffect(() => {
     const node = dialog.current
@@ -115,8 +129,8 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
 
   // Both buttons and title Enter opt into the same write path. Prevent *implicit*
   // form submit (date/time inputs, IME selection); note fields keep native Enter.
-  async function submit(mode: 'close' | 'continue') {
-    if (locked.current || unavailable || confirming || composing.current) return
+  async function submit(behavior: 'close' | 'continue') {
+    if (locked.current || unavailable || confirming || composing.current || (seriesOnly && !rule)) return
     locked.current = true
     setBusy(true)
     setFailure(null)
@@ -153,11 +167,13 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
       return
     }
     onCreated(row)
-    if (mode === 'close') {
+    if (behavior === 'close') {
       onClose() // The parent owns both the invoker and its focus fallback.
     } else {
-      setDraft(emptyTaskDraft())
-      setRule(null)
+      const next = defaultDraft(mode, new Date())
+      setDefaults(next)
+      setDraft(next)
+      setRule(defaultRule(mode))
       setContinued(n => n + 1)
       setBusy(false)
     }
@@ -195,8 +211,8 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
       }
     }}>
     <header className="task-create-header"><h2 id={heading}><ListPlus aria-hidden="true" />
-      {confirming ? '放弃未保存的草稿？' : '添加任务'}</h2>
-      {!confirming && <button type="button" className="task-square" aria-label="关闭添加任务" disabled={busy} onClick={close}>
+      {confirming ? '放弃未保存的草稿？' : headingText}</h2>
+      {!confirming && <button type="button" className="task-square" aria-label={'关闭' + headingText} disabled={busy} onClick={close}>
         <X aria-hidden="true" /></button>}</header>
     <form className="task-create-form" noValidate hidden={confirming} aria-busy={busy}
       onSubmit={e => e.preventDefault()}
@@ -204,10 +220,11 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
       <div className="task-create-body">
         <fieldset disabled={busy}>
           <TaskFormFields create titleRef={title} draft={draft} change={change}
-            afterNotes={<SubtaskFields key={continued} rows={draft.subtasks} change={subtasks => change({subtasks})}
-              disabled={busy} error={failure?.field === 'subtasks' ? failure.message : undefined} />}
-            afterSchedule={<RecurrenceFields value={rule} dueDate={draft.dueDate} dueTime={draft.dueTime} now={now}
-              onChange={value => { if (!locked.current) { setRule(value); setFailure(null) } }}
+            afterNotes={<><SubtaskFields key={continued} rows={draft.subtasks} change={subtasks => change({subtasks})}
+              disabled={busy} error={failure?.field === 'subtasks' ? failure.message : undefined} />
+              {seriesOnly && <p className="task-recur-help">截止日期是这个系列的首次日期，可在下方修改。</p>}</>}
+            afterSchedule={<RecurrenceFields key={continued} allowNone={!seriesOnly} value={rule} dueDate={draft.dueDate} dueTime={draft.dueTime} now={now}
+              onChange={value => { if (!locked.current && (!seriesOnly || value)) { setRule(value); setFailure(null) } }}
               onSuggestDate={dueDate => change({ dueDate })} disabled={busy} />}
             error={failure?.field ? { field: failure.field, message: failure.message } : undefined} />
         </fieldset>
@@ -223,7 +240,7 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
           <button type="button" className="task-btn" disabled={busy || unavailable}
             onClick={e => { if (e.detail <= 1) void submit('continue') }}>创建并继续</button>
           <button type="button" className="task-btn task-primary" disabled={busy || unavailable}
-            onClick={e => { if (e.detail <= 1) void submit('close') }}>{busy ? '创建中…' : '创建任务'}</button>
+            onClick={e => { if (e.detail <= 1) void submit('close') }}>{busy ? '创建中…' : seriesOnly ? '创建周期任务' : '创建任务'}</button>
         </div>
       </footer>
     </form>

@@ -521,3 +521,132 @@ test('生产 DST：纽约春季缺时，单次拒绝；周期保留 02:30、告�
   assert.equal(one.length,1);assert.deepEqual([one[0].title,one[0].dueDate,one[0].dueTime],[title,'2028-03-12',null])
 
 })
+
+// PR #28: both entry points use the same persisted series/occurrence model.
+const seriesDialog=p=>p.getByRole('dialog',{name:'添加周期任务',exact:true})
+const seriesEntry=p=>btn(p.locator('.task-heading'),'添加周期任务')
+async function entryShot(page,file) {
+  const dir=process.env.ORBIT_RECURRING_ENTRY_SCREENSHOTS
+  if(!dir)return
+  await mkdir(dir,{recursive:true});await page.evaluate(()=>document.fonts.ready)
+  await page.screenshot({path:join(dir,file+'.png'),animations:'disabled'})
+}
+async function assertDirectDefaults(d) {
+  assert.equal(await field(d,'新任务标题').inputValue(),'')
+  assert.equal(await field(d,'新任务截止日期').inputValue(),day)
+  assert.equal(await field(d,'重复').inputValue(),'daily')
+  assert.equal(await field(d,'重复').locator('option[value=none]').count(),0)
+  assert.equal(await field(d,'重复结束方式').inputValue(),'never')
+  assert.deepEqual(await datesOf(d),[day,'2030-05-07','2030-05-08'])
+}
+
+test('周期板块直建：空态和常驻入口；模板、当前实例与子任务一致，刷新后仍可找到',async t=>{
+  const {page}=await profile(t,1440,false);await fixed(page);await openTasks(page)
+  await page.setViewportSize({width:1440,height:1050});await theme(page,'light')
+  await btn(page,'周期任务').click()
+  const entry=seriesEntry(page), first=btn(page,'创建第一个周期任务'), d=seriesDialog(page)
+  await first.waitFor();await entryShot(page,'01-desktop-empty')
+  await entry.click();await assertDirectDefaults(d)
+  await page.keyboard.press('Escape');await d.waitFor({state:'hidden'})
+  await entry.and(page.locator(':focus')).waitFor()
+  await first.click();await field(d,'新任务标题').and(page.locator(':focus')).waitFor()
+  const title='每周整理课程资料', check='核对本周讲义'
+  await field(d,'新任务标题').fill(title);await field(d,'新任务备注').fill('每周一整理课程讲义和复习笔记。')
+  await field(d,'新任务截止时间').fill('18:30');await field(d,'重复').selectOption('weekly')
+  await btn(d,'添加子任务').click();await field(d,'子任务标题 1').fill(check)
+  await btn(d,'添加子任务').click();await field(d,'子任务标题 2').fill('归档复习笔记')
+  await field(d,'重复').scrollIntoViewIfNeeded();await entryShot(page,'02-desktop-dialog')
+  assert.deepEqual((await snapshot(page)).rows,[])
+  await btn(d,'创建周期任务').click();await d.waitFor({state:'hidden'})
+  await btn(page,nameOf(title)).waitFor()
+  assert.equal(await btn(page,'周期任务').getAttribute('aria-pressed'),'true')
+  assert.equal(await first.count(),0);await entry.and(page.locator(':focus')).waitFor()
+  const saved=await snapshot(page);validActive(saved)
+  assert.deepEqual([saved.series.length,saved.rows.length],[1,1])
+  const [s]=saved.series, [r]=saved.rows
+  assert.deepEqual([r.seriesId,r.dueDate,r.dueTime,s.template.title,s.anchorDate,s.rule],
+    [s.id,day,'18:30',title,day,{kind:'weekly',interval:1,weekdays:[1],endDate:null}])
+  assert.deepEqual(s.template.subtasks.map(x=>x.title),[check,'归档复习笔记'])
+  assert.deepEqual(r.subtasks,s.template.subtasks.map(x=>({...x,completedAt:null})))
+  const row=btn(page,nameOf(title));if(await row.getAttribute('aria-expanded')!=='true')await row.click()
+  await btn(page,'查看本次任务').waitFor();await entryShot(page,'03-desktop-series')
+  await openTasks(page);await btn(page,'周期任务').click();await btn(page,nameOf(title)).waitFor()
+  assert.deepEqual(await snapshot(page),saved)
+})
+
+test('周期板块直建：自定义后创建并继续重置；保留筛选并显式定位，普通入口仍可选择重复',async t=>{
+  const {page}=await profile(t,1280,false);await fixed(page);await openTasks(page)
+  await btn(page,'周期任务').click()
+  const d=seriesDialog(page), q=field(page,'搜索系列'), status=field(page,'筛选系列状态')
+  const first='每三天复习错题',second='每日整理草稿'
+  await q.fill('不匹配的关键字');await status.selectOption('paused')
+  await seriesEntry(page).click();await field(d,'新任务标题').fill(first)
+  await field(d,'新任务备注').fill('检查继续创建时是否重置');await field(d,'新任务截止日期').fill('2030-05-11')
+  await field(d,'重复').selectOption('custom');await field(d,'重复间隔').fill('3')
+  await btn(d,'添加子任务').click();await field(d,'子任务标题 1').fill('检查例题')
+  await btn(d,'创建并继续').click()
+  await field(d,'新任务标题').and(page.locator(':focus')).waitFor();await assertDirectDefaults(d)
+  assert.equal(await field(d,'新任务备注').inputValue(),'');assert.equal(await field(d,'子任务标题 1').count(),0)
+  assert.equal(await field(d,'重复间隔').count(),0)
+  await field(d,'新任务标题').fill(second);await field(d,'新任务标题').press('Enter')
+  await d.waitFor({state:'hidden'});await btn(page,'查看系列').waitFor()
+  assert.equal(await q.inputValue(),'不匹配的关键字');assert.equal(await status.inputValue(),'paused')
+  assert.equal(await btn(page,nameOf(second)).count(),0)
+  await btn(page,'查看系列').click();await btn(page,nameOf(second)).and(page.locator(':focus')).waitFor()
+  assert.equal(await btn(page,nameOf(second)).getAttribute('aria-expanded'),'true')
+  assert.equal(await btn(page,'周期任务').getAttribute('aria-pressed'),'true')
+  assert.equal(await q.inputValue(),'');assert.equal(await status.inputValue(),'all')
+  let saved=await snapshot(page);validActive(saved);assert.deepEqual([saved.series.length,saved.rows.length],[2,2])
+  assert.deepEqual(saved.series.find(s=>s.template.title===first).rule,{kind:'daily',interval:3,endDate:null})
+  assert.deepEqual(saved.series.find(s=>s.template.title===second).rule,daily())
+  await btn(page,'待办').click();const normal=dialog(page)
+  for(const [title,mode] of [['普通课程提醒','none'],['日常复盘','daily']]){
+    await openCreate(page);assert.equal(await field(normal,'重复').inputValue(),'none')
+    assert.equal(await field(normal,'新任务截止日期').inputValue(),'')
+    await field(normal,'新任务标题').fill(title)
+    if(mode!=='none'){await field(normal,'新任务截止日期').fill(day);await field(normal,'重复').selectOption(mode)}
+    await btn(normal,'创建任务').click();await normal.waitFor({state:'hidden'})
+  }
+  saved=await snapshot(page);validActive(saved)
+  assert.deepEqual([saved.series.length,saved.rows.length],[3,4])
+  assert.equal(saved.rows.filter(x=>!x.seriesId).length,1)
+  assert.equal(saved.rows.find(x=>!x.seriesId).title,'普通课程提醒')
+})
+
+test('周期板块直建：窄屏校验、草稿保护和模拟配额失败重试，不生成普通或重复记录',async t=>{
+  const {page}=await profile(t,390,false);await fixed(page);await openTasks(page)
+  await page.setViewportSize({width:390,height:844});await theme(page,'dark');await btn(page,'周期任务').click()
+  const d=seriesDialog(page), title='每日整理学习笔记'
+  await btn(page,'创建第一个周期任务').waitFor();assert.ok(await widthFits(page));await entryShot(page,'04-narrow-empty')
+  await seriesEntry(page).click();await assertDirectDefaults(d)
+  await field(d,'新任务标题').fill(title)
+  await page.keyboard.press('Escape');await btn(page,'继续编辑').click()
+  assert.equal(await field(d,'新任务标题').inputValue(),title)
+  await field(d,'新任务截止日期').fill('');await btn(d,'创建周期任务').click()
+  await d.locator('[aria-invalid=true], [data-recurrence-error]').first().waitFor()
+  assert.deepEqual((await snapshot(page)).series,[]);assert.deepEqual((await snapshot(page)).rows,[])
+  await field(d,'新任务截止日期').fill('2030-05-07');await field(d,'新任务截止时间').fill('20:30')
+  await field(d,'重复').scrollIntoViewIfNeeded();await visibleButtonInFrame(page,btn(d,'创建周期任务'))
+  assert.ok(await widthFits(page));await entryShot(page,'05-narrow-dialog')
+  await page.evaluate(()=>{
+    const orig=IDBObjectStore.prototype.add
+    IDBObjectStore.prototype.add=function(...args){
+      if(this.transaction.db.name==='orbit.workspace'&&this.name==='tasks'&&window.directCreateTestFault){
+        window.directCreateTestFaultFired=true;throw new DOMException('simulated quota','QuotaExceededError')
+      }
+      return orig.apply(this,args)
+    }
+    window.directCreateTestFault=true
+  })
+  await btn(d,'创建周期任务').click();await d.getByRole('alert').first().waitFor()
+  assert.equal(await page.evaluate(()=>!!window.directCreateTestFaultFired),true)
+  assert.equal(await field(d,'新任务标题').inputValue(),title);assert.equal(await field(d,'重复').inputValue(),'daily')
+  assert.equal(await field(d,'新任务截止日期').inputValue(),'2030-05-07')
+  assert.deepEqual((await snapshot(page)).series,[]);assert.deepEqual((await snapshot(page)).rows,[])
+  await page.evaluate(()=>{window.directCreateTestFault=false})
+  await btn(d,'创建周期任务').evaluate(b=>{b.click();b.click()});await d.waitFor({state:'hidden'})
+  await btn(page,nameOf(title)).waitFor();const snap=await snapshot(page);validActive(snap)
+  assert.deepEqual([snap.series.length,snap.rows.length],[1,1])
+  assert.deepEqual([snap.rows[0].scheduledDate,snap.rows[0].scheduledTime],['2030-05-07','20:30'])
+  assert.ok(await widthFits(page));await entryShot(page,'06-narrow-series')
+})
