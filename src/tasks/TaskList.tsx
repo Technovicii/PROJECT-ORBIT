@@ -18,7 +18,7 @@ type Props = {
   onRestore: (task: Task) => void
   onPurge: (task: Task) => void
   onClear: () => void
-  onAdd: () => void
+  onAdd: (trigger: HTMLElement) => void
 }
 
 export function TaskList({ groups, view, filtered, hasAny, hasCompleted, selectedId, busy,
@@ -30,7 +30,9 @@ export function TaskList({ groups, view, filtered, hasAny, hasCompleted, selecte
     return <div className="task-empty">
       <ClipboardCheck aria-hidden="true" /><h3>{message}</h3>
       {filtered ? <button className="task-text-btn" onClick={onClear}>重置搜索和筛选</button> :
-        view === 'pending' ? <><p>想到要做的事，就先记在这里。</p><button className="task-text-btn" onClick={onAdd}>去添加任务</button></>
+        view === 'pending' ? <><p>想到要做的事，就先记在这里。</p><button type="button" className="task-text-btn"
+          aria-haspopup="dialog" onClick={e => onAdd(e.currentTarget)}
+          onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }}>去添加任务</button></>
         : <p>{view === 'trash' ? '移入回收站的任务可在这里恢复。' : '勾选待办后，你可以在这里重新打开它。'}</p>}
     </div>
   }

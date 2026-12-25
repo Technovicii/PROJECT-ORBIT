@@ -14,7 +14,7 @@ Assets 保留独立入口。原件在 Library 归档一次并由 Projects 或 As
 
 ## Tasks · 独立任务中心（P1）
 
-Issue #21 交付 Tasks V1：独立入口、快速新建与编辑、截止日期和可选时间、优先级、分组/检索/筛选、完成与撤销、独立回收站和本地持久化。保留 Projects 的独立入口，`projectId` 可空；未来在同一工作空间库中扩展项目及关联，不修改 Library 存储。日期和时间是设备本地日历语义，不承诺系统提醒。任务备份、Dashboard 汇总、子任务、周期任务、日历和项目/资料关联均尚未交付。参见[Tasks V1 验收](TASKS_V1_VALIDATION.md)。
+Issue #21 交付 Tasks V1：独立入口、快速新建与编辑、截止日期和可选时间、优先级、分组/检索/筛选、完成与撤销、独立回收站和本地持久化。保留 Projects 的独立入口，`projectId` 可空；未来在同一工作空间库中扩展项目及关联，不修改 Library 存储。日期和时间是设备本地日历语义，不承诺系统提醒。任务备份、Dashboard 汇总、子任务、周期任务、日历和项目/资料关联均尚未交付。Issue #23 将创建入口收敛为独立弹窗（备注、日期时间及优先级一起填写），不改变已存任务、分组、完成或回收站语义。参见[弹窗验收](TASKS_CREATE_DIALOG_VALIDATION.md)与[Tasks V1 历史验收](TASKS_V1_VALIDATION.md)。
 
 ## 版本目标
 

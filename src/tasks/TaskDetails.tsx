@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { AlignLeft, Flag, Trash2, X } from 'lucide-react'
-import type { Task, TaskDraft, TaskPriority } from './taskModel'
-import { deadlineWarning } from './taskDates'
+import { AlignLeft, Trash2, X } from 'lucide-react'
+import type { Task, TaskDraft } from './taskModel'
 import { isTaskConflict, taskErrorMessage, taskService } from './taskService'
-import { PriorityOptions, ScheduleFields } from './TaskFields'
+import { TaskFormFields } from './TaskFields'
 
 type Props = {
   initial: Task
   live: Task | undefined
   guardRef: RefObject<() => boolean>
+  suspendModal?: boolean
   busy: boolean
   actionError: string
   onClose: () => void
@@ -19,7 +19,7 @@ function toDraft({ title, notes, priority, dueDate, dueTime }: Task): TaskDraft 
   return { title, notes, priority, dueDate, dueTime }
 }
 
-export function TaskDetails({ initial, live, guardRef, busy, actionError, onClose, onSaved, onTrash }: Props) {
+export function TaskDetails({ initial, live, guardRef, suspendModal = false, busy, actionError, onClose, onSaved, onTrash }: Props) {
   // 未编辑时直接呈现订阅的最新记录。首次改动冻结基础版本，用于冲突检测及重试。
   const [edit, setEdit] = useState<{ base: Task; draft: TaskDraft } | null>(null)
   const base = edit?.base ?? live ?? initial
@@ -34,7 +34,6 @@ export function TaskDetails({ initial, live, guardRef, busy, actionError, onClos
   const dirty = (Object.keys(draft) as (keyof TaskDraft)[]).some(key => draft[key] !== base[key])
   const stale = conflict || !live || live.revision > base.revision
   const readOnly = base.deletedAt !== null
-  const warning = deadlineWarning(draft)
 
   useLayoutEffect(() => {
     guardRef.current = () => !updating.current && (!dirty || window.confirm('任务有未保存的修改，确定放弃吗？'))
@@ -48,6 +47,13 @@ export function TaskDetails({ initial, live, guardRef, busy, actionError, onClos
     const narrow = window.matchMedia('(max-width: 1199px)')
     function present() {
       if (!node) return
+      const modal = node.matches(':modal')
+      if (suspendModal) {
+        // 新建打开时，即使断点变化也不把详情提升为第二个模态或争抢焦点。
+        if (node.open && (narrow.matches || modal)) node.close()
+        return
+      }
+      if (node.open && modal === narrow.matches) return
       if (node.open) node.close()
       if (narrow.matches) node.showModal()
       else node.show()
@@ -55,7 +61,12 @@ export function TaskDetails({ initial, live, guardRef, busy, actionError, onClos
     }
     present()
     narrow.addEventListener('change', present)
-    return () => { narrow.removeEventListener('change', present); node.close() }
+    return () => narrow.removeEventListener('change', present)
+  }, [suspendModal])
+
+  useLayoutEffect(() => {
+    const node = dialog.current
+    return () => node?.close()
   }, [])
 
   useLayoutEffect(() => {
@@ -109,15 +120,7 @@ export function TaskDetails({ initial, live, guardRef, busy, actionError, onClos
           {live && <button type="button" className="task-text-btn" onClick={reload}>重新加载最新版本</button>}
         </div>}
         <fieldset disabled={saving || busy}>
-          <label>任务标题<input aria-label="任务标题" ref={title} value={draft.title} readOnly={readOnly} onChange={e => change({ title: e.target.value })} /></label>
-          <label>备注<textarea aria-label="备注" value={draft.notes} rows={5} readOnly={readOnly} placeholder="补充提交要求、地点或下一步…"
-            onChange={e => change({ notes: e.target.value })} /></label>
-          <fieldset className="task-detail-schedule" disabled={readOnly}><legend>截止安排</legend>
-            <ScheduleFields draft={draft} change={change} />
-            {warning && <p className="task-time-warning">{warning}</p>}
-          </fieldset>
-          <label><span className="task-field-label"><Flag aria-hidden="true" />任务优先级</span><select aria-label="任务优先级" value={draft.priority}
-            disabled={readOnly} onChange={e => change({ priority: e.target.value as TaskPriority })}><PriorityOptions /></select></label>
+          <TaskFormFields draft={draft} change={change} titleRef={title} readOnly={readOnly} />
         </fieldset>
         {(error || actionError) && <p className="task-error" role="alert">{error || actionError}</p>}
       </div>

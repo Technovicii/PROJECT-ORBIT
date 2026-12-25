@@ -1,7 +1,13 @@
-import { deadlineError } from './taskDates.ts'
+import { deadlineIssue } from './taskDates.ts'
 
 export class TaskInputError extends Error {
   override name = 'TaskInputError'
+  readonly field: keyof TaskDraft
+
+  constructor(field: keyof TaskDraft, message: string) {
+    super(message)
+    this.field = field
+  }
 }
 
 export type TaskPriority = 'high' | 'medium' | 'low'
@@ -35,13 +41,13 @@ function exceeds(text: string, limit: number): boolean {
 
 export function normalizeTaskDraft(draft: TaskDraft): TaskDraft {
   const title = typeof draft.title === 'string' ? draft.title.trim() : ''
-  if (!title) throw new TaskInputError('请输入任务标题，不能只有空格。')
-  if (exceeds(title, maxTaskTitle)) throw new TaskInputError(`任务标题不能超过 ${maxTaskTitle} 个字符。`)
+  if (!title) throw new TaskInputError('title', '请输入任务标题，不能只有空格。')
+  if (exceeds(title, maxTaskTitle)) throw new TaskInputError('title', `任务标题不能超过 ${maxTaskTitle} 个字符。`)
   if (typeof draft.notes !== 'string' || exceeds(draft.notes, maxTaskNotes)) {
-    throw new TaskInputError(`任务备注必须是文本，且不能超过 ${maxTaskNotes} 个字符。`)
+    throw new TaskInputError('notes', `任务备注必须是文本，且不能超过 ${maxTaskNotes} 个字符。`)
   }
-  if (!['high', 'medium', 'low'].includes(draft.priority)) throw new TaskInputError('请选择有效的任务优先级。')
-  const message = deadlineError(draft)
-  if (message) throw new TaskInputError(message)
+  if (!['high', 'medium', 'low'].includes(draft.priority)) throw new TaskInputError('priority', '请选择有效的任务优先级。')
+  const issue = deadlineIssue(draft)
+  if (issue) throw new TaskInputError(issue.field, issue.message)
   return { title, notes: draft.notes, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime }
 }

@@ -1,95 +1,208 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { CalendarDays, Flag, Plus } from 'lucide-react'
-import { emptyTaskDraft, type Task, type TaskDraft, type TaskPriority } from './taskModel'
-import { addLocalDays, localDateKey } from './taskDates'
+import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { Check, ListPlus, X } from 'lucide-react'
+import { emptyTaskDraft, normalizeTaskDraft, TaskInputError, type Task, type TaskDraft } from './taskModel'
 import { taskErrorMessage, taskService } from './taskService'
-import { PriorityOptions, PriorityText, ScheduleFields } from './TaskFields'
+import { TaskFormFields } from './TaskFields'
 
 type Props = {
-  input: RefObject<HTMLInputElement | null>
   leaveGuardRef: RefObject<() => boolean>
   unavailable: boolean
+  storageError?: string
+  onRetryStorage?: () => void
   onCreated: (row: Task) => void
+  onClose: () => void
 }
 
-export function QuickAdd({ input, leaveGuardRef, unavailable, onCreated }: Props) {
+type Failure = { field?: keyof TaskDraft; message: string }
+
+const defaults = emptyTaskDraft()
+
+// A partially entered native date or time may have no serializable value yet.
+function incompleteSchedule(node: HTMLDialogElement | null) {
+  return Array.from(node?.querySelectorAll<HTMLInputElement>('input[type=date],input[type=time]') ?? [])
+    .find(input => !input.disabled && input.validity.badInput)
+}
+
+function isBackdrop(node: HTMLDialogElement, target: EventTarget, x: number, y: number) {
+  if (target !== node) return false
+  const r = node.getBoundingClientRect()
+  return x < r.left || x >= r.right || y < r.top || y >= r.bottom
+}
+
+// 每次从 TasksPage 打开时新建独立草稿，不与详情编辑器共享生命周期。
+export function TaskCreateDialog({ leaveGuardRef, unavailable, storageError, onRetryStorage, onCreated, onClose }: Props) {
   const [draft, setDraft] = useState(emptyTaskDraft)
-  const [tool, setTool] = useState<'date' | 'priority' | null>(null)
-  const [custom, setCustom] = useState(false)
-  const [error, setError] = useState('')
+  const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<Failure | null>(null)
+  const [continued, setContinued] = useState(0)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const title = useRef<HTMLInputElement>(null)
+  const keep = useRef<HTMLButtonElement>(null)
+  const errorBox = useRef<HTMLParagraphElement>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
+  const backdropDown = useRef(false)
+  const focusedAfterContinue = useRef(0)
   const locked = useRef(false)
   const composing = useRef(false)
-  const dateBox = useRef<HTMLDivElement>(null)
-  const focusTitle = () => requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
+  const heading = useId()
+  const description = useId()
+  const dirty = (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
+
   useLayoutEffect(() => {
-    leaveGuardRef.current = () => !locked.current && (
-      (!draft.title && !draft.dueDate && draft.priority === 'medium') ||
-      window.confirm('快速添加的任务尚未保存。放弃这条草稿并离开吗？'))
+    const node = dialog.current
+    node?.showModal()
+    title.current?.focus({ preventScroll: true })
+    return () => node?.close()
+  }, [])
+
+  // Guard is also used by module navigation; it never writes or discards a draft.
+  const mayClose = useCallback(() => {
+    if (locked.current || composing.current || confirming) return false
+    if (!dirty && !incompleteSchedule(dialog.current)) return true
+    const active = document.activeElement
+    returnTo.current = active instanceof HTMLElement && dialog.current?.contains(active) ? active : title.current
+    setConfirming(true)
+    return false
+  }, [confirming, dirty])
+  useLayoutEffect(() => {
+    leaveGuardRef.current = mayClose
     return () => { leaveGuardRef.current = () => true }
-  }, [draft, leaveGuardRef])
+  }, [leaveGuardRef, mayClose])
+
+  useLayoutEffect(() => {
+    if (confirming) keep.current?.focus({ preventScroll: true })
+    else if (returnTo.current) {
+      const previous = returnTo.current
+      returnTo.current = null
+      ;(previous.isConnected && previous.getClientRects().length ? previous : title.current)?.focus()
+    }
+  }, [confirming])
+
+  useLayoutEffect(() => {
+    if (busy) return
+    // Release only AFTER publishing the error/reset, never against the previous draft.
+    locked.current = false
+    if (failure) {
+      const field = failure.field && dialog.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+      ;(field || errorBox.current)?.focus()
+    } else if (continued > focusedAfterContinue.current) {
+      focusedAfterContinue.current = continued
+      title.current?.focus()
+    }
+  }, [busy, continued, failure])
+
+  function close() {
+    if (locked.current) return
+    if (confirming) setConfirming(false)
+    else if (mayClose()) onClose()
+  }
 
   function change(patch: Partial<TaskDraft>) {
+    if (locked.current) return
     setDraft(current => ({ ...current, ...patch }))
-    setError('')
+    setFailure(null)
   }
-  async function submit() {
-    if (locked.current || unavailable || composing.current) return
+
+  // Both buttons and title Enter opt into the same write path. Prevent *implicit*
+  // form submit (date/time inputs, IME selection); note fields keep native Enter.
+  async function submit(mode: 'close' | 'continue') {
+    if (locked.current || unavailable || confirming || composing.current) return
     locked.current = true
     setBusy(true)
-    setError('')
+    setFailure(null)
+    let row: Task
     try {
-      const row = await taskService.create(draft)
-      setDraft(emptyTaskDraft())
-      setCustom(false)
-      setTool(null)
-      onCreated(row)
+      const incomplete = incompleteSchedule(dialog.current)
+      if (incomplete) {
+        // Preserve normal first-error order (title, notes, etc.) before native
+        // controls that would otherwise turn a partial value into null.
+        normalizeTaskDraft(draft)
+        throw incomplete.name === 'dueDate'
+          ? new TaskInputError('dueDate', '请填写完整的截止日期，或清除日期。')
+          : new TaskInputError('dueTime', '请填写完整的截止时间，或留空表示全天。')
+      }
+      row = await taskService.create(draft)
     } catch (cause) {
-      setError(taskErrorMessage(cause))
-    } finally {
-      locked.current = false
+      setFailure({ field: cause instanceof TaskInputError ? cause.field : undefined, message: taskErrorMessage(cause) })
       setBusy(false)
-      focusTitle()
+      return
+    }
+    onCreated(row)
+    if (mode === 'close') {
+      onClose() // The parent owns both the invoker and its focus fallback.
+    } else {
+      setDraft(emptyTaskDraft())
+      setContinued(n => n + 1)
+      setBusy(false)
     }
   }
 
-  return <section className="task-composer" aria-label="快速添加">
-    <fieldset disabled={busy}>
-      <div className="task-quickline">
-        <Plus className="task-quick-icon" size={21} aria-hidden="true" />
-        <input ref={input} className="task-quick-title" aria-label="快速添加任务" placeholder="添加任务，按 Enter 保存"
-          value={draft.title} onChange={e => change({ title: e.target.value })}
-          onCompositionStart={() => { composing.current = true }}
-          onCompositionEnd={() => { composing.current = false }}
-          onKeyDown={e => {
-            if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composing.current) return
-            e.preventDefault()
-            if (!e.repeat) void submit()
-          }} />
-        <div className="task-quick-actions">
-          <button className="task-chip" aria-label="日期" aria-expanded={tool === 'date'} aria-controls="task-date-tools"
-            onClick={() => setTool(tool === 'date' ? null : 'date')}><CalendarDays aria-hidden="true" />
-            {draft.dueDate ? [draft.dueDate, draft.dueTime].filter(Boolean).join(' ') : '日期'}</button>
-          <button className="task-chip" aria-label="优先级" aria-expanded={tool === 'priority'} aria-controls="task-priority-tools"
-            onClick={() => setTool(tool === 'priority' ? null : 'priority')}><Flag aria-hidden="true" />
-            {draft.priority === 'medium' ? '优先级' : <PriorityText priority={draft.priority} />}</button>
-          <button className="task-btn task-primary" disabled={unavailable || busy} onClick={e => { if (e.detail <= 1) void submit() }}>{busy ? '添加中…' : '添加'}</button>
-        </div>
+  return <dialog ref={dialog} className="task-create" aria-labelledby={heading}
+    aria-describedby={confirming ? description : undefined}
+    onCancel={e => { e.preventDefault(); close() }}
+    onPointerDown={e => { backdropDown.current = e.button === 0 && isBackdrop(e.currentTarget, e.target, e.clientX, e.clientY) }}
+    onPointerCancel={() => { backdropDown.current = false }}
+    onClick={e => {
+      const outside = backdropDown.current && isBackdrop(e.currentTarget, e.target, e.clientX, e.clientY)
+      backdropDown.current = false
+      if (outside) close()
+    }}
+    onKeyDown={e => {
+      if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composing.current) return
+      if (e.key === 'Tab') {
+        // Native showModal makes the app inert. Wrap the two edges as well so
+        // keyboard navigation stays in this window instead of moving to browser chrome.
+        const focusables = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(
+          'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled)',
+        )).filter(node => node.getClientRects().length)
+        const first = focusables[0]
+        const last = focusables.at(-1)
+        if (!first || (e.shiftKey ? e.target === first : e.target === last)) {
+          e.preventDefault()
+          ;(e.shiftKey ? last : first)?.focus()
+        }
+      } else if (e.key === 'Enter' && e.target === title.current) {
+        e.preventDefault()
+        if (!e.repeat) void submit('close')
+      } else if (e.key === 'Enter' && e.repeat && e.target instanceof HTMLButtonElement) {
+        e.preventDefault()
+      }
+    }}>
+    <header className="task-create-header"><h2 id={heading}><ListPlus aria-hidden="true" />
+      {confirming ? '放弃未保存的草稿？' : '添加任务'}</h2>
+      {!confirming && <button type="button" className="task-square" aria-label="关闭添加任务" disabled={busy} onClick={close}>
+        <X aria-hidden="true" /></button>}</header>
+    <form className="task-create-form" noValidate hidden={confirming} aria-busy={busy}
+      onSubmit={e => e.preventDefault()}
+      onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}>
+      <div className="task-create-body">
+        <fieldset disabled={busy}>
+          <TaskFormFields create titleRef={title} draft={draft} change={change}
+            error={failure?.field ? { field: failure.field, message: failure.message } : undefined} />
+        </fieldset>
+        {failure && !failure.field && <p ref={errorBox} className="task-error" role="alert" tabIndex={-1}>{failure.message}</p>}
+        {unavailable && storageError && <div className="task-warning" role="alert">
+          <p>{storageError}</p>
+          {onRetryStorage && <button type="button" className="task-text-btn" onClick={onRetryStorage}>重新读取</button>}
+        </div>}
+        {continued > 0 && !dirty && !failure && <p className="task-notice" role="status"><Check aria-hidden="true" />上一条已创建，可以继续添加。</p>}
       </div>
-      {tool === 'date' && <div id="task-date-tools" className="task-tools" ref={dateBox}>
-        <div className="task-shortcuts">
-          <button onClick={() => change({ dueDate: localDateKey(new Date()) })}>今天</button>
-          <button onClick={() => change({ dueDate: addLocalDays(new Date(), 1) })}>明天</button>
-          <button onClick={() => { setCustom(true); requestAnimationFrame(() => dateBox.current?.querySelector('input')?.focus()) }}>自定义日期</button>
-          <button onClick={() => { change({ dueDate: null, dueTime: null }); setCustom(false) }}>清除日期</button>
+      <footer className="task-create-footer"><button type="button" className="task-btn" disabled={busy} onClick={close}>取消</button>
+        <div className="task-create-actions">
+          <button type="button" className="task-btn" disabled={busy || unavailable}
+            onClick={e => { if (e.detail <= 1) void submit('continue') }}>创建并继续</button>
+          <button type="button" className="task-btn task-primary" disabled={busy || unavailable}
+            onClick={e => { if (e.detail <= 1) void submit('close') }}>{busy ? '创建中…' : '创建任务'}</button>
         </div>
-        {(custom || draft.dueDate) && <ScheduleFields quick draft={draft} change={change} />}
-      </div>}
-      {tool === 'priority' && <div id="task-priority-tools" className="task-tools">
-        <label>新任务优先级<select aria-label="新任务优先级" value={draft.priority} onChange={e => change({ priority: e.target.value as TaskPriority })}>
-          <PriorityOptions /></select></label>
-      </div>}
-    </fieldset>
-    {error && <p className="task-error" role="alert">{error}</p>}
-  </section>
+      </footer>
+    </form>
+    {confirming && <>
+      <div className="task-create-discard"><p id={description}>这条任务尚未创建。放弃后，已填写的内容不会保留。</p></div>
+      <footer className="task-create-footer">
+        <button type="button" className="task-btn" ref={keep} onClick={() => setConfirming(false)}>继续编辑</button>
+        <button type="button" className="task-btn task-danger" onClick={onClose}>放弃草稿</button>
+      </footer>
+    </>}
+  </dialog>
 }
