@@ -57,19 +57,24 @@ export function deadlineWarning({ dueDate, dueTime }: Deadline): string | null {
   return null
 }
 
-export function deadlineError({ dueDate, dueTime }: Deadline): string | null {
+/** 字段定位和原有文本接口共用同一套本地日历校验。 */
+export function deadlineIssue({ dueDate, dueTime }: Deadline): { field: keyof Deadline; message: string } | null {
   if (dueDate === null && dueTime === null) return null
-  if (dueDate === null) return '请先选择截止日期，再设置时间。'
-  if (typeof dueDate !== 'string' || !isCalendarDate(dueDate)) return '请选择有效的截止日期。'
-  if (!localDayExists(dueDate)) return '设备所在时区没有这个日期，请重新选择。'
+  if (dueDate === null) return { field: 'dueDate', message: '请先选择截止日期，再设置时间。' }
+  if (typeof dueDate !== 'string' || !isCalendarDate(dueDate)) return { field: 'dueDate', message: '请选择有效的截止日期。' }
+  if (!localDayExists(dueDate)) return { field: 'dueDate', message: '设备所在时区没有这个日期，请重新选择。' }
   if (dueTime === null) return null
   if (typeof dueTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(dueTime)) {
-    return '请选择有效的截止时间（00:00 至 23:59）。'
+    return { field: 'dueTime', message: '请选择有效的截止时间（00:00 至 23:59）。' }
   }
   if (!wallMatches(localInstant(dueDate, dueTime), dueDate, dueTime)) {
-    return '设备所在时区没有这个本地时刻，请重新选择。'
+    return { field: 'dueTime', message: '设备所在时区没有这个本地时刻，请重新选择。' }
   }
   return null
+}
+
+export function deadlineError(draft: Deadline): string | null {
+  return deadlineIssue(draft)?.message ?? null
 }
 
 export function dueClassifier(now: Date): (d: Deadline) => DueGroup {

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { CheckCheck, CircleCheck, ListTodo, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { CheckCheck, CircleCheck, ListTodo, Plus, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import { dueGroup, dueLabels } from './taskDates'
 import type { Task, TaskPriority } from './taskModel'
 import { selectTaskGroups, type TaskView } from './taskSelectors'
 import { taskErrorMessage, taskService } from './taskService'
 import { useTaskNow } from './useTaskNow'
 import { useTasks } from './useTasks'
-import { QuickAdd } from './QuickAdd'
+import { TaskCreateDialog } from './QuickAdd'
 import { TaskDetails } from './TaskDetails'
 import { PriorityOptions } from './TaskFields'
 import { TaskList } from './TaskList'
@@ -49,19 +49,22 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   const [priority, setPriority] = useState<TaskPriority | 'all'>('all')
   const [opened, setOpened] = useState<Task | null>(null)
   const [purging, setPurging] = useState<Task | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Alert | null>(null)
   const [actionError, setActionError] = useState('')
-  const input = useRef<HTMLInputElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const createOrigin = useRef<{ trigger: HTMLElement; listTop: number; mainTop: number; created: boolean } | null>(null)
   const origin = useRef<HTMLElement | null>(null)
   const editorGuard = useRef(() => true)
-  const quickGuard = useRef(() => true)
+  const createGuard = useRef(() => true)
   const lock = useRef(false)
   const currentTasks = useRef(tasks)
   const currentOpened = useRef(opened)
   useLayoutEffect(() => { currentTasks.current = tasks; currentOpened.current = opened }, [tasks, opened])
   useLayoutEffect(() => {
-    registerLeaveGuard(() => !lock.current && editorGuard.current() && quickGuard.current())
+    registerLeaveGuard(() => !lock.current && createGuard.current() && editorGuard.current())
     return () => registerLeaveGuard(null)
   }, [registerLeaveGuard])
   useEffect(() => {
@@ -83,15 +86,40 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     if (restoreFocus) requestAnimationFrame(() => {
       const target = origin.current
       if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true })
-      else input.current?.focus({ preventScroll: true })
+      else addButton.current?.focus({ preventScroll: true })
     })
   }, [])
   const requestClose = useCallback(() => {
     if (!lock.current && editorGuard.current()) closeEditor()
   }, [closeEditor])
+  function openCreateDialog(trigger: HTMLElement) {
+    if (loading || error || lock.current || purging || createOrigin.current) return
+    // 窄屏详情已是模态窗口，不绕过它的草稿保护；桌面则保留侧栏及其独立草稿。
+    if (currentOpened.current && window.matchMedia('(max-width: 1199px)').matches) {
+      if (!editorGuard.current()) return
+      closeEditor(false)
+    }
+    createOrigin.current = { trigger, listTop: list.current?.scrollTop ?? 0,
+      mainTop: list.current?.closest('main')?.scrollTop ?? 0, created: false }
+    setCreateOpen(true)
+  }
+  useLayoutEffect(() => {
+    const previous = createOrigin.current
+    if (createOpen || !previous) return
+    createOrigin.current = null
+    const main = list.current?.closest('main')
+    if (list.current) list.current.scrollTop = previous.listTop
+    if (main) main.scrollTop = previous.mainTop
+    // 跨断点回来后，原侧栏可能已经恢复为窄屏模态；此时应让焦点留在详情内。
+    if (document.querySelector('dialog:modal')) return
+    const trigger = previous.trigger
+    // 从首次空态创建成功后，订阅可能稍后才移除该入口，直接回退到常驻主按钮。
+    const stillPresent = trigger.isConnected && trigger.getClientRects().length && !previous.created
+    ;(stillPresent ? trigger : addButton.current)?.focus({ preventScroll: true })
+  }, [createOpen])
   function select(t: Task, trigger?: HTMLElement) {
     if (lock.current || (currentOpened.current?.id !== t.id && !editorGuard.current())) return
-    origin.current = trigger ?? input.current
+    origin.current = trigger ?? addButton.current
     setActionError('')
     setOpened(t)
   }
@@ -102,13 +130,14 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     setActionError('')
   }
   function created(row: Task) {
+    if (createOrigin.current) createOrigin.current.created = true
     const section = dueLabels[dueGroup(row, new Date())]
     setNotice({ text: '已添加到' + section, action: { label: '查看', run: () => {
       const current = currentTasks.current.find(t => t.id === row.id) ?? row
       if (lock.current || (currentOpened.current?.id !== current.id && !editorGuard.current())) return
       clear()
       setView(current.deletedAt !== null ? 'trash' : current.completedAt !== null ? 'completed' : 'pending')
-      origin.current = input.current
+      origin.current = addButton.current
       setOpened(current)
       setNotice(null)
     } } })
@@ -124,7 +153,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         await taskService.purge(task.id, task.revision)
         setPurging(null)
         setNotice({ text: '任务已永久删除。' })
-        requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
+        requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }))
       } else {
         const row = change === 'trash' ? await taskService.moveToTrash(task.id, task.revision) :
           change === 'restore' ? await taskService.restore(task.id, task.revision) :
@@ -144,8 +173,13 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
 
   return <div className="task-center">
     <header className="task-heading"><div><p className="task-kicker"><span />WORKSPACE / TASKS</p><h2>任务中心</h2></div>
-      {!loading && !error && <span className="task-total"><strong>{counts.pending}</strong> 项待办</span>}</header>
-    <QuickAdd input={input} leaveGuardRef={quickGuard} unavailable={loading || !!error} onCreated={created} />
+      <div className="task-heading-actions">
+        {!loading && !error && <span className="task-total"><strong>{counts.pending}</strong> 项待办</span>}
+        <button type="button" ref={addButton} aria-haspopup="dialog" className="task-btn task-primary task-create-trigger"
+          disabled={loading || !!error || busy} onClick={e => openCreateDialog(e.currentTarget)}
+          onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }}>
+          <Plus aria-hidden="true" />添加任务</button>
+      </div></header>
     <div className="task-toolbar">
       <div className="task-views" role="group" aria-label="任务视图">{views.map(({ id, label, icon: Icon }) =>
         <button key={id} aria-pressed={id === view} aria-label={label} onClick={() => switchView(id)}>
@@ -163,21 +197,23 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
       {actionError && !purging && !opened && <p className="task-error" role="alert">{actionError}</p>}
     </div>
     <div className={'task-workarea' + (opened ? ' task-with-detail' : '')}>
-      <div className="task-scroll" aria-label="任务清单">
+      <div ref={list} className="task-scroll" aria-label="任务清单">
         {error ? <div className="task-empty" role="alert"><h3>读取任务失败</h3><p>{error}</p>
           <button className="task-btn" onClick={retry}>重新读取</button></div> :
           loading ? <p role="status" className="task-loading">正在读取任务…</p> :
             <TaskList groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
               filtered={filtered} selectedId={opened?.id} busy={busy} onSelect={select} onClear={clear}
-              onAdd={() => input.current?.focus()} onToggle={t => void mutate(t, t.completedAt === null ? 'complete' : 'reopen')}
+              onAdd={openCreateDialog} onToggle={t => void mutate(t, t.completedAt === null ? 'complete' : 'reopen')}
               onRestore={t => void mutate(t, 'restore')} onPurge={t => { setActionError(''); setPurging(t) }} />}
       </div>
       {opened && <TaskDetails key={opened.id} initial={opened} live={(error || loading) ? opened : tasks.find(t => t.id === opened.id)}
-        guardRef={editorGuard} busy={busy || !!error || loading} actionError={actionError}
+        guardRef={editorGuard} suspendModal={createOpen} busy={busy || !!error || loading} actionError={actionError}
         onClose={requestClose} onSaved={() => { closeEditor(); setActionError(''); setNotice({ text: '任务已保存。' }) }}
         onTrash={t => void mutate(t, 'trash')} />}
     </div>
     <p className="task-privacy"><ShieldCheck aria-hidden="true" />任务仅保存在当前站点与浏览器配置；当前资料库备份不包含任务，清除站点数据可能丢失任务。</p>
+    {createOpen && <TaskCreateDialog leaveGuardRef={createGuard} unavailable={loading || !!error}
+      storageError={error ?? undefined} onRetryStorage={retry} onCreated={created} onClose={() => setCreateOpen(false)} />}
     {purging && <PurgeConfirm task={purging} busy={busy} error={actionError}
       cancel={() => { if (!lock.current) { setPurging(null); setActionError('') } }}
       confirm={() => void mutate(purging, 'purge')} />}

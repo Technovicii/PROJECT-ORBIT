@@ -1,4 +1,4 @@
-// Issue #21: exercise production UI through both Dashboard and navigation, offline.
+// Issues #21/#23: exercise production UI through both Dashboard and navigation, offline.
 // Only fresh disposable browser contexts and deliberately fictional task/file text.
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -10,7 +10,18 @@ import { profile, enter as enterLibrary, origin } from './browserProfile.mjs'
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const field = (scope, name) => scope.getByLabel(name, {exact:true})
-const quick = p => field(p, '快速添加任务')
+const trigger = p => button(p.locator('.task-heading'), '添加任务')
+const creator = p => p.getByRole('dialog', {name:'添加任务', exact:true})
+const titleInput = p => field(creator(p), '新任务标题')
+const createNotes = p => field(creator(p), '新任务备注')
+const dateField = p => field(creator(p), '新任务截止日期')
+const timeField = p => field(creator(p), '新任务截止时间')
+const priorityRadio = (p,name) => creator(p).getByRole('radio', {name:name + '优先级',exact:true})
+async function openCreate(page, opener = trigger(page)) {
+  await opener.click()
+  await visible(creator(page))
+  return titleInput(page)
+}
 const row = (p, title) => button(p, title)
 const check = (p, title, completed = false) =>
   p.getByRole('checkbox', {name:(completed ? '重新打开：' : '完成：') + title, exact:true})
@@ -23,20 +34,16 @@ async function enterTasks(page) {
   const card = page.locator('.module-card[data-module=tasks]')
   await card.waitFor({timeout:45_000})
   await card.click()
-  await visible(quick(page))
-  // Wait for explicit ready/error output, not merely the composer shell. In
-  // particular, opening IndexedDB ourselves before Dexie's schema exists could
-  // create an empty database in a fresh profile and invalidate the test.
-  await page.waitForFunction(() => {
-    const form = document.querySelector('[aria-label="快速添加"]')
-    const add = [...(form?.querySelectorAll('button') ?? [])].find(b => b.textContent === '添加')
-    return (add && !add.disabled) || document.querySelector('.task-scroll [role=alert]')
-  })
+  await visible(trigger(page))
+  // Do not touch native IndexedDB until Dexie initialized the profile or reported a read error.
+  await page.waitForFunction(() =>
+    document.querySelector('.task-heading button:not(:disabled)') || document.querySelector('.task-scroll [role=alert]'))
 }
 async function add(page, name) {
-  const q = quick(page)
+  const q = await openCreate(page)
   await q.fill(name)
   await q.press('Enter')
+  await hidden(creator(page))
   await visible(row(page, name.trim()))
   return row(page, name.trim())
 }
@@ -60,13 +67,13 @@ async function stores(page) {
     } finally { db.close() }
   })
 }
-async function screenshot(page, name) {
-  const dir = process.env.ORBIT_TASK_SCREENSHOTS
+async function screenshot(page, name, createDialog = false) {
+  const dir = createDialog ? process.env.ORBIT_TASK_CREATE_SCREENSHOTS : process.env.ORBIT_TASK_SCREENSHOTS
   if (!dir) return
   await mkdir(dir, {recursive:true})
   await page.evaluate(() => document.fonts.ready)
   for (const ext of ['png', 'jpg']) await page.screenshot({
-    path:join(dir, 'issue21-' + name + '.' + ext),
+    path:join(dir, (createDialog ? 'issue23-' : 'issue21-') + name + '.' + ext),
     ...(ext === 'jpg' ? {quality:82} : {}), animations:'disabled',
   })
 }
@@ -99,7 +106,12 @@ test('Tasks 入口、中文选词/长按、快速添加三条、写入去重和�
   const {page} = await profile(t, 1280, false)
   await enterTasks(page)
   assert.equal(await page.locator('[aria-current=page]:visible').count(), 1)
-  const q = quick(page)
+  assert.equal(await field(page,'快速添加任务').count(),0)
+  assert.equal(await page.locator('dialog:modal').count(),0)
+  const fromEmpty=button(page,'去添加任务')
+  await fromEmpty.press('Enter')
+  const q=titleInput(page)
+  await visible(q); assert.ok(await focused(q))
   await q.fill('  模拟图纸校对  ')
   await q.dispatchEvent('compositionstart')
   await q.dispatchEvent('keydown', {key:'Enter', code:'Enter', isComposing:true, keyCode:229})
@@ -107,12 +119,16 @@ test('Tasks 入口、中文选词/长按、快速添加三条、写入去重和�
   await q.dispatchEvent('keydown', {key:'Enter', code:'Enter', repeat:true})
   assert.equal((await stores(page)).rows.length, 0)
   assert.equal(await q.inputValue(), '  模拟图纸校对  ')
-  await q.press('Enter')
-  await visible(row(page,'模拟图纸校对'))
-  assert.equal(await q.inputValue(),'')
-  assert.ok(await focused(q))
+  await q.focus(); await page.keyboard.down('Enter')
+  try {
+    await visible(row(page,'模拟图纸校对')); await hidden(creator(page))
+    await visible(trigger(page).and(page.locator(':focus'))) // Empty state disappeared.
+    await page.keyboard.down('Enter') // Real repeat now targets the returned-to button.
+    assert.equal(await page.locator('dialog:modal').count(),0); assert.equal((await stores(page)).rows.length,1)
+  } finally { await page.keyboard.up('Enter') }
+  await openCreate(page)
   await q.fill('虚构实验进度')
-  await button(page,'添加').evaluate(b => { b.click(); b.click() })
+  await button(creator(page),'创建任务').evaluate(b => { b.click(); b.click() })
   await visible(row(page,'虚构实验进度'))
   await add(page,'整理示例笔记')
   await enterTasks(page)
@@ -154,20 +170,28 @@ test('读取失败不是空库；写入失败保留原输入及选项；重试�
   await retry.click()
   await visible(row(page,'已有合成样本'))
   await page.evaluate(() => { window.orbitFault = 'write' })
-  await button(page,'日期').click()
-  await button(page,'明天').click()
-  await button(page,'优先级').click()
-  await field(page,'新任务优先级').selectOption('high')
-  await quick(page).fill('保留输入')
-  await quick(page).press('Enter')
+  await openCreate(page)
+  await button(creator(page),'明天').click()
+  const dueDate=await dateField(page).inputValue()
+  assert.ok(dueDate)
+  await timeField(page).fill('00:00')
+  await priorityRadio(page,'高').check()
+  await createNotes(page).fill('保留备注\n第二行')
+  await titleInput(page).fill('保留输入')
+  await titleInput(page).press('Enter')
   await visible(page.getByRole('alert').filter({hasText:/空间|配额|写入|失败/}).first())
-  assert.equal(await quick(page).inputValue(),'保留输入')
+  assert.equal(await titleInput(page).inputValue(),'保留输入')
+  assert.equal(await dateField(page).inputValue(),dueDate)
+  assert.equal(await timeField(page).inputValue(),'00:00')
+  assert.equal(await createNotes(page).inputValue(),'保留备注\n第二行')
+  assert.ok(await priorityRadio(page,'高').isChecked())
   assert.equal((await stores(page)).rows.length,1)
   await page.evaluate(() => { window.orbitFault = '' })
-  await quick(page).press('Enter')
+  await titleInput(page).press('Enter')
   await visible(row(page,'保留输入'))
   const {rows} = await stores(page), saved = rows.find(r=>r.title==='保留输入')
-  assert.equal(rows.length,2); assert.equal(saved.priority,'high'); assert.ok(saved.dueDate)
+  assert.equal(rows.length,2)
+  assert.deepEqual([saved.priority,saved.dueDate,saved.dueTime,saved.notes],['high',dueDate,'00:00','保留备注\n第二行'])
   await row(page,saved.title).click()
   await field(page,'备注').fill('失败后仍应保留的草稿')
   await page.evaluate(() => { window.orbitFault = 'write' })
@@ -210,9 +234,9 @@ test('标题、纯文本备注与日期编辑，冲突/切换模块不丢草稿�
   await page.keyboard.press('Escape')
   await hidden(field(page,'备注'))
   // The original DOM button moved from the undated group to a dated group in
-  // the other tab. Focus can return to the replacement or to the quick composer.
+  // the other tab. Focus can return to the replacement or to the primary add button.
   const focus = page.locator(':focus')
-  await visible(row(page,'虚构协调会').or(quick(page)).and(focus))
+  await visible(row(page,'虚构协调会').or(trigger(page)).and(focus))
   assert.equal(await page.locator('main strong').filter({hasText:'不要执行标签'}).count(),0)
   const search=field(page,'搜索任务')
   await search.fill('不要执行标签'); await visible(row(page,'虚构协调会'))
@@ -232,6 +256,7 @@ test('完成/撤销跨标签同步；两种状态均可恢复，已恢复任务�
   const other=await tab({enterApp:false}); await enterTasks(other)
   await check(page,name).press('Space')
   await hidden(row(other,name))
+  assert.equal(await creator(page).count(),0)
   await button(other,'已完成').click(); await visible(row(other,name))
   await button(page,'撤销').click()
   await hidden(row(other,name))
@@ -265,6 +290,7 @@ test('完成/撤销跨标签同步；两种状态均可恢复，已恢复任务�
   await button(other,'回收站').click(); await button(other,'永久删除：'+name).click()
   await button(other.getByRole('dialog',{name:'永久删除任务'}),'确认永久删除').click()
   await hidden(button(other,'恢复：'+name)); assert.deepEqual((await stores(other)).rows,[])
+  assert.equal(await creator(other).count(),0)
 })
 
 test('页面单时钟在截止分钟、跨午夜及后台恢复时重算，即使无持久化写入', async t => {
@@ -459,13 +485,23 @@ test('并发事务：同 revision 两页竞写只成功一次；过期 undo/purg
 test('快速添加的校验、同名 id、筛选隐藏反馈及分组折叠',async t=>{
   const {page}=await profile(t,1280,false)
   await enterTasks(page)
+  await openCreate(page)
   for (const invalid of ['   ','题'.repeat(201)]) {
-    await quick(page).fill(invalid); await quick(page).press('Enter')
-    await visible(page.getByRole('alert')); assert.equal(await quick(page).inputValue(),invalid)
-    assert.deepEqual((await stores(page)).rows,[])
+    await titleInput(page).fill(invalid); await titleInput(page).press('Enter')
+    await visible(page.getByRole('alert')); assert.equal(await titleInput(page).inputValue(),invalid)
+    assert.deepEqual((await stores(page)).rows,[]); assert.ok(await focused(titleInput(page)))
   }
-  await add(page,'同名演示任务')
-  await quick(page).fill('同名演示任务'); await quick(page).press('Enter')
+  await titleInput(page).fill('同名演示任务'); await createNotes(page).fill('注'.repeat(5001))
+  await button(creator(page),'创建任务').click()
+  await visible(creator(page).getByRole('alert'))
+  assert.equal(await createNotes(page).getAttribute('aria-invalid'),'true')
+  assert.ok(await focused(createNotes(page)))
+  assert.ok(await createNotes(page).evaluate(el=>document.getElementById(el.getAttribute('aria-describedby'))?.textContent.includes('5000')))
+  assert.equal((await stores(page)).rows.length,0)
+  await createNotes(page).fill(''); await titleInput(page).press('Enter')
+  await visible(row(page,'同名演示任务'))
+  await openCreate(page)
+  await titleInput(page).fill('同名演示任务'); await titleInput(page).press('Enter')
   await visible(row(page,'同名演示任务').nth(1))
   const twins=(await stores(page)).rows; assert.notEqual(twins[0].id,twins[1].id)
   const fold=page.locator('[data-group=undated] h3 button')
@@ -473,7 +509,8 @@ test('快速添加的校验、同名 id、筛选隐藏反馈及分组折叠',asy
   await fold.click(); assert.equal(await row(page,'同名演示任务').count(),0)
   await fold.click(); assert.equal(await row(page,'同名演示任务').count(),2)
   await field(page,'筛选优先级').selectOption('high')
-  await quick(page).fill('筛选外新任务'); await quick(page).press('Enter')
+  await openCreate(page)
+  await titleInput(page).fill('筛选外新任务'); await titleInput(page).press('Enter')
   const notice=page.getByRole('status').filter({hasText:'无日期'})
   await visible(notice); assert.equal(await row(page,'筛选外新任务').count(),0)
   await button(notice,'查看').click(); assert.equal(await field(page,'任务标题').inputValue(),'筛选外新任务')
@@ -494,9 +531,285 @@ test('较新的工作区必须原样保留：旧页面不显示空库、不创�
   })
   await enterTasks(page)
   await visible(page.getByRole('alert').filter({hasText:/版本/}))
-  assert.ok(await button(page,'添加').isDisabled())
+  assert.ok(await trigger(page).isDisabled())
   await button(page,'重新读取').click()
   await visible(page.getByRole('alert').filter({hasText:/版本/}))
   assert.deepEqual(await stores(page),{names:['future-store','tasks'],rows:[{id:'future-fixture',futureValue:'版本专用字段'}]})
   assert.equal(await page.evaluate(async()=>(await indexedDB.databases()).find(x=>x.name==='orbit.workspace').version),20)
+})
+
+test('新建与连续添加：字段默认值、日期快捷键、全天、午夜、备注换行及详情一致',async t=>{
+  const {page}=await profile(t,1440,false)
+  await page.clock.setFixedTime(await page.evaluate(()=>new Date(2028,4,10,9).valueOf()))
+  await enterTasks(page)
+  const q=await openCreate(page), d=creator(page), notes=createNotes(page)
+  async function defaults() {
+    assert.equal(await q.inputValue(),''); assert.equal(await notes.inputValue(),'')
+    assert.equal(await dateField(page).inputValue(),''); assert.equal(await timeField(page).inputValue(),'')
+    assert.ok(await timeField(page).isDisabled()); assert.ok(await priorityRadio(page,'中').isChecked())
+    assert.ok(await focused(q))
+  }
+  await defaults()
+  await q.fill('示例全天任务'); await button(d,'今天').click()
+  assert.equal(await dateField(page).inputValue(),'2028-05-10')
+  await timeField(page).fill('00:00')
+  await button(d,'清除日期').click()
+  assert.equal(await dateField(page).inputValue(),''); assert.ok(await timeField(page).isDisabled())
+  assert.equal(await timeField(page).inputValue(),'')
+  await button(d,'明天').click()
+  await button(d,'创建并继续').dblclick()
+  await page.waitForFunction(()=>document.querySelector('dialog:modal input[name=title]')?.value==='')
+  await defaults()
+  await q.fill('示例午夜提交')
+  await notes.fill('合成文本'); await notes.press('End'); await notes.press('Enter'); await notes.press('Z')
+  assert.equal(await notes.inputValue(),'合成文本\nZ')
+  await dateField(page).fill('2028-05-12'); await timeField(page).fill('00:00')
+  await priorityRadio(page,'高').check()
+  await priorityRadio(page,'高').press('Enter')
+  assert.equal((await stores(page)).rows.length,1) // Enter outside title/submit may not save the form.
+  await visible(q); await button(d,'创建任务').click(); await hidden(d)
+  const due=row(page.locator('[data-group=tomorrow]'),'示例全天任务')
+  await visible(due)
+  await visible(row(page.locator('[data-group=next7]'),'示例午夜提交'))
+  await row(page,'示例午夜提交').click()
+  assert.deepEqual(await Promise.all(['任务标题','备注','截止日期','截止时间','任务优先级'].map(n=>field(page,n).inputValue())),
+    ['示例午夜提交','合成文本\nZ','2028-05-12','00:00','high'])
+  const all=(await stores(page)).rows
+  assert.equal(all.length,2); assert.equal(all.find(x=>x.title==='示例全天任务').dueTime,null)
+})
+
+test('关闭草稿：取消、关闭、Esc、遮罩和原生 cancel 均默认保留；未修改直接关闭',async t=>{
+  const {page}=await profile(t,1440,false); await enterTasks(page)
+  const d=creator(page), keep=button(page,'继续编辑'), drop=button(page,'放弃草稿')
+  const outside=async()=>{
+    const r=await d.boundingBox(); assert.ok(r.x>2 && r.y>2)
+    await page.mouse.click(r.x-2,r.y-2)
+  }
+  const closeRoutes=[
+    ['取消', ()=>button(d,'取消').click()],['关闭',()=>button(d,'关闭添加任务').click()],
+    ['Esc',()=>page.keyboard.press('Escape')],['遮罩',outside],
+    ['原生 cancel',()=>d.dispatchEvent('cancel',{cancelable:true})],
+  ]
+  for(const [name,close] of closeRoutes){
+    await openCreate(page); await close()
+    await hidden(d); await visible(trigger(page).and(page.locator(':focus')))
+    await openCreate(page); await createNotes(page).fill('未保存：'+name)
+    await close(); await visible(keep)
+    assert.equal(await page.locator('dialog:modal').count(),1)
+    assert.ok(await focused(keep),name+': 非破坏性选择应默认获得焦点')
+    await keep.press('Enter')
+    assert.equal(await createNotes(page).inputValue(),'未保存：'+name)
+    await close(); await drop.click(); await hidden(keep); await hidden(d)
+    await visible(trigger(page).and(page.locator(':focus')))
+  }
+  assert.deepEqual((await stores(page)).rows,[])
+})
+
+test('弹窗只在列表之上：筛选、折叠及原滚动保留；Tab 正反向不进入背景',async t=>{
+  const {page}=await profile(t,1440,false); await enterTasks(page)
+  await seedAndReopen(page,Array.from({length:72},(_,i)=>({
+    title:'合成任务 '+i,priority:'high',dueDate:i<2 ? null : '2030-01-12',
+  })))
+  await visible(row(page,'合成任务 71')); await field(page,'搜索任务').fill('合成任务')
+  await field(page,'筛选优先级').selectOption('high')
+  const section=page.locator('[data-group=undated] h3 button')
+  await section.click()
+  const scroll=page.locator('.task-scroll')
+  const original=await scroll.evaluate(el=>{el.scrollTop=225;return el.scrollTop})
+  assert.ok(original>0)
+  await openCreate(page)
+  await page.keyboard.press('Shift+Tab')
+  for(let i=0;i<22;i++){
+    assert.ok(await page.evaluate(()=>document.querySelector('dialog:modal')?.contains(document.activeElement)))
+    await page.keyboard.press('Tab')
+  }
+  await titleInput(page).fill('不会匹配筛选')
+  const bounds=await creator(page).boundingBox()
+  await page.mouse.move(bounds.x-8,bounds.y+20); await page.mouse.wheel(0,480)
+  await titleInput(page).press('Enter'); await hidden(creator(page))
+  await visible(trigger(page).and(page.locator(':focus')))
+  assert.equal(await scroll.evaluate(el=>el.scrollTop),original)
+  assert.equal(await section.getAttribute('aria-expanded'),'false')
+  assert.equal(await field(page,'搜索任务').inputValue(),'合成任务')
+  assert.equal(await field(page,'筛选优先级').inputValue(),'high')
+  assert.equal(await row(page,'不会匹配筛选').count(),0)
+  const feedback=page.getByRole('status').filter({hasText:'已添加到无日期'})
+  await visible(feedback); await button(feedback,'查看').click()
+  assert.equal(await field(page,'任务标题').inputValue(),'不会匹配筛选')
+})
+
+test('新建草稿与旧详情隔离：宽屏取消/保存、缩窄重排和已有窄屏详情离开保护',async t=>{
+  const {page}=await profile(t,1440,false); await enterTasks(page)
+  await add(page,'旧任务样本'); await row(page,'旧任务样本').click()
+  const detail=page.getByRole('dialog',{name:'任务详情',exact:true})
+  await field(detail,'备注').fill('详情里的未保存修改')
+  await openCreate(page); await button(creator(page),'取消').click()
+  assert.equal(await field(detail,'备注').inputValue(),'详情里的未保存修改')
+  await add(page,'不同的新任务')
+  assert.equal(await field(detail,'备注').inputValue(),'详情里的未保存修改')
+  assert.equal((await stores(page)).rows.find(x=>x.title==='旧任务样本').notes,'')
+  await openCreate(page); await titleInput(page).fill('新建中的文本')
+  await page.setViewportSize({width:390,height:700})
+  await visible(titleInput(page)); assert.equal(await page.locator('dialog:modal').count(),1)
+  await page.keyboard.press('Escape'); await button(page,'放弃草稿').click()
+  await visible(page.locator('dialog.task-detail:modal'))
+  assert.equal(await field(detail,'备注').inputValue(),'详情里的未保存修改')
+  assert.equal(await page.locator('dialog:modal').count(),1)
+  // Modal detail makes the real background inert. Exercise the same opener's guard
+  // programmatically as a future shortcut/action can do without pointer access.
+  const background=page.locator('.task-heading button')
+  let declined=false
+  page.once('dialog',async native=>{declined=true;await native.dismiss()})
+  await background.evaluate(el=>el.click())
+  assert.ok(declined); await visible(detail); assert.equal(await page.locator('dialog:modal').count(),1)
+  assert.equal(await field(detail,'备注').inputValue(),'详情里的未保存修改')
+  page.once('dialog',native=>native.accept())
+  await background.evaluate(el=>el.click()); await visible(creator(page))
+  assert.equal(await page.locator('dialog:modal').count(),1)
+  await button(creator(page),'取消').click(); await hidden(creator(page))
+  assert.equal((await stores(page)).rows.length,2)
+})
+
+test('阻塞真实 IndexedDB 写事务时，重复激活和关闭不会提前清空、关闭或创建第二条',async t=>{
+  const {page}=await profile(t,1440,false); await enterTasks(page)
+  await openCreate(page); const d=creator(page), q=titleInput(page)
+  await q.fill('受阻写入样本'); await createNotes(page).fill('提交中不能丢')
+  // Hold a legitimate same-store read/write transaction open until released.
+  // No throw/mocking of create(): success must come from actual IndexedDB commit.
+  await page.evaluate(async()=>{
+    const db=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open('orbit.workspace');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)
+    })
+    const tx=db.transaction('tasks','readwrite'), store=tx.objectStore('tasks')
+    let keep=true
+    window.releaseTestWrite=()=>{keep=false}
+    tx.oncomplete=()=>db.close()
+    await new Promise(resolve=>{
+      function next(){const req=store.get('qa-nonexistent');req.onsuccess=()=>{resolve();if(keep)next()}}
+      next()
+    })
+  })
+  const submit=button(d,'创建并继续')
+  try {
+    await submit.evaluate(el=>{el.click();el.click()})
+    await page.waitForFunction(()=>document.querySelector('dialog:modal input[name=title]')?.matches(':disabled'))
+    await page.keyboard.press('Escape')
+    await d.dispatchEvent('cancel',{cancelable:true})
+    assert.equal(await q.inputValue(),'受阻写入样本'); assert.equal(await createNotes(page).inputValue(),'提交中不能丢')
+    assert.equal(await page.locator('dialog:modal').count(),1)
+  } finally {await page.evaluate(()=>window.releaseTestWrite())}
+  await page.waitForFunction(()=>document.querySelector('dialog:modal input[name=title]')?.value==='')
+  assert.ok(await focused(q)); assert.equal((await stores(page)).rows.length,1)
+  assert.equal((await stores(page)).rows[0].notes,'提交中不能丢')
+  await button(d,'取消').click(); await visible(row(page,'受阻写入样本'))
+})
+
+test('原生日期选择和应用离开保护优先于关闭或提交；二者不丢草稿',async t=>{
+  const {page}=await profile(t,1440,false); await enterTasks(page)
+  await openCreate(page); await titleInput(page).fill('条目中的草稿')
+  const date=dateField(page)
+  // Click Chromium's actual calendar indicator. Its popup can suspend document
+  // animation frames, so observe :open directly rather than polling in an rAF.
+  const r=await date.boundingBox()
+  await date.click({position:{x:r.width-15,y:r.height/2}})
+  assert.ok(await date.evaluate(el=>el.matches(':open')),'原生日期选择器应确实打开')
+  await page.keyboard.press('Escape')
+  assert.equal(await date.evaluate(el=>el.matches(':open')),false)
+  assert.equal(await titleInput(page).inputValue(),'条目中的草稿'); assert.equal((await stores(page)).rows.length,0)
+  // An incomplete native field has value=='' but badInput==true, unlike an intentional all-day choice.
+  await date.fill('2030-03-04')
+  const time=timeField(page)
+  await time.focus(); await time.press('1')
+  assert.ok(await time.evaluate(el=>el.validity.badInput))
+  await button(creator(page),'创建任务').click()
+  await visible(creator(page).getByRole('alert'))
+  assert.equal(await time.getAttribute('aria-invalid'),'true'); assert.ok(await focused(time))
+  assert.equal((await stores(page)).rows.length,0)
+  await button(creator(page),'清除日期').click()
+  assert.equal(await date.inputValue(),''); assert.equal(await time.inputValue(),''); assert.ok(await time.isDisabled())
+  assert.equal(await time.evaluate(el=>el.validity.badInput),false)
+  await date.focus(); await date.press('Home'); await date.press('0'); await date.press('3')
+  assert.ok(await date.evaluate(el=>el.validity.badInput))
+  await button(creator(page),'清除日期').click()
+  assert.equal(await date.evaluate(el=>el.validity.badInput),false)
+  // Physical clicks outside are inert; invoke the real navigation control's handler
+  // programmatically to exercise the application's registered module-leave guard.
+  const projects=page.locator('nav[aria-label="主导航"] button.nav-link').filter({hasText:/Projects/}).first()
+  await projects.evaluate(el=>el.click()); await visible(button(page,'继续编辑'))
+  await button(page,'继续编辑').click()
+  assert.equal(await titleInput(page).inputValue(),'条目中的草稿')
+  await projects.evaluate(el=>el.click()); await button(page,'放弃草稿').click()
+  await hidden(creator(page))
+  await nav(page,/Projects/); await hidden(trigger(page))
+  await nav(page,/Tasks/); await openCreate(page)
+  assert.equal(await titleInput(page).inputValue(),''); assert.deepEqual((await stores(page)).rows,[])
+})
+
+test('实际生产界面：浅色入口、完整窗口、深色与窄短屏；标题、操作区与长文字可用',async t=>{
+  const {page}=await profile(t,1440,false)
+  await page.setViewportSize({width:1440,height:900})
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
+  await page.clock.setFixedTime(await page.evaluate(()=>new Date(2028,4,10,9).valueOf()))
+  await enterTasks(page)
+  await seedAndReopen(page,[
+    {title:'核对工程图中的尺寸',dueDate:'2028-05-10',dueTime:'16:00',priority:'high',notes:'对照合成样例逐项检查。'},
+    {title:'整理课堂演示资料',dueDate:'2028-05-11'}, {title:'准备小组讨论提纲',dueDate:'2028-05-15'},
+    {title:'阅读课程参考资料',priority:'low'},{title:'检查实验报告附图',dueDate:'2028-05-09'},
+  ])
+  await visible(row(page,'核对工程图中的尺寸'))
+  await screenshot(page,'01-light-list',true)
+  await openCreate(page); const d=creator(page)
+  await titleInput(page).fill('提交机械设计报告')
+  await createNotes(page).fill('附上工程图和计算说明。\n提交前核对尺寸、比例和标题栏。')
+  await dateField(page).fill('2028-05-12'); await timeField(page).fill('14:30')
+  await priorityRadio(page,'高').check()
+  await titleInput(page).focus()
+  const inViewport=async(el)=>{
+    const b=await el.boundingBox(), vp=page.viewportSize()
+    assert.ok(b && b.x>=-1 && b.y>=-1 && b.x+b.width<=vp.width+1 && b.y+b.height<=vp.height+1)
+  }
+  const fits=async()=>{
+    const bounds=await d.evaluate(el=>({
+      width:el.clientWidth,scrollWidth:el.scrollWidth,
+      pageWidth:document.documentElement.scrollWidth,viewport:innerWidth,
+    }))
+    assert.ok(bounds.width>=bounds.scrollWidth-1 && bounds.pageWidth<=bounds.viewport+1)
+    await inViewport(d); await inViewport(button(d,'关闭添加任务')); await inViewport(button(d,'创建任务'))
+  }
+  const checkContrast=async()=>{
+    await page.waitForFunction(()=>document.documentElement.dataset.theme===(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))
+    // Resolve modern CSS color()/light-dark()/color-mix() through this browser's
+    // sRGB canvas, using opaque rendered foreground and background colors.
+    const ratios=await d.evaluate(dialog=>{
+      const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+      const lum=color=>{
+        ctx.fillStyle=color;ctx.fillRect(0,0,1,1)
+        const [r,g,b]=[...ctx.getImageData(0,0,1,1).data].map(c=>c/255)
+          .map(c=>c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4)
+        return r*0.2126+g*0.7152+b*0.0722
+      }
+      return ['input[name=title]','button.task-primary'].map(selector=>{
+        const s=getComputedStyle(dialog.querySelector(selector)), a=lum(s.color),b=lum(s.backgroundColor)
+        return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)
+      })
+    })
+    assert.ok(ratios.every(r=>r>=4.5),'标题/主操作文字对比度 '+ratios.join(', '))
+  }
+  await fits(); await checkContrast(); await screenshot(page,'02-light-dialog',true)
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'})
+  await fits(); await checkContrast(); await screenshot(page,'03-dark-dialog',true)
+  await page.setViewportSize({width:390,height:740})
+  await fits(); await screenshot(page,'04-mobile-dark',true)
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
+  await page.setViewportSize({width:320,height:460})
+  const longNotes=Array.from({length:12},(_,i)=>'合成段落 '+(i+1)+'：'+'说明'.repeat(110)).join('\n')
+  await titleInput(page).fill('长'.repeat(200))
+  await createNotes(page).scrollIntoViewIfNeeded(); await inViewport(createNotes(page))
+  await createNotes(page).fill(longNotes,{timeout:30_000})
+  await priorityRadio(page,'低').scrollIntoViewIfNeeded()
+  await fits(); await inViewport(priorityRadio(page,'低'))
+  await screenshot(page,'05-short-light',true)
+  await button(d,'创建任务').click(); await hidden(d)
+  await visible(row(page,'长'.repeat(200)))
+  assert.equal((await stores(page)).rows.find(r=>r.title==='长'.repeat(200)).notes,longNotes)
 })
