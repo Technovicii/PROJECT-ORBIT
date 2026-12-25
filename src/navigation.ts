@@ -1,5 +1,5 @@
 import {
-  Archive, Boxes, FlaskConical, FolderKanban, LayoutDashboard, Settings, Sparkles,
+  Archive, Boxes, FlaskConical, FolderKanban, LayoutDashboard, ListChecks, Settings, Sparkles,
 } from 'lucide-react'
 
 export const dashboard = {
@@ -12,8 +12,14 @@ export const library = {
   description: '归档和查找个人电子文件',
 } as const
 
+export const tasks = {
+  id: 'tasks', name: 'Tasks', icon: ListChecks, title: '任务中心',
+  description: '记录待办，查看截止时间',
+} as const
+
 export const workspace = [
-  { id: 'projects', name: 'Projects', icon: FolderKanban, title: '项目与任务', description: '拆分目标，跟踪每一步的进度' },
+  tasks,
+  { id: 'projects', name: 'Projects', icon: FolderKanban, title: '项目管理', description: '整理项目目标与阶段进度' },
   library,
 ] as const
 
@@ -33,5 +39,7 @@ export type Page = typeof dashboard | Module
 export type Navigate = (page: Page) => void
 
 export function pageLabel(page: Page) {
-  return page.id === library.id ? `${page.name} ${page.title}` : page.name
+  return page.id === library.id || page.id === tasks.id ? `${page.name} ${page.title}` : page.name
 }
+
+export type RegisterLeaveGuard = (guard: (() => boolean) | null) => void

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarDays } from 'lucide-react'
+import { TasksPage } from '../tasks/TasksPage'
 import { LibraryPage } from '../library/LibraryPage'
-import { library, pageLabel, workspace, tools, type Module, type Navigate, type Page } from '../navigation'
+import { library, pageLabel, workspace, tasks, tools, type Module, type Navigate, type Page, type RegisterLeaveGuard } from '../navigation'
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
 const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' })
@@ -68,7 +69,16 @@ function WorkspaceArt({ id }: { id: typeof workspace[number]['id'] }) {
   return (
     <svg className="workspace-art" viewBox="0 0 160 128" aria-hidden="true"
       stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
-      {id === 'projects' ? (
+      {id === 'tasks' ? (
+        <g transform="rotate(-7 80 64)">
+          <rect x="40" y="24" width="86" height="89" rx="8" fill="var(--art-back)" />
+          <rect x="32" y="18" width="86" height="89" rx="8" fill="var(--art-paper)" />
+          <rect x="56" y="13" width="38" height="13" rx="4" fill="var(--art-front)" />
+          <path d="m45 44 4 4 8-9m-12 24 4 4 8-9" strokeWidth="3" fill="none" />
+          <rect x="45" y="79" width="11" height="11" rx="2" fill="none" />
+          <path d="M66 45h35M66 64h27M66 84h34" strokeWidth="2.5" />
+        </g>
+      ) : id === 'projects' ? (
         <g transform="rotate(-10 80 64)">
           <path fill="var(--art-back)" d="M28 94V29q0-6 6-6h31l13 13h48q6 0 6 6v52q0 6-6 6H34q-6 0-6-6Z" />
           <rect x="39" y="39" width="83" height="52" rx="4" fill="var(--art-paper)" transform="rotate(-7 80 65)" />
@@ -95,17 +105,19 @@ function WorkspaceArt({ id }: { id: typeof workspace[number]['id'] }) {
 }
 
 function Library() {
-  useEffect(() => {
-    const previousTitle = document.title
-    document.title = `${pageLabel(library)} · PROJECT ORBIT`
-    return () => { document.title = previousTitle }
-  }, [])
-
   return (
     <LibraryPage>
       <WorkspaceArt id={library.id} />
     </LibraryPage>
   )
+}
+
+function usePageTitle(page: Page) {
+  useEffect(() => {
+    const previousTitle = document.title
+    document.title = `${pageLabel(page)} · PROJECT ORBIT`
+    return () => { document.title = previousTitle }
+  }, [page])
 }
 
 function Placeholder({ page }: { page: Module }) {
@@ -119,7 +131,11 @@ function Placeholder({ page }: { page: Module }) {
   )
 }
 
-export function PageContent({ page, onNavigate }: { page: Page, onNavigate: Navigate }) {
+export function PageContent({ page, onNavigate, registerLeaveGuard }: {
+  page: Page; onNavigate: Navigate; registerLeaveGuard: RegisterLeaveGuard
+}) {
+  usePageTitle(page)
+  if (page.id === tasks.id) return <TasksPage registerLeaveGuard={registerLeaveGuard} />
   if (page.id === library.id) return <Library />
   if (page.id !== 'dashboard') return <Placeholder page={page} />
 
