@@ -1,5 +1,6 @@
 import Dexie, { liveQuery, type Table } from 'dexie'
 import { CodecError, decodeOriginal, inspectOriginal, prepareOriginal, type PayloadOriginal, type StoredOriginal } from './originalCodec'
+import { createDedup, DedupConflictError } from './importDedup'
 import { inspectFile } from './filePolicy'
 import { BACKUP_LIMITS, STREAM_BACKUP_LIMITS, checkBackupAbort, type BackupOptions, type LibraryBackupData } from './backupTypes'
 import { catalogKey, DEFAULT_SECTIONS, logicalEntry, normalizeTags, type LibraryEntry, type LibrarySection } from './libraryCatalog'
@@ -57,18 +58,34 @@ db.version(2).stores({ sections: 'id, &nameKey' }).upgrade(tx =>
     entry.tags = []
   }),
 )
+// Keep the identity and bytes of old records. Index creation touches catalog rows only;
+// no Blob read, re-compression, unique constraint or eager fingerprint backfill.
+db.version(3).stores({ entries: 'id, importedAt, size, [size+storage.sha256], [size+fingerprint], deletedAt' })
+const openErrors = new Set<(reason: unknown) => void>()
+let needsReload = false
+db.on('blocked', () => {
+  for (const error of openErrors) error(new CatalogInputError('资料库升级正等待其他标签页。请关闭同一站点的旧页面后重试；不要清除站点数据。'))
+})
+db.on('versionchange', () => {
+  needsReload = true
+  db.close()
+  for (const error of openErrors) error(new CatalogInputError('其他标签页正在升级资料库，此页已停止写入。请刷新页面后继续。'))
+})
 const sections: Table<StoredSection, string> = db.table('sections')
 const entries: Table<LibraryEntry, string> = db.table('entries')
 const originals: Table<StoredOriginal, string> = db.table('originals')
 
 export function storageMessage(error: unknown) {
-  if (error instanceof CatalogInputError || error instanceof CodecError || error instanceof StageError) return error.message
+  if (error instanceof DedupConflictError || error instanceof CatalogInputError || error instanceof CodecError || error instanceof StageError) return error.message
   switch (error instanceof Error ? error.name : '') {
     case 'QuotaExceededError':
       return '本地空间不足，请释放空间后重试。'
     case 'NotReadableError':
     case 'NotFoundError':
       return '无法读取文件，请检查文件后重新选择。'
+    case 'VersionError':
+    case 'DatabaseClosedError':
+      return '当前页面与资料库版本不一致或连接已关闭。请刷新页面重试，不要清除站点数据。'
     case 'SecurityError':
     case 'MissingAPIError':
       return '浏览器未开放本地存储，请检查站点权限。'
@@ -85,7 +102,12 @@ function storageSummary({ codec, storedSize, sha256 }: PayloadOriginal): NonNull
   return { codec, storedSize, sha256 }
 }
 
-async function importFile(file: File, options: BackupOptions = {}) {
+const dedup = createDedup({
+  entries, originals, withCodecSlot, checkedRecord,
+  transact: (mode, signal, work) => storageTransaction(mode, [entries, originals], signal, work),
+})
+
+async function importFileResult(file: File, options: BackupOptions = {}) {
   const { error, ...metadata } = inspectFile(file)
   if (error) throw new CatalogInputError(error)
   const id = newId()
@@ -93,20 +115,24 @@ async function importFile(file: File, options: BackupOptions = {}) {
   const record = await withCodecSlot(options, () => prepareOriginal(id, file, options))
   const entry: LibraryEntry = {
     ...metadata, id, displayName: metadata.name, importedAt: Date.now(), sectionId: null, tags: [],
-    storage: storageSummary(record),
+    storage: storageSummary(record), payloadRevision: newId(),
   }
-  await storageTransaction('rw', [entries, originals], options.signal, async () => {
-    options.onProgress?.(IMPORT_COMMIT_PHASE, 0, 1)
-    checkBackupAbort(options.signal)
-    await entries.add(entry)
-    await originals.add(record)
-    options.onProgress?.(IMPORT_COMMIT_PHASE, 1, 1)
-    checkBackupAbort(options.signal)
-  })
-  return entry // Only after IndexedDB's commit, not after the verification or final add request.
+  return dedup.commitImport(entry, record, file, options)
+}
+
+// Retain the programmatic single-file API without creating a second copy or reviving trash.
+async function importFile(file: File, options: BackupOptions = {}) {
+  const result = await importFileResult(file, options)
+  if (result.kind === 'trashed') throw new CatalogInputError('此文件在回收站，请先恢复；未写入新副本。')
+  return result.entry
 }
 
 function watchCatalog<T>(query: () => Promise<T>, next: (value: T) => void, error: (reason: unknown) => void) {
+  if (needsReload) {
+    error(new CatalogInputError('资料库版本已变化。请刷新此页面后继续，不要清除站点数据。'))
+    return () => {}
+  }
+  openErrors.add(error)
   let disposed = false
   let stop: (() => void) | undefined
   // liveQuery intentionally ignores AbortError/DatabaseClosedError (routine reruns).
@@ -120,12 +146,22 @@ function watchCatalog<T>(query: () => Promise<T>, next: (value: T) => void, erro
   })
   return () => {
     disposed = true
+    openErrors.delete(error)
     stop?.()
   }
 }
 
 function watchEntries(next: (files: LibraryEntry[]) => void, error: (reason: unknown) => void) {
-  return watchCatalog(() => entries.orderBy('importedAt').reverse().toArray(), next, error)
+  return watchAllEntries(files => next(files.filter(file => file.deletedAt === undefined)), error)
+}
+
+function watchAllEntries(next: (files: LibraryEntry[]) => void, error: (reason: unknown) => void) {
+  // Scan metadata only. Do not rely on a missing deletedAt key being represented in an IDB index.
+  // A secondary importedAt index drops rows with a missing key: the management totals must
+  // still include their payloads. Preserve the usual newest-first / reverse primary-key order.
+  const time = (row: LibraryEntry) => Number.isFinite(row.importedAt) ? row.importedAt : -Infinity
+  return watchCatalog(async () => (await entries.toArray()).sort((a, b) =>
+    time(b) - time(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)), next, error)
 }
 
 function watchSections(next: (list: LibrarySection[]) => void, error: (reason: unknown) => void) {
@@ -141,7 +177,7 @@ async function createSection(input: string): Promise<LibrarySection> {
   const name = input.trim()
   const nameKey = catalogKey(name)
   if (!nameKey) throw new CatalogInputError('请输入板块名称。')
-  if (reservedNames.has(nameKey)) {
+  if (reservedNames.has(nameKey) || ['回收站', '存储管理'].includes(nameKey)) {
     throw new CatalogInputError('这个名称已被现有板块或视图使用。')
   }
   const section: LibrarySection = { id: newId(), name }
@@ -167,6 +203,8 @@ async function updateMetadata(id: string, edit: MetadataEdit): Promise<void> {
       && !await sections.get(sectionId)) {
       throw new CatalogInputError('板块不存在，请重新选择。')
     }
+    const current = await entries.get(id)
+    requireActive(current)
     // 仅按编号更新可编辑字段；不打开 originals，也不修改原件身份。
     if (await entries.update(id, { displayName, sectionId, tags }) === 0) {
       throw new CatalogInputError('这份资料已不存在。')
@@ -193,7 +231,7 @@ async function readOriginal(entry: Pick<LibraryEntry, 'id' | 'type' | 'size' | '
     // Ordinary downloads still fetch both records in parallel. For previews, gate
     // even the payload lookup on the live catalog, before decoding or creating a URL.
     const payload = previewLimit === undefined ? originals.get(entry.id) : catalog.then(live => {
-      if (!live) invalidCatalog()
+      requireActive(live)
       if (!Number.isSafeInteger(live.size) || live.size <= 0 || live.size > previewLimit
         || live.size !== entry.size || live.name !== entry.name || live.type !== entry.type) {
         throw new CatalogInputError('资料信息已变化或超过预览限制；请重新打开文件。')
@@ -201,16 +239,89 @@ async function readOriginal(entry: Pick<LibraryEntry, 'id' | 'type' | 'size' | '
       return originals.get(entry.id)
     })
     const [current, original] = await Promise.all([catalog, payload])
-    if (!current) invalidCatalog()
+    requireActive(current)
     return { current, record: checkedRecord(current, original) }
   })
   return withCodecSlot(options, () => decodeOriginal(record, current.size, current.type, options))
 }
 
-async function remove(id: string) {
-  await db.transaction('rw', entries, originals, async () => {
-    await entries.delete(id)
-    await originals.delete(id)
+function requireActive(entry: LibraryEntry | undefined): asserts entry is LibraryEntry {
+  if (!entry) throw new CatalogInputError('这份资料已不存在，请刷新列表。')
+  if (entry.deletedAt !== undefined) throw new CatalogInputError('这份资料已移入回收站，请先恢复。')
+}
+
+export type TrashToken = { id: string, deletedAt: number, trashRevision: string }
+export function trashToken(entry: LibraryEntry): TrashToken {
+  const { id, deletedAt, trashRevision = '' } = entry
+  if (typeof deletedAt !== 'number' || !Number.isSafeInteger(deletedAt) || deletedAt < 0 || !Number.isFinite(new Date(deletedAt).getTime())
+    || typeof trashRevision !== 'string') throw new CatalogInputError('回收站记录状态无效，未修改资料。')
+  return { id, deletedAt, trashRevision }
+}
+
+async function moveToTrash(id: string): Promise<TrashToken> {
+  return db.transaction('rw', entries, async () => {
+    const current = await entries.get(id)
+    if (!current) throw new CatalogInputError('这份资料已不存在，未移入回收站。')
+    if (current.deletedAt !== undefined) throw new CatalogInputError('这份资料已在回收站，无需重复移入。')
+    const token = { id, deletedAt: Date.now(), trashRevision: newId() }
+    await entries.update(id, { deletedAt: token.deletedAt, trashRevision: token.trashRevision })
+    return token
+  })
+}
+
+async function checkedTrash(tokens: readonly TrashToken[]): Promise<LibraryEntry[]> {
+  if (!tokens.length || new Set(tokens.map(token => token.id)).size !== tokens.length) {
+    throw new CatalogInputError('请选择有效且不重复的回收站资料。')
+  }
+  const items = await entries.bulkGet(tokens.map(token => token.id))
+  return items.map((entry, i) => {
+    if (!entry) throw new CatalogInputError('所选资料已被永久删除。已停止本次操作，请刷新。')
+    if (entry.deletedAt === undefined) throw new CatalogInputError('所选资料已恢复。已停止本次操作，请刷新。')
+    const actual = trashToken(entry), expected = tokens[i]
+    if (actual.deletedAt !== expected.deletedAt || actual.trashRevision !== expected.trashRevision) {
+      throw new CatalogInputError('资料的回收站状态已变化。已停止本次操作，请刷新后重新选择。')
+    }
+    return entry
+  })
+}
+
+async function restoreFromTrash(input: readonly TrashToken[]) {
+  // Copy the user's exact selection before awaiting the database.
+  const tokens = input.map(token => ({ ...token }))
+  return db.transaction('rw', entries, sections, originals, async () => {
+    const items = await checkedTrash(tokens)
+    if (await originals.where(':id').anyOf(items.map(entry => entry.id)).count() !== items.length) invalidCatalog()
+    let unclassified = 0
+    const valid = new Set(DEFAULT_SECTIONS.map(section => section.id))
+    for (const { id, sectionId } of items) {
+      if (sectionId && !valid.has(sectionId)) {
+        if (await sections.get(sectionId)) valid.add(sectionId)
+        else {
+          await entries.update(id, { sectionId: null, deletedAt: undefined, trashRevision: undefined })
+          unclassified++
+          continue
+        }
+      }
+      await entries.update(id, { deletedAt: undefined, trashRevision: undefined })
+    }
+    return { restored: items.length, unclassified }
+  })
+}
+
+async function purgeTrash(input: readonly TrashToken[], scope: 'selected' | 'all') {
+  const tokens = input.map(token => ({ ...token }))
+  if (scope !== 'selected' && scope !== 'all') throw new CatalogInputError('永久删除范围无效，未删除任何资料。')
+  return db.transaction('rw', entries, originals, async () => {
+    const items = await checkedTrash(tokens)
+    if (scope === 'all' && await entries.filter(entry => entry.deletedAt !== undefined).count() !== items.length) {
+      throw new CatalogInputError('回收站集合已变化，未清空。请刷新并重新确认范围。')
+    }
+    const keys = items.map(entry => entry.id)
+    // A matching primary key must exist in both tables. No original bytes are loaded.
+    if (await originals.where(':id').anyOf(keys).count() !== keys.length) invalidCatalog()
+    await entries.bulkDelete(keys)
+    await originals.bulkDelete(keys)
+    return keys.length
   })
 }
 
@@ -274,10 +385,12 @@ async function checkedEach<T>(table: Table<T, string>, expectedCount: number, ac
 }
 
 // 浏览器交给服务的是不可变 Blob；不在事务中解压、读取 ArrayBuffer 或计算摘要。
-async function captureBackup(maxTotal: number, options: BackupOptions): Promise<StreamBackupSnapshot> {
+type CatalogSnapshot = StreamBackupSnapshot & { excludedTrash: { count: number, storedBytes: number } }
+
+async function captureBackup(maxTotal: number, options: BackupOptions): Promise<CatalogSnapshot> {
   return storageTransaction('r', [sections, entries, originals], options.signal, async () => {
     const [fileCount, sectionCount, originalCount] = await Promise.all([entries.count(), sections.count(), originals.count()])
-    checkCount(fileCount, sectionCount)
+    checkCount(0, sectionCount) // The file limit applies to active records, not the entire physical catalog.
     if (originalCount !== fileCount) invalidCatalog()
 
     const capturedSections: LibrarySection[] = []
@@ -297,37 +410,53 @@ async function captureBackup(maxTotal: number, options: BackupOptions): Promise<
       sectionIds.add(id)
       capturedSections.push({ id, name }) // 包括没有资料引用的自定义板块。
     })
-    const metadata: LibraryEntry[] = []
-    await checkedEach(entries, fileCount, entry => {
+    const excludedTrash = { count: 0, storedBytes: 0 }
+    // Count equality alone can hide a missing original plus one orphan. Verify every pair in
+    // bounded primary-key batches, in this same read transaction, before accepting the snapshot.
+    // No payload bytes are read here; only active originals are kept alive by the returned snapshot.
+    let lastKey: string | undefined, seen = 0
+    while (seen < fileCount) {
       checkBackupAbort(options.signal)
-      if (entry.sectionId !== null && !sectionIds.has(entry.sectionId)) invalidCatalog()
-      totalBytes = addFileSize(totalBytes, entry.size, maxTotal)
-      if (typeof entry.name !== 'string' || typeof entry.displayName !== 'string'
-        || typeof entry.type !== 'string' || !Array.isArray(entry.tags)) invalidCatalog()
-      boundMetadata(entry.name.length + entry.displayName.length + entry.type.length + entry.tags.length)
-      for (const tag of entry.tags) {
-        if (typeof tag !== 'string') invalidCatalog()
-        boundMetadata(tag.length)
+      const batch: LibraryEntry[] = await (lastKey === undefined ? entries.orderBy(':id')
+        : entries.where(':id').above(lastKey)).limit(64).toArray()
+      if (!batch.length) invalidCatalog()
+      const records = await originals.bulkGet(batch.map(entry => entry.id))
+      for (const [i, entry] of batch.entries()) {
+        checkBackupAbort(options.signal)
+        const record = checkedRecord(entry, records[i])
+        seen++
+        options.onProgress?.('固定原件快照', seen, fileCount)
+        checkBackupAbort(options.signal)
+        if (entry.deletedAt !== undefined) {
+          trashToken(entry) // Fail closed for an invalid/ambiguous lifecycle state.
+          excludedTrash.count++
+          excludedTrash.storedBytes += record.data.size
+          continue
+        }
+        checkCount(files.length + 1, sectionCount)
+        if (entry.sectionId !== null && !sectionIds.has(entry.sectionId)) invalidCatalog()
+        totalBytes = addFileSize(totalBytes, entry.size, maxTotal)
+        if (typeof entry.name !== 'string' || typeof entry.displayName !== 'string'
+          || typeof entry.type !== 'string' || !Array.isArray(entry.tags)) invalidCatalog()
+        boundMetadata(entry.name.length + entry.displayName.length + entry.type.length + entry.tags.length)
+        for (const tag of entry.tags) {
+          if (typeof tag !== 'string') invalidCatalog()
+          boundMetadata(tag.length)
+        }
+        const size = entry.size, type = entry.type
+        storedBytes += record.data.size
+        files.push({
+          entry: logicalEntry(entry), storedSize: record.data.size, sha256: entry.storage?.sha256,
+          read(readOptions: BackupOptions = options) {
+            return withCodecSlot(readOptions, () => decodeOriginal(record, size, type, readOptions))
+          },
+        })
       }
-      metadata.push(entry)
-    })
-    for (const entry of metadata) {
-      checkBackupAbort(options.signal)
-      const record = checkedRecord(entry, await originals.get(entry.id))
-      // A structured-cloned IDB Blob is immutable. Pin its handle, not any expanded bytes; metadata and
-      // bytes still refer to the same snapshot if another tab removes/edits the live record afterwards.
-      const size = entry.size, type = entry.type
-      storedBytes += record.data.size
-      files.push({
-        entry: logicalEntry(entry), storedSize: record.data.size, sha256: entry.storage?.sha256,
-        read(readOptions: BackupOptions = options) {
-          return withCodecSlot(readOptions, () => decodeOriginal(record, size, type, readOptions))
-        },
-      })
-      options.onProgress?.('固定原件快照', files.length, fileCount)
+      lastKey = batch[batch.length - 1].id
     }
+    if (seen !== fileCount) invalidCatalog()
     checkBackupAbort(options.signal)
-    return { sections: capturedSections, files, logicalBytes: totalBytes, storedBytes }
+    return { sections: capturedSections, files, logicalBytes: totalBytes, storedBytes, excludedTrash }
   })
 }
 
@@ -350,6 +479,9 @@ async function backupSnapshot(options: BackupOptions = {}): Promise<LibraryBacku
 // 只能在同时涵盖三张表的事务中判断空库；内置板块不存入 sections 表。
 async function checkRestoreTarget() {
   const counts = await Promise.all([entries.count(), originals.count(), sections.count()])
+  if (counts[0] > 0 && await entries.where('deletedAt').aboveOrEqual(0).count() === counts[0]) {
+    throw new CatalogInputError('仅支持恢复到空资料库：当前回收站仍含资料，不会清空或覆盖。可先查看回收站，或在独立的空库恢复。')
+  }
   if (counts.some(count => count !== 0)) {
     throw new CatalogInputError('仅支持恢复到空资料库：目标已有资料、原件或自定义板块，未覆盖任何内容。')
   }
@@ -385,7 +517,7 @@ async function restoreBackup(snapshot: LibraryBackupData, options: BackupOptions
       onProgress: (phase: string, done: number, total: number) =>
         options.onProgress?.(`准备原件 ${index + 1}/${files.length}：${phase}`, done, total) }
     const record = await withCodecSlot(codecOptions, () => prepareOriginal(entry.id, data, codecOptions))
-    prepared.push({ entry: { ...entry, storage: storageSummary(record) }, record })
+    prepared.push({ entry: { ...entry, storage: storageSummary(record), payloadRevision: newId() }, record })
   }
   return storageTransaction('rw', [sections, entries, originals], options.signal, async () => {
     await checkRestoreTarget() // 再次判断，并与随后的所有写入共享同一个跨表写事务。
@@ -427,7 +559,7 @@ async function beginStagedRestore(options: BackupOptions = {}) {
         const codecOptions = { ...opts, expectedSha256: file.sha256 }
         const record = await withCodecSlot(codecOptions, () => prepareOriginal(entry.id, file.data, codecOptions))
         checkBackupAbort(opts.signal)
-        await table.add({ id: entry.id, entry: { ...entry, storage: storageSummary(record) }, record })
+        await table.add({ id: entry.id, entry: { ...entry, storage: storageSummary(record), payloadRevision: newId() }, record })
         storedBytes += record.storedSize
         opts.onProgress?.('已验证并暂存原件', count, 0)
         checkBackupAbort(opts.signal)
@@ -483,7 +615,8 @@ async function beginStagedRestore(options: BackupOptions = {}) {
 }
 
 export const libraryService = {
-  importFile, watchEntries, watchSections, createSection, updateMetadata, readOriginal, remove,
+  importFile, importFileResult, scanLegacy: dedup.scanLegacy, watchEntries, watchAllEntries, watchSections, createSection, updateMetadata, readOriginal,
+  moveToTrash, restoreFromTrash, purgeTrash, remove: moveToTrash,
   backupSnapshot, requireEmptyForRestore, restoreBackup,
   streamingBackupSnapshot, beginStagedRestore, canStageRestore, cleanupRestoreStage,
 }

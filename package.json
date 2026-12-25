@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "npm run build && node --test --test-concurrency=1 tests/filePolicy.test.mjs tests/library.test.mjs tests/backup.test.mjs tests/storage.test.mjs tests/streamBackup.test.mjs tests/restoreStage.test.mjs tests/backupHash.test.mjs tests/preview.test.mjs tests/previewPan.test.mjs tests/zipPreview.test.mjs tests/zipMemberFormats.test.mjs",
+    "test": "npm run build && node --test --test-concurrency=1 tests/filePolicy.test.mjs tests/library.test.mjs tests/backup.test.mjs tests/storage.test.mjs tests/streamBackup.test.mjs tests/restoreStage.test.mjs tests/backupHash.test.mjs tests/preview.test.mjs tests/previewPan.test.mjs tests/zipPreview.test.mjs tests/zipMemberFormats.test.mjs tests/libraryStorageStats.test.mjs tests/storageManagement.test.mjs tests/trashBackup.test.mjs",
     "test:backup-capacity": "npm run build && node --test tests/capacity.test.mjs",
     "lint": "oxlint src vite.config.ts",
     "preview": "vite preview"

@@ -70,6 +70,8 @@ export async function profile(t, width = 1100, enterApp = true, persistentRoot) 
 
 export async function enter(page) {
   await page.goto(origin)
+  // Cold startup can exceed the normal action timeout under CI CPU contention.
+  await page.locator('.module-card[data-module="knowledge"]').waitFor({ timeout: 45_000 })
   await page.locator('.module-card[data-module="knowledge"]').click()
   await page.getByRole('button', { name: '备份与恢复' }).waitFor()
   await page.addScriptTag({ content: helper })

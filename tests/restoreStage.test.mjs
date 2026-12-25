@@ -36,8 +36,7 @@ test('只固定同一事务的载荷句柄：撤销主库记录后旧快照的�
     Blob.prototype.arrayBuffer = function () { byteReads++; throw Error('capture must not read expanded bytes') }
     try { snap = await service.streamingBackupSnapshot() } finally { Blob.prototype.arrayBuffer = readBlob }
     await service.updateMetadata(first.id, { displayName: '并发更新', sectionId: null, tags: [] })
-    await service.remove(first.id)
-    await service.remove(second.id)
+    await service.purgeTrash([await service.moveToTrash(first.id), await service.moveToTrash(second.id)], 'selected')
     const files = []
     for (const f of snap.files) files.push([f.entry, await (await f.read()).text()])
     const gzip = files.find(([e]) => e.id === first.id), raw = files.find(([e]) => e.id === second.id)
