@@ -1,12 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LibraryImportProvider } from './library/LibraryImport'
 import { MainLayout } from './layouts/MainLayout'
-import { dashboard, tasks, type Page, type RegisterLeaveGuard } from './navigation'
+import { canvas, dashboard, tasks, type Page, type RegisterLeaveGuard } from './navigation'
 import { PageContent } from './pages/PageContent'
 import type { TaskRevealRequest } from './tasks/taskReveal'
 
+const currentCanvasKey = 'orbit.shell.canvasActive'
+function initialPage(): Page {
+  try { return sessionStorage.getItem(currentCanvasKey) === '1' ? canvas : dashboard }
+  catch { return dashboard }
+}
+
 export default function App() {
-  const [page, setPage] = useState<Page>(dashboard)
+  const [page, setPage] = useState<Page>(initialPage)
+  useEffect(() => {
+    try {
+      if (page.id === canvas.id) sessionStorage.setItem(currentCanvasKey, '1')
+      else sessionStorage.removeItem(currentCanvasKey)
+    } catch { /* Session storage unavailable: navigation still works. */ }
+  }, [page.id])
   const [revealRequest, setRevealRequest] = useState<TaskRevealRequest | null>(null)
   const pendingReveal = useRef<TaskRevealRequest | null>(null)
   useEffect(() => () => { pendingReveal.current?.resolve(false) }, [])
