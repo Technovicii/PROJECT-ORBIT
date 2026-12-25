@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Task } from './taskModel'
+import type { WorkspaceSnapshot } from './taskWorkspace'
 import { taskErrorMessage, taskService } from './taskService'
 
-interface TaskSnapshot {
-  tasks: Task[]
+interface TaskSnapshot extends WorkspaceSnapshot {
   loading: boolean
   error: string | null
 }
 
 export function useTasks() {
-  const [snapshot, setSnapshot] = useState<TaskSnapshot>({ tasks: [], loading: true, error: null })
+  const [snapshot, setSnapshot] = useState<TaskSnapshot>({ tasks: [], series: [], loading: true, error: null })
   const [attempt, setAttempt] = useState(0)
-  useEffect(() => taskService.watch(
-    tasks => setSnapshot({ tasks, loading: false, error: null }),
+  useEffect(() => taskService.watchWorkspace(
+    snapshot => setSnapshot({ ...snapshot, loading: false, error: null }),
     reason => setSnapshot(previous => ({ ...previous, loading: false, error: taskErrorMessage(reason) })),
   ), [attempt])
   const retry = useCallback(() => {

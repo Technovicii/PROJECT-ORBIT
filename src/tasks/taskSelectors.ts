@@ -1,6 +1,9 @@
 import { dueClassifier, dueLabels, type DueGroup } from './taskDates.ts'
 import type { Task, TaskPriority } from './taskModel.ts'
 
+import type { RecurrenceSeries } from './recurrenceModel.ts'
+
+export type TaskTypeFilter = 'all' | 'ordinary' | 'recurring'
 export type TaskView = 'pending' | 'completed' | 'trash'
 export type TaskGroup = { key: DueGroup | 'completed' | 'trash'; label: string; tasks: Task[] }
 const rank = { high: 0, medium: 1, low: 2 }
@@ -18,15 +21,23 @@ function pendingOrder(a: Task, b: Task): number {
     || rank[a.priority] - rank[b.priority] || tieBreak(a, b)
 }
 
-export function taskView(task: Task): TaskView {
-  return task.deletedAt !== null ? 'trash' : task.completedAt !== null ? 'completed' : 'pending'
+export function taskView(task: Task, series?: RecurrenceSeries | readonly RecurrenceSeries[] | ReadonlyMap<string, RecurrenceSeries>): TaskView | null {
+  if (task.deletedAt !== null) return 'trash'
+  if (task.skippedAt != null) return null
+  if (task.completedAt !== null) return 'completed'
+  if (!task.seriesId) return 'pending'
+  const s = series && ('get' in series ? series.get(task.seriesId) : 'id' in series ? series : series.find(s => s.id === task.seriesId))
+  return s?.id === task.seriesId && s.status === 'active' && s.activeTaskId === task.id ? 'pending' : null
 }
 
 export function selectTaskGroups(
   rows: readonly Task[], view: TaskView, query: string, priority: TaskPriority | 'all', now: Date,
+  series: readonly RecurrenceSeries[] = [], type: TaskTypeFilter = 'all',
 ): TaskGroup[] {
   const term = query.trim().toLowerCase()
-  const filtered = rows.filter(t => taskView(t) === view && (priority === 'all' || t.priority === priority)
+  const byId = new Map(series.map(s => [s.id, s]))
+  const filtered = rows.filter(t => taskView(t, byId) === view
+    && (type === 'all' || (type === 'recurring') === Boolean(t.seriesId)) && (priority === 'all' || t.priority === priority)
     && (!term || t.title.toLowerCase().includes(term) || t.notes.toLowerCase().includes(term)))
   if (!filtered.length) return []
   if (view !== 'pending') {

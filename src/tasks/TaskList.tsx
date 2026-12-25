@@ -1,11 +1,17 @@
 import { useState } from 'react'
-import { ChevronDown, ClipboardCheck, Flag, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronDown, ClipboardCheck, Flag, Repeat2, RotateCcw, Trash2 } from 'lucide-react'
 import type { Task } from './taskModel'
 import { deadlineWarning } from './taskDates'
 import type { selectTaskGroups, TaskView } from './taskSelectors'
 import { PriorityText } from './TaskFields'
 
+import { describeRule } from './recurrenceDates'
+import type { RecurrenceSeries } from './recurrenceModel'
+import { taskService } from './taskService'
+
 type Props = {
+  seriesById: ReadonlyMap<string, RecurrenceSeries>
+  tasks: readonly Task[]
   groups: ReturnType<typeof selectTaskGroups>
   view: TaskView
   filtered: boolean
@@ -21,7 +27,7 @@ type Props = {
   onAdd: (trigger: HTMLElement) => void
 }
 
-export function TaskList({ groups, view, filtered, hasAny, hasCompleted, selectedId, busy,
+export function TaskList({ groups, tasks, seriesById, view, filtered, hasAny, hasCompleted, selectedId, busy,
   onSelect, onToggle, onRestore, onPurge, onClear, onAdd }: Props) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   if (!groups.length) {
@@ -48,16 +54,20 @@ export function TaskList({ groups, view, filtered, hasAny, hasCompleted, selecte
         <span className="task-group-count">{group.tasks.length}</span></button></h3>
       <ul id={'task-group-' + group.key} hidden={hidden}>{!hidden && group.tasks.map(task => {
         const done = task.completedAt !== null
+        const series = task.seriesId ? seriesById.get(task.seriesId) : undefined
+        const reopen = !series || !done || (series.undo?.previousTaskId === task.id && taskService.canReopen(task, series, tasks))
         const overdue = group.key === 'overdue'
         const warning = deadlineWarning(task)
         return <li key={task.id} className={'task-row' + (selectedId === task.id ? ' task-selected' : '')}>
           {view !== 'trash' && <label className="task-check-area"><input type="checkbox" checked={done}
-            aria-label={(done ? '重新打开：' : '完成：') + task.title} disabled={busy}
+            aria-label={(!reopen ? '已完成：' : done ? '重新打开：' : '完成：') + task.title} disabled={busy || !reopen}
             onChange={() => onToggle(task)} /></label>}
           <div className="task-row-main">
             <button className={'task-title' + (done && view !== 'trash' ? ' task-done' : '')}
               data-task-id={task.id} aria-current={selectedId === task.id ? 'true' : undefined}
               onClick={e => onSelect(task, e.currentTarget)}>{task.title}</button>
+            {series && <span className="task-row-repeat"><Repeat2 aria-hidden="true" />
+              {task.ruleRevision === series.ruleRevision ? describeRule(series.rule) : '周期任务 · 规则版本 ' + task.ruleRevision}</span>}
             {!!task.notes && <p className="task-excerpt">{task.notes.slice(0, 160)}</p>}
             {warning && <p className="task-time-warning">{warning}</p>}
           </div>

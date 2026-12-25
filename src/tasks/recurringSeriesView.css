@@ -1,0 +1,31 @@
+.task-series-view { min-width:0; padding:4px 12px; }
+.task-series-item { min-width:0; padding:8px 1px 12px; }
+.task-series-item + .task-series-item { border-top:1px solid var(--task-line); }
+.task-series-heading { width:100%; min-height:44px; display:grid; align-items:start; gap:8px; grid-template-columns:auto minmax(0,1fr) auto;
+  padding:6px 4px; text-align:start; border-radius:7px; }
+.task-series-heading:hover { background:var(--task-soft); }
+.task-series-heading > svg { align-self:center; color:var(--muted); }
+.task-series-title { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.task-series-title strong { font-size:14px; }
+.task-series-title > span { display:flex; align-items:baseline; gap:5px; font-size:12px; color:var(--muted); }
+.task-series-title svg { flex:none; align-self:center; }
+.task-series-state { padding:2px 6px; border:1px solid var(--task-line); border-radius:6px; color:var(--muted); font-size:12px; }
+.task-series-state-active { color:var(--accent-text); }
+.task-series-metadata { display:flex; flex-wrap:wrap; gap:4px 16px; margin:5px 0 0; padding-inline-start:28px; font-size:12px; }
+.task-series-metadata > div { display:flex; flex-wrap:wrap; gap:5px; }
+.task-series-metadata dt,.task-series-note,.task-series-history small { color:var(--muted); }
+.task-series-metadata dd { margin:0; font-variant-numeric:tabular-nums; }
+.task-series-expanded:not([hidden]) { display:grid; gap:8px; margin-top:10px; padding:10px; background:var(--task-soft); border-radius:8px; }
+.task-series-actions { display:flex; flex-wrap:wrap; gap:5px; }
+.task-series-actions .task-chip { background:var(--surface); border:1px solid var(--task-line); min-height:38px; }
+.task-series-note,.task-series-history small { margin:0; font-size:12px; line-height:1.6; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.task-series-expanded h3 { font-size:13px; }
+.task-series-history { display:grid; gap:4px; list-style:none; }
+.task-series-history button { width:100%; min-height:42px; display:grid; gap:2px; padding:5px; text-align:start; border-radius:5px; overflow-wrap:anywhere; }
+.task-series-history button:hover { background:var(--hover); }
+.task-series-history button span { font-size:13px; }
+@media(max-width:440px) {
+  .task-series-view { padding-inline:8px; }
+  .task-series-metadata { display:grid; padding-inline-start:4px; }
+  .task-series-actions .task-chip { min-height:42px; }
+}

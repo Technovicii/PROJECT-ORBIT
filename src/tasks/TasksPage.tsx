@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { CheckCheck, CircleCheck, ListTodo, Plus, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { CheckCheck, CircleCheck, ListTodo, Plus, Repeat2, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import { dueGroup, dueLabels } from './taskDates'
 import type { Task, TaskPriority } from './taskModel'
-import { selectTaskGroups, type TaskView } from './taskSelectors'
+import { selectTaskGroups, taskView, type TaskView } from './taskSelectors'
 import { taskErrorMessage, taskService } from './taskService'
 import { useTaskNow } from './useTaskNow'
 import { useTasks } from './useTasks'
@@ -10,45 +10,34 @@ import { TaskCreateDialog } from './QuickAdd'
 import { TaskDetails } from './TaskDetails'
 import { PriorityOptions } from './TaskFields'
 import { TaskList } from './TaskList'
+import { TaskDecisionDialog, type Decision, type DecisionAction } from './TaskDecisionDialog'
+import { RecurringSeriesView } from './RecurringSeriesView'
+import type { AdvanceReceipt, RecurrenceSeries } from './recurrenceModel'
+import { nextOccurrence } from './recurrenceDates'
+import { planned, type SeriesAction } from './recurringUi'
 import './tasks.css'
 
-type Alert = { text: string; action?: { label: string; run: () => void } }
-type Change = 'complete' | 'reopen' | 'trash' | 'restore' | 'purge'
+type Alert = { text: string; action?: { label: string; run: () => void; afterSeen?: string } }
+type View = TaskView | 'series'
+type Change = 'complete' | 'skip' | 'reopen' | 'trash' | 'restore' | 'purge' | 'pause' | 'resumeKeep' | 'resumeSkip' | 'detach' | 'cancelCurrent' | 'copy' | 'copyAllDay' | 'copyUndated'
 const views = [
   { id: 'pending', label: '待办', icon: ListTodo },
   { id: 'completed', label: '已完成', icon: CheckCheck },
+  { id: 'series', label: '周期任务', icon: Repeat2 },
   { id: 'trash', label: '回收站', icon: Trash2 },
 ] as const
 
-function PurgeConfirm({ task, busy, error, cancel, confirm }: {
-  task: Task; busy: boolean; error: string; cancel: () => void; confirm: () => void
-}) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const cancelButton = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    const el = dialog.current
-    el?.showModal()
-    cancelButton.current?.focus()
-    return () => el?.close()
-  }, [])
-  return <dialog ref={dialog} className="task-confirm" aria-labelledby="task-confirm-title" aria-describedby="task-confirm-copy"
-    onCancel={e => { e.preventDefault(); if (!busy) cancel() }}>
-    <h2 id="task-confirm-title">永久删除任务</h2>
-    <p id="task-confirm-copy">确定永久删除「{task.title}」吗？删除后无法恢复。</p>
-    {error && <p role="alert" className="task-error">{error}</p>}
-    <div className="task-footer-actions"><button ref={cancelButton} className="task-btn" onClick={cancel} disabled={busy}>取消</button>
-      <button className="task-btn task-danger" onClick={confirm} disabled={busy}>确认永久删除</button></div>
-  </dialog>
-}
-
 export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: (() => boolean) | null) => void }) {
-  const { tasks, loading, error, retry } = useTasks()
+  const { tasks, series, loading, error, retry } = useTasks()
   const now = useTaskNow()
-  const [view, setView] = useState<TaskView>('pending')
+  const [view, setView] = useState<View>('pending')
   const [query, setQuery] = useState('')
   const [priority, setPriority] = useState<TaskPriority | 'all'>('all')
+  const [kind, setKind] = useState<'all'|'ordinary'|'recurring'>('all')
+  const [seriesQuery, setSeriesQuery] = useState('')
+  const [status, setStatus] = useState<'all'|RecurrenceSeries['status']>('all')
   const [opened, setOpened] = useState<Task | null>(null)
-  const [purging, setPurging] = useState<Task | null>(null)
+  const [decision, setDecision] = useState<Decision | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Alert | null>(null)
@@ -57,12 +46,14 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   const list = useRef<HTMLDivElement>(null)
   const createOrigin = useRef<{ trigger: HTMLElement; listTop: number; mainTop: number; created: boolean } | null>(null)
   const origin = useRef<HTMLElement | null>(null)
+  const decisionOrigin = useRef<HTMLElement | null>(null)
   const editorGuard = useRef(() => true)
   const createGuard = useRef(() => true)
   const lock = useRef(false)
   const currentTasks = useRef(tasks)
+  const currentSeries = useRef(series)
   const currentOpened = useRef(opened)
-  useLayoutEffect(() => { currentTasks.current = tasks; currentOpened.current = opened }, [tasks, opened])
+  useLayoutEffect(() => { currentTasks.current = tasks; currentSeries.current = series; currentOpened.current = opened }, [tasks, series, opened])
   useLayoutEffect(() => {
     registerLeaveGuard(() => !lock.current && createGuard.current() && editorGuard.current())
     return () => registerLeaveGuard(null)
@@ -73,14 +64,20 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  const groups = useMemo(() => selectTaskGroups(tasks, view, query, priority, now), [tasks, view, query, priority, now])
+  const seriesById = useMemo(() => new Map(series.map(s => [s.id, s])), [series])
+  const groups = useMemo(() => view === 'series' ? [] : selectTaskGroups(tasks, view, query, priority, now, series, kind),
+    [tasks, view, query, priority, now, series, kind])
   const counts = useMemo(() => {
     const result = { pending: 0, completed: 0, trash: 0 }
-    for (const t of tasks) result[t.deletedAt !== null ? 'trash' : t.completedAt !== null ? 'completed' : 'pending']++
+    for (const t of tasks) {
+      const group = taskView(t, t.seriesId ? seriesById.get(t.seriesId) : undefined)
+      if (group) result[group]++
+    }
     return result
-  }, [tasks])
-  const filtered = !!query.trim() || priority !== 'all'
-  function clear() { setQuery(''); setPriority('all') }
+  }, [tasks, seriesById])
+  const filtered = !!query.trim() || priority !== 'all' || kind !== 'all'
+  function clear() { setQuery(''); setPriority('all'); setKind('all') }
+  function clearSeries() { setSeriesQuery(''); setStatus('all') }
   const closeEditor = useCallback((restoreFocus = true) => {
     setOpened(null)
     if (restoreFocus) requestAnimationFrame(() => {
@@ -93,7 +90,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     if (!lock.current && editorGuard.current()) closeEditor()
   }, [closeEditor])
   function openCreateDialog(trigger: HTMLElement) {
-    if (loading || error || lock.current || purging || createOrigin.current) return
+    if (loading || error || lock.current || decision || createOrigin.current) return
     // 窄屏详情已是模态窗口，不绕过它的草稿保护；桌面则保留侧栏及其独立草稿。
     if (currentOpened.current && window.matchMedia('(max-width: 1199px)').matches) {
       if (!editorGuard.current()) return
@@ -123,7 +120,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     setActionError('')
     setOpened(t)
   }
-  function switchView(next: TaskView) {
+  function switchView(next: View) {
     if (next === view || lock.current || !editorGuard.current()) return
     closeEditor(false)
     setView(next)
@@ -132,43 +129,112 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   function created(row: Task) {
     if (createOrigin.current) createOrigin.current.created = true
     const section = dueLabels[dueGroup(row, new Date())]
-    setNotice({ text: '已添加到' + section, action: { label: '查看', run: () => {
-      const current = currentTasks.current.find(t => t.id === row.id) ?? row
+    setNotice({ text: '已添加到' + section, action: { label: '查看', afterSeen: row.id, run: () => {
+      const current = currentTasks.current.find(t => t.id === row.id)
+      if (!current) { setNotice({ text: '这条任务已不在当前清单。' }); return }
       if (lock.current || (currentOpened.current?.id !== current.id && !editorGuard.current())) return
       clear()
-      setView(current.deletedAt !== null ? 'trash' : current.completedAt !== null ? 'completed' : 'pending')
+      setView(taskView(current, currentSeries.current) ?? 'series')
       origin.current = addButton.current
       setOpened(current)
       setNotice(null)
     } } })
     setActionError('')
   }
-  async function mutate(task: Task, change: Change) {
+  async function undoSeries(receipt: AdvanceReceipt) {
+    if (lock.current || (currentOpened.current?.id === receipt.nextTaskId && !editorGuard.current())) return
+    lock.current = true; setBusy(true); setActionError('')
+    try {
+      await taskService.undoAdvance(receipt)
+      if (currentOpened.current?.id === receipt.nextTaskId || currentOpened.current?.id === receipt.previousTaskId) closeEditor()
+      setNotice({ text: '已撤销，本次实例与原系列状态已恢复。' })
+    } catch (cause) { setActionError(taskErrorMessage(cause)); setNotice(null) }
+    finally { lock.current = false; setBusy(false) }
+  }
+  function decide(value: Decision) {
+    if (lock.current) return
+    if (!decision) decisionOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setActionError(''); setDecision(value)
+  }
+  function cancelDecision() {
+    if (lock.current) return
+    const trigger = decisionOrigin.current
+    setDecision(null); setActionError('')
+    requestAnimationFrame(() => {
+      const modal = document.querySelector('dialog:modal')
+      if (trigger?.isConnected && trigger.getClientRects().length && (!modal || modal.contains(trigger))) {
+        trigger.focus({ preventScroll: true })
+      }
+    })
+  }
+  function manage(task: Task, s: RecurrenceSeries, action: SeriesAction) {
+    if (action === 'pause') void mutate(task, 'pause', s)
+    else decide({ task, series: s, kind: action })
+  }
+  function history(task: Task, s: RecurrenceSeries) {
+    if (s.undo && taskService.canReopen(task, s, tasks)) void undoSeries(s.undo)
+    else decide({ kind: 'copy', task, series: s })
+  }
+  function trash(task: Task, s?: RecurrenceSeries) {
+    if (s && s.activeTaskId === task.id) decide({ kind: 'trash', task, series: s })
+    else void mutate(task, 'trash', s)
+  }
+  function confirmAction(action: DecisionAction) {
+    if (!decision) return
+    if (action === 'end') decide({ ...decision, kind: 'end' })
+    else void mutate(decision.task, action, decision.series)
+  }
+  async function mutate(task: Task, change: Change, s?: RecurrenceSeries) {
     if (lock.current || (task.id === currentOpened.current?.id && !editorGuard.current())) return
-    lock.current = true
-    setBusy(true)
-    setActionError('')
+    lock.current = true; setBusy(true); setActionError('')
     try {
       if (change === 'purge') {
-        await taskService.purge(task.id, task.revision)
-        setPurging(null)
+        await taskService.purge(task.id, task.revision, s)
         setNotice({ text: '任务已永久删除。' })
         requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }))
-      } else {
+      } else if (change === 'copy' || change === 'copyAllDay' || change === 'copyUndated') {
+        await taskService.create({ ...task, dueDate: change === 'copyUndated' ? null : task.dueDate,
+          dueTime: change === 'copy' ? task.dueTime : null })
+        setNotice({ text: '已另建一条单次待办，系列历史未改变。' })
+      } else if (s && (change === 'complete' || change === 'skip')) {
+        const result = await taskService.advance(task, s, change)
+        setNotice({ text: (change === 'complete' ? '已完成' : '已跳过') + ' · ' +
+          (result.next ? '下一次：' + planned(result.next.dueDate, result.next.dueTime) : '系列已结束') +
+          (result.bypassed ? ' · 跨过 ' + result.bypassed + ' 个已过周期（未补建）' : ''),
+          action: { label: '撤销', run: () => void undoSeries(result.undo) } })
+      } else if (s && change === 'pause') {
+        await taskService.pause(task, s)
+        setNotice({ text: '系列已暂停，保留当前实例和历史。' })
+      } else if (s && (change === 'resumeKeep' || change === 'resumeSkip')) {
+        const at = new Date()
+        const schedule = change === 'resumeSkip' ? nextOccurrence(s.rule, s.anchorDate, s.cursorDate, s.template.dueTime, at) : null
+        const result = await taskService.resume(task, s, change === 'resumeKeep' ? 'keep' : 'skip', at)
+        const receipt = result.undo
+        setNotice({ text: (change === 'resumeKeep' ? '已恢复，保留原日期：' + planned(task.dueDate, task.dueTime) :
+          '已跳过本次 · ' + (result.status === 'ended' ? '系列已结束' : '下一次：' + planned(result.cursorDate, result.template.dueTime))) +
+          (schedule?.bypassed ? ' · 跨过 ' + schedule.bypassed + ' 个已过周期（未补建）' : ''),
+          action: change === 'resumeSkip' && receipt ? { label: '撤销', run: () => void undoSeries(receipt) } : undefined })
+      } else if (s && (change === 'detach' || change === 'cancelCurrent')) {
+        await taskService.end(task, s, change === 'detach' ? 'detach' : 'cancel')
+        setNotice({ text: '系列已结束。' + (change === 'detach' ? '本次已保留为单次待办。' : '本次已作为单次任务移入回收站。') })
+      } else if (s && change === 'trash') {
+        const result = await taskService.moveToTrashWithReceipt(task, s)
+        setNotice({ text: s.activeTaskId === task.id ? '已移入回收站，系列已暂停。' : '已将这条历史移入回收站。',
+          action: { label: '撤销', run: () => void mutate(result.task, 'restore', result.series) } })
+      } else if (change === 'trash' || change === 'restore' || change === 'complete' || change === 'reopen') {
         const row = change === 'trash' ? await taskService.moveToTrash(task.id, task.revision) :
-          change === 'restore' ? await taskService.restore(task.id, task.revision) :
+          change === 'restore' ? await taskService.restore(task.id, task.revision, s) :
           await taskService.setCompleted(task.id, task.revision, change === 'complete')
         if (change === 'complete' || change === 'trash') {
-          // 使用写入返回的版本作为撤销凭证，绝不以实时订阅的新版本覆盖较晚的编辑。
           setNotice({ text: change === 'complete' ? '任务已完成。' : '已移入回收站。',
             action: { label: '撤销', run: () => { void mutate(row, change === 'complete' ? 'reopen' : 'restore') } } })
-        } else setNotice({ text: change === 'restore' ? (row.completedAt === null ? '已恢复到待办。' : '已恢复到已完成。') : '已重新打开任务。' })
+        } else setNotice({ text: change === 'restore' ? (s ? '已恢复原实例，保留系列原有状态。' :
+          row.completedAt === null ? '已恢复到待办。' : '已恢复到已完成。') : '已重新打开任务。' })
       }
+      setDecision(null)
       if (task.id === currentOpened.current?.id) closeEditor()
-    } catch (cause) {
-      setActionError(taskErrorMessage(cause))
-      setNotice(null)
-    } finally { lock.current = false; setBusy(false) }
+    } catch (cause) { setActionError(taskErrorMessage(cause)); setNotice(null) }
+    finally { lock.current = false; setBusy(false) }
   }
 
   return <div className="task-center">
@@ -184,38 +250,54 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
       <div className="task-views" role="group" aria-label="任务视图">{views.map(({ id, label, icon: Icon }) =>
         <button key={id} aria-pressed={id === view} aria-label={label} onClick={() => switchView(id)}>
           <Icon aria-hidden="true" />{label}</button>)}</div>
-      <div className="task-filters"><label className="task-search"><Search aria-hidden="true" /><input type="search" aria-label="搜索任务"
+      {view === 'series' ? <div className="task-filters">
+        <label className="task-search"><Search aria-hidden="true" /><input type="search" aria-label="搜索系列" placeholder="搜索系列名称或备注"
+          value={seriesQuery} onChange={e => setSeriesQuery(e.target.value)} /></label>
+        <select aria-label="筛选系列状态" value={status} onChange={e => setStatus(e.target.value as typeof status)}>
+          <option value="all">全部状态</option><option value="active">进行中</option><option value="paused">已暂停</option><option value="ended">已结束</option></select>
+        {(seriesQuery.trim() || status !== 'all') && <button className="task-text-btn" onClick={clearSeries}>清除筛选</button>}
+      </div> : <div className="task-filters"><label className="task-search"><Search aria-hidden="true" /><input type="search" aria-label="搜索任务"
         placeholder="搜索标题或备注" value={query} onChange={e => setQuery(e.target.value)} /></label>
         <select aria-label="筛选优先级" value={priority} onChange={e => setPriority(e.target.value as typeof priority)}>
           <option value="all">全部优先级</option><PriorityOptions /></select>
+        <select aria-label="筛选任务类型" value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
+          <option value="all">全部类型</option><option value="ordinary">单次</option><option value="recurring">重复</option></select>
         {filtered && <button className="task-text-btn" onClick={clear}>清除筛选</button>}
-      </div>
+      </div>}
     </div>
     <div className="task-announcements">
       <div role="status" aria-live="polite" aria-atomic="true">{notice && <div className="task-notice"><CircleCheck aria-hidden="true" />
-        {notice.text}{notice.action && <button className="task-text-btn" onClick={notice.action.run} disabled={busy}>{notice.action.label}</button>}</div>}</div>
-      {actionError && !purging && !opened && <p className="task-error" role="alert">{actionError}</p>}
+        {notice.text}{notice.action && (!notice.action.afterSeen || tasks.some(t => t.id === notice.action!.afterSeen)) && <button className="task-text-btn" onClick={notice.action.run} disabled={busy}>{notice.action.label}</button>}</div>}</div>
+      {actionError && !decision && !opened && <p className="task-error" role="alert">{actionError}</p>}
     </div>
     <div className={'task-workarea' + (opened ? ' task-with-detail' : '')}>
       <div ref={list} className="task-scroll" aria-label="任务清单">
         {error ? <div className="task-empty" role="alert"><h3>读取任务失败</h3><p>{error}</p>
           <button className="task-btn" onClick={retry}>重新读取</button></div> :
           loading ? <p role="status" className="task-loading">正在读取任务…</p> :
-            <TaskList groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
+            view === 'series' ? <RecurringSeriesView tasks={tasks} series={series} query={seriesQuery} status={status} busy={busy}
+              onSelect={select} onManage={manage} onClear={clearSeries} /> :
+            <TaskList tasks={tasks} seriesById={seriesById} groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
               filtered={filtered} selectedId={opened?.id} busy={busy} onSelect={select} onClear={clear}
-              onAdd={openCreateDialog} onToggle={t => void mutate(t, t.completedAt === null ? 'complete' : 'reopen')}
-              onRestore={t => void mutate(t, 'restore')} onPurge={t => { setActionError(''); setPurging(t) }} />}
+              onAdd={openCreateDialog} onToggle={t => {
+                const s = t.seriesId ? seriesById.get(t.seriesId) : undefined
+                if (s && t.completedAt !== null) history(t, s)
+                else void mutate(t, t.completedAt === null ? 'complete' : 'reopen', s)
+              }}
+              onRestore={t => void mutate(t, 'restore', t.seriesId ? seriesById.get(t.seriesId) : undefined)}
+              onPurge={t => decide({ kind: 'purge', task: t, series: t.seriesId ? seriesById.get(t.seriesId) : undefined })} />}
       </div>
       {opened && <TaskDetails key={opened.id} initial={opened} live={(error || loading) ? opened : tasks.find(t => t.id === opened.id)}
-        guardRef={editorGuard} suspendModal={createOpen} busy={busy || !!error || loading} actionError={actionError}
+        series={seriesById.get((tasks.find(t => t.id === opened.id) ?? opened).seriesId ?? '')} tasks={tasks} now={now}
+        onManage={manage} onHistory={history} onSkip={(t,s) => void mutate(t,'skip',s)}
+        guardRef={editorGuard} suspendModal={createOpen || !!decision} busy={busy || !!error || loading} actionError={actionError}
         onClose={requestClose} onSaved={() => { closeEditor(); setActionError(''); setNotice({ text: '任务已保存。' }) }}
-        onTrash={t => void mutate(t, 'trash')} />}
+        onTrash={trash} />}
     </div>
-    <p className="task-privacy"><ShieldCheck aria-hidden="true" />任务仅保存在当前站点与浏览器配置；当前资料库备份不包含任务，清除站点数据可能丢失任务。</p>
-    {createOpen && <TaskCreateDialog leaveGuardRef={createGuard} unavailable={loading || !!error}
+    <p className="task-privacy"><ShieldCheck aria-hidden="true" />任务仅保存在当前站点与浏览器配置；当前资料库备份不包含任务或周期历史，清除站点数据可能丢失任务。</p>
+    {createOpen && <TaskCreateDialog now={now} leaveGuardRef={createGuard} unavailable={loading || !!error}
       storageError={error ?? undefined} onRetryStorage={retry} onCreated={created} onClose={() => setCreateOpen(false)} />}
-    {purging && <PurgeConfirm task={purging} busy={busy} error={actionError}
-      cancel={() => { if (!lock.current) { setPurging(null); setActionError('') } }}
-      confirm={() => void mutate(purging, 'purge')} />}
+    {decision && <TaskDecisionDialog value={decision} busy={busy} error={actionError}
+      cancel={cancelDecision} confirm={confirmAction} />}
   </div>
 }

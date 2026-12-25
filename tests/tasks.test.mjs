@@ -134,7 +134,7 @@ test('Tasks 入口、中文选词/长按、快速添加三条、写入去重和�
   await enterTasks(page)
   for (const name of ['模拟图纸校对','虚构实验进度','整理示例笔记']) await visible(row(page,name))
   const {rows, names} = await stores(page)
-  assert.deepEqual(names, ['tasks'])
+  assert.deepEqual(names, ['recurringSeries','tasks'])
   assert.equal(rows.length,3)
   assert.equal(new Set(rows.map(r=>r.id)).size,3)
   for (const r of rows) assert.deepEqual(
@@ -521,7 +521,7 @@ test('较新的工作区必须原样保留：旧页面不显示空库、不创�
   const {page}=await profile(t,1280,false)
   await page.goto(origin)
   await page.evaluate(async()=>{
-    const open=indexedDB.open('orbit.workspace',20)
+    const open=indexedDB.open('orbit.workspace',30)
     open.onupgradeneeded=()=>{
       open.result.createObjectStore('tasks',{keyPath:'id'}).put({id:'future-fixture',futureValue:'版本专用字段'})
       open.result.createObjectStore('future-store',{keyPath:'id'}).put({id:'sentinel'})
@@ -535,7 +535,7 @@ test('较新的工作区必须原样保留：旧页面不显示空库、不创�
   await button(page,'重新读取').click()
   await visible(page.getByRole('alert').filter({hasText:/版本/}))
   assert.deepEqual(await stores(page),{names:['future-store','tasks'],rows:[{id:'future-fixture',futureValue:'版本专用字段'}]})
-  assert.equal(await page.evaluate(async()=>(await indexedDB.databases()).find(x=>x.name==='orbit.workspace').version),20)
+  assert.equal(await page.evaluate(async()=>(await indexedDB.databases()).find(x=>x.name==='orbit.workspace').version),30)
 })
 
 test('新建与连续添加：字段默认值、日期快捷键、全天、午夜、备注换行及详情一致',async t=>{
