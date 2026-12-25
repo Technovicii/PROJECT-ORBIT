@@ -521,7 +521,7 @@ test('较新的工作区必须原样保留：旧页面不显示空库、不创�
   const {page}=await profile(t,1280,false)
   await page.goto(origin)
   await page.evaluate(async()=>{
-    const open=indexedDB.open('orbit.workspace',30)
+    const open=indexedDB.open('orbit.workspace',40)
     open.onupgradeneeded=()=>{
       open.result.createObjectStore('tasks',{keyPath:'id'}).put({id:'future-fixture',futureValue:'版本专用字段'})
       open.result.createObjectStore('future-store',{keyPath:'id'}).put({id:'sentinel'})
@@ -535,7 +535,7 @@ test('较新的工作区必须原样保留：旧页面不显示空库、不创�
   await button(page,'重新读取').click()
   await visible(page.getByRole('alert').filter({hasText:/版本/}))
   assert.deepEqual(await stores(page),{names:['future-store','tasks'],rows:[{id:'future-fixture',futureValue:'版本专用字段'}]})
-  assert.equal(await page.evaluate(async()=>(await indexedDB.databases()).find(x=>x.name==='orbit.workspace').version),30)
+  assert.equal(await page.evaluate(async()=>(await indexedDB.databases()).find(x=>x.name==='orbit.workspace').version),40)
 })
 
 test('新建与连续添加：字段默认值、日期快捷键、全天、午夜、备注换行及详情一致',async t=>{

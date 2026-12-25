@@ -4,6 +4,7 @@ import type { Task } from './taskModel'
 import type { RecurrenceSeries, SeriesStatus } from './recurrenceModel'
 import { describeRule } from './recurrenceDates'
 import { selectSeries, selectSeriesHistory } from './recurrenceSelectors'
+import { SubtaskReadOnly } from './SubtaskFields'
 import { localDateKey } from './taskDates'
 import './recurringSeriesView.css'
 
@@ -83,7 +84,7 @@ export function RecurringSeriesView({series,tasks,query,status,busy,onSelect,onM
               return <li key={t.id}><button type="button" onClick={e=>onSelect(t,e.currentTarget)} disabled={busy}>
                 <span><b>{skipped ? '已跳过':'已完成'}</b> · {t.title}</span>
                 <small>原计划 {t.scheduledDate} · {t.scheduledTime ?? '全天'}　{skipped?'跳过于':'完成于'} {localActionTime((t.skippedAt ?? t.completedAt)!)}</small>
-              </button></li>
+              </button><SubtaskReadOnly items={t.subtasks}/></li>
             })}</ul> : <p className="task-series-note">暂无完成或跳过记录。</p>}
           </>}
         </div></article>

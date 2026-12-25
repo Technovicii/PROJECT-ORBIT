@@ -75,7 +75,7 @@ async function seedV1(page,hold=false) {
   },hold)
 }
 
-test('周期迁移：旧页阻塞不清库；释放后 v1 原字段逐项不变、索引唯一、低版本不能打开 v2',async t=>{
+test('周期迁移：旧页阻塞不清库；释放后 v1 原字段逐项不变、索引唯一、低版本不能打开当前版本',async t=>{
   const {page,tab}=await profile(t,1200,false)
   await page.goto(origin);const old=await seedV1(page,true)
   const other=await tab({enterApp:false});await other.goto(origin);await card(other)
@@ -85,7 +85,7 @@ test('周期迁移：旧页阻塞不清库；释放后 v1 原字段逐项不变�
   await page.evaluate(()=>window.recurrenceV1Blocker.close())
   await openTasks(other)
   const migrated=await snapshot(other)
-  assert.equal(migrated.version,20);assert.deepEqual(migrated.rows,old);assert.deepEqual(migrated.series,[])
+  assert.equal(migrated.version,30);assert.deepEqual(migrated.rows,old);assert.deepEqual(migrated.series,[])
   assert.deepEqual(migrated.names,['recurringSeries','tasks'])
   assert.ok(migrated.indexes.some(([n,k,u])=>n==='occurrenceKey'&&k==='occurrenceKey'&&u))
   assert.equal(await page.evaluate(()=>new Promise(resolve=>{
@@ -289,8 +289,10 @@ test('原生写事务第 2 项写入时注入失败及配额错误；两表原�
 
 test('资料库 V1/V2 实际归档不含系列模板、计划键、完成/跳过历史；不修改 Tasks',async t=>{
   const {page}=await profile(t,1150,false);await load(page)
-  const row=await run(page,'createRecurring',draft('CYCLE_ARCHIVE_SENTINEL'),daily())
-  const done=await advance(page,row,await seriesFor(page,row),'complete')
+  const privateChild={id:'SUBTASK_ARCHIVE_ID',title:'SUBTASK_ARCHIVE_TITLE'}
+  const row=await run(page,'createRecurring',draft('CYCLE_ARCHIVE_SENTINEL',{subtasks:[privateChild]}),daily())
+  const marked=(await run(page,'setSubtaskCompleted',row,privateChild.id,true,await seriesFor(page,row))).task
+  const done=await advance(page,marked,await seriesFor(page,marked),'complete')
   await advance(page,done.next,done.series,'skip')
   const work=await snapshot(page);validActive(work)
   await enterLibrary(page)
@@ -307,7 +309,7 @@ test('资料库 V1/V2 实际归档不含系列模板、计划键、完成/跳过
     try{
       const members=await z.getEntries()
       assert.equal(members.length,2)
-      const tokens=[row.title,row.seriesId,...work.rows.flatMap(t=>[t.id,t.occurrenceKey])]
+      const tokens=[row.title,row.seriesId,privateChild.id,privateChild.title,...work.rows.flatMap(t=>[t.id,t.occurrenceKey])]
       for(const m of members){
         const text=m.filename+' '+new TextDecoder().decode(await m.getData(new Uint8ArrayWriter()))
         for(const token of tokens)assert.ok(!text.includes(token))

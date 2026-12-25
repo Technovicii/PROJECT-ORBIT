@@ -65,9 +65,19 @@ test('跨页暂存不对资料库可见；另一页不可清理或接管；异�
   await one.page.close() // leave stage without any app cleanup. Browser releases its Web Lock.
   // Chromium can retain the old renderer's lock briefly after close() resolves. The background
   // startup sweep already waiting on that lock must clear abandoned data without a new restore.
-  await other.waitForFunction(async () => await stageCount() === 0)
-  await other.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'orbit.library.restore-stage'))
-  assert.equal(await other.evaluate(() => stageCount()), 0)
+  // An async waitForFunction predicate returns a truthy Promise even when its
+  // eventual value is false; an empty 'held' list can also have queued sweeps.
+  // Join the FIFO behind existing work. This probe only observes, never clears
+  // records. A stuck renderer, a leaked lock or an uncleared row must fail.
+  const settled = await other.evaluate(() => {
+    const name = 'orbit.library.restore-stage'
+    return navigator.locks.request(name, { mode: 'exclusive', signal: AbortSignal.timeout(15_000) }, async lock => {
+      const [rows, locks] = await Promise.all([stageCount(), navigator.locks.query()])
+      return { rows, mode: lock.mode, held: locks.held.filter(l => l.name === name).length,
+        queued: locks.pending.filter(l => l.name === name).length }
+    })
+  })
+  assert.deepEqual(settled, { rows: 0, mode: 'exclusive', held: 1, queued: 0 })
   const real = await other.evaluate(async () => {
     const { service } = backupQA, s = await service.beginStagedRestore()
     const f = await fixture('2', 'restored logical data '.repeat(500), ['恢复字节'])

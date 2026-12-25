@@ -30,6 +30,11 @@ export function taskView(task: Task, series?: RecurrenceSeries | readonly Recurr
   return s?.id === task.seriesId && s.status === 'active' && s.activeTaskId === task.id ? 'pending' : null
 }
 
+export function matchesSubtask(task: Task, query: string) {
+  const term = query.trim().toLowerCase()
+  return !!term && !!task.subtasks?.some(item => item.title.toLowerCase().includes(term))
+}
+
 export function selectTaskGroups(
   rows: readonly Task[], view: TaskView, query: string, priority: TaskPriority | 'all', now: Date,
   series: readonly RecurrenceSeries[] = [], type: TaskTypeFilter = 'all',
@@ -38,7 +43,7 @@ export function selectTaskGroups(
   const byId = new Map(series.map(s => [s.id, s]))
   const filtered = rows.filter(t => taskView(t, byId) === view
     && (type === 'all' || (type === 'recurring') === Boolean(t.seriesId)) && (priority === 'all' || t.priority === priority)
-    && (!term || t.title.toLowerCase().includes(term) || t.notes.toLowerCase().includes(term)))
+    && (!term || t.title.toLowerCase().includes(term) || t.notes.toLowerCase().includes(term) || matchesSubtask(t,term)))
   if (!filtered.length) return []
   if (view !== 'pending') {
     const stamp = view === 'trash' ? 'deletedAt' : 'completedAt'

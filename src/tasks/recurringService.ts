@@ -2,8 +2,10 @@
 // enters a single two-store IDB transaction; background reads never repair or advance.
 import { normalizeRecurringTaskDraft, TaskInputError, type Task, type TaskDraft } from './taskModel'
 import { nextOccurrence, recurrenceProblem } from './recurrenceDates'
+import { normalizeSubtasks, previewTemplateChange, reconcileSubtasks, sameSubtaskTemplates, subtaskTemplates } from './subtaskModel'
+import { checklistWithChange, completedChecklist, type ChecklistChange } from './subtaskMutation'
 import type { AdvanceReceipt, RecurrenceRule, RecurrenceSeries } from './recurrenceModel'
-import { bump, changed, current, newId, newTask, seriesTable, tasks, TaskConflictError, type StoredTask, write } from './taskWorkspace'
+import { assertStoredSeriesSubtasks, bump, changed, current, newId, newTask, seriesTable, tasks, TaskConflictError, type StoredTask, write } from './taskWorkspace'
 
 type Plan = { template: TaskDraft; anchorDate: string; rule: RecurrenceRule }
 type AdvanceAction = 'complete' | 'skip'
@@ -45,6 +47,7 @@ async function checkedSeries(expected: RecurrenceSeries | undefined): Promise<Re
   if (!series || series.revision !== expected.revision || series.status !== expected.status ||
       series.ruleRevision !== expected.ruleRevision || series.cursorDate !== expected.cursorDate ||
       series.activeTaskId !== expected.activeTaskId) throw new TaskConflictError()
+  assertStoredSeriesSubtasks(series)
   return series
 }
 function assertTaskSnapshot(row: Task, expected: Task) {
@@ -65,8 +68,14 @@ function changeSeries(series: RecurrenceSeries, fields: Partial<RecurrenceSeries
 }
 async function insertSeries(settings: Plan, existing?: Task): Promise<Task> {
   const now = Date.now(), { template, anchorDate } = settings
-  const row = existing ? changed(existing, template, now) : newTask(template, now)
-  const series: RecurrenceSeries = { ...settings, id: newId(), cursorDate: anchorDate, activeTaskId: row.id,
+  const { subtasks: desired, ...fields } = template
+  // Conversion does not reset the active instance. An old field-only editor
+  // must copy its existing checklist into the new template, never erase it.
+  const row = existing
+    ? changed(existing, { ...fields, ...(desired === undefined ? {} : { subtasks: reconcileSubtasks(existing.subtasks, desired) }) }, now)
+    : newTask(template, now)
+  const checklist = row.subtasks === undefined ? {} : { subtasks: subtaskTemplates(row.subtasks) }
+  const series: RecurrenceSeries = { ...settings, template: { ...fields, ...checklist }, id: newId(), cursorDate: anchorDate, activeTaskId: row.id,
     projectId: row.projectId, consumedThrough: null, status: 'active', revision: 1, ruleRevision: 1, createdAt: now, updatedAt: now }
   const first = { ...row, ...occurrence(series, anchorDate) }
   await seriesTable.add(series)
@@ -87,17 +96,19 @@ async function convertToRecurring(task: Task, input: TaskDraft, rule: Recurrence
   })
 }
 async function updateOccurrence(task: Task, expected: RecurrenceSeries, input: TaskDraft) {
-  const normalized = normalizeRecurringTaskDraft(input)
+  const { subtasks: desired, ...normalized } = normalizeRecurringTaskDraft(input)
   if (!normalized.dueDate) throw new TaskInputError('dueDate', '重复任务需要本次截止日期。')
   return write(async () => {
     const { row, series } = await activeRows(task, expected), now = Date.now()
-    const updated = changed(row, normalized, now)
+    const edited = desired !== undefined && !sameSubtaskTemplates(row.subtasks, desired)
+    if (edited && series.status !== 'active') throw new TaskConflictError('请先恢复系列，再编辑本次子任务。')
+    const updated = changed(row, edited ? { ...normalized, subtasks: reconcileSubtasks(row.subtasks, desired) } : normalized, now)
     await tasks.put(updated)
     await seriesTable.put(changeSeries(series, {}, now))
     return updated
   })
 }
-async function updateSeries(task: Task, expected: RecurrenceSeries, input: TaskDraft, rule: RecurrenceRule) {
+async function updateSeries(task: Task, expected: RecurrenceSeries, input: TaskDraft, rule: RecurrenceRule, confirmChecklistReplacement = false) {
   const settings = plan(input, rule)
   return write(async () => {
     const { row, series } = await activeRows(task, expected), now = Date.now()
@@ -106,8 +117,18 @@ async function updateSeries(task: Task, expected: RecurrenceSeries, input: TaskD
     if (series.consumedThrough && settings.anchorDate <= series.consumedThrough) {
       throw new TaskInputError('dueDate', '新首日必须晚于已完成或跳过的最后计划日期：' + series.consumedThrough + '。')
     }
-    const updatedSeries = changeSeries(series, { ...settings, ruleRevision: bump(series.ruleRevision), cursorDate: settings.anchorDate }, now)
-    const updated = changed(row, { ...settings.template, ...occurrence(updatedSeries, settings.anchorDate) }, now)
+    const { subtasks: desired, ...fields } = settings.template
+    const oldTemplate = series.template.subtasks
+    const impact = previewTemplateChange(row.subtasks, oldTemplate, desired)
+    if (impact.changed && series.status !== 'active') throw new TaskConflictError('请先恢复系列，再编辑子任务模板。')
+    if (impact.changed && (impact.removed.length || impact.renamed.length || impact.reordered) && confirmChecklistReplacement !== true) {
+      throw new TaskInputError('subtasks', '请先确认模板更新对本次清单中标题、顺序和移除项的影响。')
+    }
+    const effective = desired ?? oldTemplate
+    const template = { ...fields, ...(effective === undefined ? {} : { subtasks: effective }) }
+    const updatedSeries = changeSeries(series, { ...settings, template, ruleRevision: bump(series.ruleRevision), cursorDate: settings.anchorDate }, now)
+    const updated = changed(row, { ...fields, ...(impact.changed ? { subtasks: impact.items } : {}),
+      ...occurrence(updatedSeries, settings.anchorDate) }, now)
     await tasks.put(updated)
     await seriesTable.put(updatedSeries)
     return updated
@@ -116,29 +137,47 @@ async function updateSeries(task: Task, expected: RecurrenceSeries, input: TaskD
 
 // Caller holds the active task + current-series write transaction. Applied to
 // explicit resume-and-skip as well as an ordinary one-click complete/skip.
-async function advanceInside(row: StoredTask, series: RecurrenceSeries, action: AdvanceAction, at: Date) {
+async function advanceInside(row: StoredTask, series: RecurrenceSeries, action: AdvanceAction, at: Date, confirmRemaining = false) {
   const before = series.status
   if ((before !== 'active' && before !== 'paused') || (action !== 'complete' && action !== 'skip')) throw new TaskConflictError()
   const { date, bypassed } = nextOccurrence(series.rule, series.anchorDate, series.cursorDate, series.template.dueTime, at)
   const now = at.getTime()
-  const task = changed(row, { completedAt: action === 'complete' ? now : null, skippedAt: action === 'skip' ? now : null }, now)
+  const checklist = action === 'complete' ? completedChecklist(row.subtasks, now, confirmRemaining) : {}
+  const task = changed(row, { ...checklist, completedAt: action === 'complete' ? now : null, skippedAt: action === 'skip' ? now : null }, now)
   const next = date ? { ...newTask({ ...series.template, dueDate: date }, now, series.projectId ?? null), ...occurrence(series, date) } : null
   const updated = changeSeries(series, { consumedThrough: series.cursorDate, cursorDate: date ?? series.cursorDate, activeTaskId: next?.id ?? null, status: next ? 'active' : 'ended' }, now)
   const undo: AdvanceReceipt = { seriesId: series.id, seriesRevision: updated.revision, previousTaskId: task.id,
     previousRevision: task.revision, previousConsumedThrough: series.consumedThrough ?? null, previousCursor: series.cursorDate, previousStatus: before, nextTaskId: updated.activeTaskId, nextRevision: next?.revision ?? null }
+  // Only bulk completion changes child timestamps; one bounded immutable prior
+  // snapshot lives on this series and is cleared by any subsequent mutation.
+  if (checklist.subtasks) undo.previousSubtasks = normalizeSubtasks(row.subtasks)
   updated.undo = undo
   await tasks.put(task)
   if (next) await tasks.add(next)
   await seriesTable.put(updated)
   return { task, next, series: updated, undo, bypassed }
 }
-function advance(task: Task, expected: RecurrenceSeries, action: AdvanceAction, now?: Date) {
+function advance(task: Task, expected: RecurrenceSeries, action: AdvanceAction, now?: Date, confirmRemaining = false) {
   return write(async () => {
     const { row, series } = await activeRows(task, expected)
     if (series.status !== 'active') throw new TaskConflictError()
     // Production time sampled AFTER acquiring the write lock; never schedule
     // from a stale preflight preview when an action spans local midnight.
-    return advanceInside(row, series, action, now ?? new Date())
+    return advanceInside(row, series, action, now ?? new Date(), confirmRemaining)
+  })
+}
+// A real checklist write is an edit to this occurrence, never to its template.
+export function mutateOccurrenceChecklist(task: Task, expected: RecurrenceSeries | undefined, change: ChecklistChange) {
+  return write(async () => {
+    if (!expected) throw new TaskConflictError()
+    const { row, series } = await activeRows(task, expected), now = Date.now()
+    if (series.status !== 'active') throw new TaskConflictError('请先恢复周期系列，再执行本次子任务。')
+    const subtasks = checklistWithChange(row.subtasks, change, now)
+    if (!subtasks) return { task: row, series }
+    const updated = changed(row, { subtasks }, now), updatedSeries = changeSeries(series, {}, now)
+    await tasks.put(updated)
+    await seriesTable.put(updatedSeries)
+    return { task: updated, series: updatedSeries }
   })
 }
 function pause(task: Task, expected: RecurrenceSeries) {
@@ -198,12 +237,21 @@ function canReopen(row: Task, series: RecurrenceSeries, rows: readonly Task[]): 
 function undoAdvance(receipt: AdvanceReceipt) {
   return write(async () => {
     const series = await seriesTable.get(receipt.seriesId)
+    if (series) assertStoredSeriesSubtasks(series)
     const saved = series?.undo
     if (!series || !saved || !receiptKeys.every(k => receipt[k] === saved[k])) throw undoConflict()
     const [row, next] = await Promise.all([tasks.get(saved.previousTaskId), saved.nextTaskId ? tasks.get(saved.nextTaskId) : undefined])
     if (!row || !receiptMatches(row, series, next)) throw undoConflict()
     const now = Date.now()
-    const restored = changed(row, { completedAt: null, skippedAt: null }, now)
+    // These direct reads do not pass through current(). Never overwrite a
+    // structurally damaged checklist, including the generated instance.
+    normalizeSubtasks(row.subtasks)
+    if (next) normalizeSubtasks(next.subtasks)
+    const previous = saved.previousSubtasks
+    if (previous && (row.completedAt === null || !sameSubtaskTemplates(previous, row.subtasks) ||
+        !previous.some(s => s.completedAt === null) ||
+        previous.some((s, i) => row.subtasks![i].completedAt !== (s.completedAt ?? row.completedAt)))) throw undoConflict()
+    const restored = changed(row, { completedAt: null, skippedAt: null, ...(previous ? { subtasks: previous } : {}) }, now)
     const restoredSeries = changeSeries(series, { status: saved.previousStatus, activeTaskId: row.id, consumedThrough: saved.previousConsumedThrough ?? null, cursorDate: saved.previousCursor }, now)
     // Only the unchanged instance generated by this precise operation can be retracted.
     if (next) await tasks.delete(next.id)

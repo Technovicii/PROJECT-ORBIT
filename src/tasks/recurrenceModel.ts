@@ -1,5 +1,7 @@
 import type { TaskDraft } from './taskModel.ts'
 
+import type { Subtask } from './subtaskModel.ts'
+
 export const maxRecurrenceInterval = 365
 export type RecurrenceRule = { endDate: string | null } & (
   | { kind: 'daily'; interval: number }
@@ -10,6 +12,8 @@ export type RecurrenceRule = { endDate: string | null } & (
 )
 export type SeriesStatus = 'active' | 'paused' | 'ended'
 export type AdvanceReceipt = {
+  /** Present when completing the parent also checked its unfinished items. */
+  previousSubtasks?: Subtask[]
   seriesId: string
   seriesRevision: number
   previousTaskId: string

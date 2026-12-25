@@ -2,6 +2,8 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject }
 import { Check, ListPlus, X } from 'lucide-react'
 import { emptyTaskDraft, normalizeRecurringTaskDraft, normalizeTaskDraft, TaskInputError, type Task, type TaskDraft } from './taskModel'
 import { taskErrorMessage, taskService } from './taskService'
+import { SubtaskFields } from './SubtaskFields'
+import { submittedRows } from './subtaskDraft'
 import { TaskFormFields } from './TaskFields'
 
 import type { RecurrenceRule } from './recurrenceModel'
@@ -53,7 +55,7 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
   const composing = useRef(false)
   const heading = useId()
   const description = useId()
-  const dirty = rule !== null || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
+  const dirty = !!submittedRows(draft.subtasks).length || rule !== null || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
 
   useLayoutEffect(() => {
     const node = dialog.current
@@ -120,12 +122,14 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
     setFailure(null)
     let row: Task
     try {
+      const rows = submittedRows(draft.subtasks)
+      const input = { ...draft, subtasks: rows.length ? rows : undefined }
       const validate = rule ? normalizeRecurringTaskDraft : normalizeTaskDraft
       const incomplete = incompleteSchedule(dialog.current)
       if (incomplete) {
         // Preserve normal first-error order (title, notes, etc.) before native
         // controls that would otherwise turn a partial value into null.
-        validate(draft)
+        validate(input)
         if (incomplete.name !== 'dueDate' && incomplete.name !== 'dueTime') {
           setFailure({ nativeField: 'recurrenceEndDate', message: '请填写完整的重复结束日期。' }); setBusy(false); return
         }
@@ -133,7 +137,7 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
           ? new TaskInputError('dueDate', '请填写完整的截止日期，或清除日期。')
           : new TaskInputError('dueTime', '请填写完整的截止时间，或留空表示全天。')
       }
-      validate(draft)
+      validate(input)
       if (rule) {
         const problem = recurrenceProblem(rule, draft.dueDate)
         if (problem) {
@@ -142,7 +146,7 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
           return
         }
       }
-      row = rule ? await taskService.createRecurring(draft, rule) : await taskService.create(draft)
+      row = rule ? await taskService.createRecurring(input, rule) : await taskService.create(input)
     } catch (cause) {
       setFailure({ field: cause instanceof TaskInputError ? cause.field : undefined, message: taskErrorMessage(cause) })
       setBusy(false)
@@ -200,6 +204,8 @@ export function TaskCreateDialog({ now, leaveGuardRef, unavailable, storageError
       <div className="task-create-body">
         <fieldset disabled={busy}>
           <TaskFormFields create titleRef={title} draft={draft} change={change}
+            afterNotes={<SubtaskFields key={continued} rows={draft.subtasks} change={subtasks => change({subtasks})}
+              disabled={busy} error={failure?.field === 'subtasks' ? failure.message : undefined} />}
             afterSchedule={<RecurrenceFields value={rule} dueDate={draft.dueDate} dueTime={draft.dueTime} now={now}
               onChange={value => { if (!locked.current) { setRule(value); setFailure(null) } }}
               onSuggestDate={dueDate => change({ dueDate })} disabled={busy} />}

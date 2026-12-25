@@ -1,24 +1,21 @@
 import { deadlineIssue } from './taskDates.ts'
+import { subtaskTemplates, type Subtask, type SubtaskTemplate } from './subtaskModel.ts'
+import { TaskInputError } from './taskInputError.ts'
 
-export class TaskInputError extends Error {
-  override name = 'TaskInputError'
-  readonly field: keyof TaskDraft
-
-  constructor(field: keyof TaskDraft, message: string) {
-    super(message)
-    this.field = field
-  }
-}
+export { TaskInputError } from './taskInputError.ts'
 
 export type TaskPriority = 'high' | 'medium' | 'low'
 export type TaskDraft = {
+  /** Omitted means this editor is not changing the checklist. */
+  subtasks?: SubtaskTemplate[]
   title: string
   notes: string
   priority: TaskPriority
   dueDate: string | null
   dueTime: string | null
 }
-export type Task = TaskDraft & {
+export type Task = Omit<TaskDraft, 'subtasks'> & {
+  subtasks?: Subtask[]
   id: string
   /** Ordinary v1 rows intentionally have none of these fields (including no unique key). */
   seriesId?: string
@@ -57,7 +54,8 @@ function normalizeDraft(draft: TaskDraft, recurring: boolean): TaskDraft {
   const issue = deadlineIssue(draft, recurring)
   if (issue) throw new TaskInputError(issue.field, issue.message)
   if (recurring && draft.dueDate === null) throw new TaskInputError('dueDate', '重复任务需要有效的截止日期。')
-  return { title, notes: draft.notes, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime }
+  return { title, notes: draft.notes, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime,
+    ...(draft.subtasks === undefined ? {} : { subtasks: subtaskTemplates(draft.subtasks) }) }
 }
 
 export function normalizeTaskDraft(draft: TaskDraft): TaskDraft {

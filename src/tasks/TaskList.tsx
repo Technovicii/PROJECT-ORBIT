@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { ChevronDown, ClipboardCheck, Flag, Repeat2, RotateCcw, Trash2 } from 'lucide-react'
 import type { Task } from './taskModel'
 import { deadlineWarning } from './taskDates'
-import type { selectTaskGroups, TaskView } from './taskSelectors'
+import { SubtaskChecklist } from './SubtaskChecklist'
+import { matchesSubtask, type selectTaskGroups, type TaskView } from './taskSelectors'
 import { PriorityText } from './TaskFields'
 
 import { describeRule } from './recurrenceDates'
@@ -14,6 +15,11 @@ type Props = {
   tasks: readonly Task[]
   groups: ReturnType<typeof selectTaskGroups>
   view: TaskView
+  writingChecklist: boolean
+  markPending: (id:string,pending:boolean)=>void
+  appendDrafts: ReadonlyMap<string,string>
+  rememberDraft: (id:string,text:string)=>void
+  query: string
   filtered: boolean
   hasAny: boolean
   hasCompleted: boolean
@@ -27,9 +33,13 @@ type Props = {
   onAdd: (trigger: HTMLElement) => void
 }
 
-export function TaskList({ groups, tasks, seriesById, view, filtered, hasAny, hasCompleted, selectedId, busy,
+export function TaskList({ groups, tasks, seriesById, view, query, appendDrafts, rememberDraft, writingChecklist, markPending, filtered, hasAny, hasCompleted, selectedId, busy,
   onSelect, onToggle, onRestore, onPurge, onClear, onAdd }: Props) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  const [expanded,setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  function toggle(id:string) {
+    setExpanded(prev => { const next=new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  }
   if (!groups.length) {
     const message = filtered ? '没有匹配的任务' : view === 'trash' ? '回收站是空的' :
       view === 'completed' ? '还没有已完成的任务' : !hasAny ? '还没有任务' : hasCompleted ? '待办已完成' : '现在没有待办'
@@ -45,7 +55,7 @@ export function TaskList({ groups, tasks, seriesById, view, filtered, hasAny, ha
   return <div className="task-groups">{groups.map(group => {
     const hidden = collapsed.has(group.key)
     return <section className="task-group" key={group.key} aria-label={group.label} data-group={group.key}>
-      <h3><button aria-expanded={!hidden} aria-controls={'task-group-' + group.key} onClick={() => setCollapsed(prev => {
+      <h3><button disabled={writingChecklist} aria-expanded={!hidden} aria-controls={'task-group-' + group.key} onClick={() => setCollapsed(prev => {
         const next = new Set(prev)
         if (hidden) next.delete(group.key)
         else next.add(group.key)
@@ -60,7 +70,7 @@ export function TaskList({ groups, tasks, seriesById, view, filtered, hasAny, ha
         const warning = deadlineWarning(task)
         return <li key={task.id} className={'task-row' + (selectedId === task.id ? ' task-selected' : '')}>
           {view !== 'trash' && <label className="task-check-area"><input type="checkbox" checked={done}
-            aria-label={(!reopen ? '已完成：' : done ? '重新打开：' : '完成：') + task.title} disabled={busy || !reopen}
+            aria-label={(!reopen ? '已完成：' : done ? '重新打开：' : '完成：') + task.title} disabled={busy || writingChecklist || !reopen}
             onChange={() => onToggle(task)} /></label>}
           <div className="task-row-main">
             <button className={'task-title' + (done && view !== 'trash' ? ' task-done' : '')}
@@ -69,7 +79,10 @@ export function TaskList({ groups, tasks, seriesById, view, filtered, hasAny, ha
             {series && <span className="task-row-repeat"><Repeat2 aria-hidden="true" />
               {task.ruleRevision === series.ruleRevision ? describeRule(series.rule) : '周期任务 · 规则版本 ' + task.ruleRevision}</span>}
             {!!task.notes && <p className="task-excerpt">{task.notes.slice(0, 160)}</p>}
+            {matchesSubtask(task,query) && <small className="subtask-match">匹配子任务</small>}
             {warning && <p className="task-time-warning">{warning}</p>}
+            {!!task.subtasks?.length && <SubtaskChecklist task={task} series={series} open={expanded.has(task.id)}
+              toggle={() => toggle(task.id)} appendDraft={appendDrafts.get(task.id) ?? ''} rememberDraft={text=>rememberDraft(task.id,text)} markPending={pending=>markPending(task.id,pending)} busy={busy} onComplete={()=>onToggle(task)}/>}
           </div>
           <div className="task-row-meta">
             {task.priority !== 'medium' && <span className={'task-priority task-priority-' + task.priority}>

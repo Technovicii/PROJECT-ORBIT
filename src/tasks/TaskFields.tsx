@@ -88,7 +88,7 @@ function PriorityField({ draft, change, create, readOnly, error }: FieldProps) {
   </fieldset>
 }
 
-export function TaskFormFields({ titleRef, afterSchedule, ...props }: FieldProps & { titleRef: Ref<HTMLInputElement>; afterSchedule?: ReactNode }) {
+export function TaskFormFields({ titleRef, afterNotes, afterSchedule, ...props }: FieldProps & { titleRef: Ref<HTMLInputElement>; afterNotes?: ReactNode; afterSchedule?: ReactNode }) {
   const { draft, change, create, readOnly, error } = props
   const id = useId()
   const title = { error, field: 'title', id: id + '-title-error' } as const
@@ -103,6 +103,7 @@ export function TaskFormFields({ titleRef, afterSchedule, ...props }: FieldProps
       readOnly={readOnly} rows={create ? 3 : 5} placeholder="补充提交要求、地点或下一步…"
       {...errorAttrs(notes)} onChange={e => change({ notes: e.target.value })} /></label>
       <FieldMessage {...notes} /></div>
+    {afterNotes}
     <ScheduleFields {...props} />
     {afterSchedule}
     <PriorityField {...props} />

@@ -1,0 +1,46 @@
+/* Light-touch checklist affordances: a single quiet disclosure until expanded. */
+.subtask-header,.subtask-header h3,.subtask-line,.subtask-progress,.subtask-row-actions,
+.subtask-readonly summary,.subtask-readonly li,.subtask-panel label { display:flex;align-items:center;gap:6px;min-width:0 }
+.subtask-header { justify-content:space-between;gap:8px;flex-wrap:wrap }
+.subtask-header h3 { color:var(--text);font-size:13px;font-weight:650 }
+.subtask-header h3 > svg,.subtask-index.is-done { color:var(--accent-text) }
+.subtask-header h3 small,.subtask-index,.subtask-panel small { color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums }
+.subtask-fields .subtask-edit-list { display:grid;gap:4px;list-style:none;margin:4px 0 0;padding:0 }
+.subtask-edit-row { display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:5px }
+.subtask-index { min-width:18px;text-align:center }
+.subtask-edit-row .task-square { min-width:32px;min-height:36px }
+.subtask-row-actions { gap:0 }
+.task-center .subtask-edit-row input { margin:0;min-width:0;width:100% }
+.subtask-progress { min-height:32px;color:var(--muted);font-size:12px;font-weight:650;border-radius:6px;font-variant-numeric:tabular-nums }
+.subtask-progress:hover { color:var(--accent-text) }
+.subtask-progress .lucide { width:12px;height:12px }
+.subtask-line { flex-wrap:wrap;gap:2px 9px }
+.subtask-meter { overflow:hidden;width:44px;height:3px;border-radius:4px;background:var(--edge) }
+.subtask-meter i { display:block;height:100%;background:var(--accent-text) }
+@media(prefers-reduced-motion:no-preference){.subtask-meter i{transition:width .16s ease}}
+.subtask-line .subtask-finish,.subtask-panel .subtask-add { font-size:12px;min-height:30px }
+.subtask-panel { margin:0 0 4px 4px;padding-inline-start:10px;border-inline-start:2px solid var(--task-line) }
+.subtask-panel ul,.subtask-readonly ul { list-style:none;display:grid;gap:2px }
+.subtask-panel label { min-height:34px;font-size:13px;line-height:1.45 }
+.subtask-panel label span,.subtask-readonly li span,.subtask-impact p { overflow-wrap:anywhere }
+.subtask-panel input[type=checkbox] { flex:none;width:16px;height:16px;margin:0;padding:0;accent-color:var(--accent-text) }
+.subtask-checked span { text-decoration:line-through;color:var(--muted) }
+.subtask-append { display:flex;align-items:center;flex-wrap:wrap;gap:4px }
+.subtask-append input { width:min(17em,100%);flex:1 1 120px }
+.subtask-panel small { display:block }
+.subtask-match { color:var(--accent-text);font-size:12px }
+.subtask-readonly { font-size:13px;border-block-start:1px solid var(--task-line) }
+.subtask-readonly summary { min-height:36px;cursor:pointer;color:var(--muted) }
+.subtask-readonly summary::before { content:'▸';font-size:12px }
+.subtask-readonly[open] summary::before { content:'▾' }
+.subtask-readonly li { padding:3px 6px }
+.subtask-readonly li svg { color:var(--accent-text);flex:none }
+.subtask-impact { padding:9px 12px;margin-block:8px;background:var(--task-soft);border-inline-start:2px solid var(--accent-text);font-size:13px;line-height:1.6 }
+@media(max-width:650px){
+  .subtask-edit-row .task-square { min-width:32px;min-height:40px }
+  .subtask-panel label,.subtask-progress,.subtask-line .subtask-finish,.subtask-panel .subtask-add { min-height:40px }
+  .subtask-panel { padding-inline-start:8px }
+}
+.task-row:has(.subtask-progress[aria-expanded=true]) { align-items:start }
+.task-row:has(.subtask-progress[aria-expanded=true]) > .task-check-area { align-self:start;min-height:38px }
+@media(min-width:651px){.task-row:has(.subtask-progress[aria-expanded=true]) > .task-row-meta { padding-top:8px }}
