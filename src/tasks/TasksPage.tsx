@@ -3,23 +3,26 @@ import { CheckCheck, CircleCheck, ListTodo, Plus, Repeat2, Search, ShieldCheck, 
 import { dueGroup, dueLabels } from './taskDates'
 import type { Task, TaskPriority } from './taskModel'
 import { selectTaskGroups, taskView, type TaskView } from './taskSelectors'
-import { taskErrorMessage, taskService } from './taskService'
+import { subtaskProgress } from './subtaskModel'
+import { taskErrorMessage, taskService, type CompleteReceipt } from './taskService'
 import { useTaskNow } from './useTaskNow'
 import { useTasks } from './useTasks'
-import { TaskCreateDialog } from './QuickAdd'
+import { TaskCreateDialog, type CreateMode } from './QuickAdd'
 import { TaskDetails } from './TaskDetails'
 import { PriorityOptions } from './TaskFields'
 import { TaskList } from './TaskList'
 import { TaskDecisionDialog, type Decision, type DecisionAction } from './TaskDecisionDialog'
-import { RecurringSeriesView } from './RecurringSeriesView'
+import { RecurringSeriesView, type SeriesExpansion } from './RecurringSeriesView'
+import { selectSeries } from './recurrenceSelectors'
 import type { AdvanceReceipt, RecurrenceSeries } from './recurrenceModel'
 import { nextOccurrence } from './recurrenceDates'
 import { planned, type SeriesAction } from './recurringUi'
 import './tasks.css'
+import './subtasks.css'
 
 type Alert = { text: string; action?: { label: string; run: () => void; afterSeen?: string } }
 type View = TaskView | 'series'
-type Change = 'complete' | 'skip' | 'reopen' | 'trash' | 'restore' | 'purge' | 'pause' | 'resumeKeep' | 'resumeSkip' | 'detach' | 'cancelCurrent' | 'copy' | 'copyAllDay' | 'copyUndated'
+type Change = 'completeRemaining' | 'complete' | 'skip' | 'reopen' | 'trash' | 'restore' | 'purge' | 'pause' | 'resumeKeep' | 'resumeSkip' | 'detach' | 'cancelCurrent' | 'copy' | 'copyAllDay' | 'copyUndated'
 const views = [
   { id: 'pending', label: '待办', icon: ListTodo },
   { id: 'completed', label: '已完成', icon: CheckCheck },
@@ -38,7 +41,9 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   const [status, setStatus] = useState<'all'|RecurrenceSeries['status']>('all')
   const [opened, setOpened] = useState<Task | null>(null)
   const [decision, setDecision] = useState<Decision | null>(null)
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createMode, setCreateMode] = useState<CreateMode | null>(null)
+  const createOpen = createMode !== null
+  const [expandedSeries, setExpandedSeries] = useState<SeriesExpansion>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Alert | null>(null)
   const [actionError, setActionError] = useState('')
@@ -49,20 +54,36 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   const decisionOrigin = useRef<HTMLElement | null>(null)
   const editorGuard = useRef(() => true)
   const createGuard = useRef(() => true)
+  // Keep row drafts by task ID even if search, group, or view hides the row.
+  const pendingChecklists = useRef(new Set<string>())
+  const [writingChecklist,setWritingChecklist] = useState(false)
+  function markChecklist(id:string,pending:boolean) {
+    if (pending) pendingChecklists.current.add(id)
+    else pendingChecklists.current.delete(id)
+    setWritingChecklist(pendingChecklists.current.size !== 0)
+  }
+  const inlineDrafts = useRef(new Map<string,string>())
+  function rememberInline(id:string,text:string) {
+    if (text) inlineDrafts.current.set(id,text)
+    else inlineDrafts.current.delete(id)
+  }
   const lock = useRef(false)
   const currentTasks = useRef(tasks)
   const currentSeries = useRef(series)
   const currentOpened = useRef(opened)
   useLayoutEffect(() => { currentTasks.current = tasks; currentSeries.current = series; currentOpened.current = opened }, [tasks, series, opened])
   useLayoutEffect(() => {
-    registerLeaveGuard(() => !lock.current && createGuard.current() && editorGuard.current())
+    registerLeaveGuard(() => !lock.current && pendingChecklists.current.size === 0 && createGuard.current() && editorGuard.current() &&
+      (!Array.from(inlineDrafts.current.values()).some(text=>text.trim()) || window.confirm('有尚未添加的子任务，确定放弃并离开吗？')))
     return () => registerLeaveGuard(null)
   }, [registerLeaveGuard])
   useEffect(() => {
-    if (!notice) return
+    // Behind the modal (e.g. after “创建并继续”) the notice action is inert.
+    // Start its reading time when the creator returns to the list.
+    if (!notice || createOpen) return
     const timer = window.setTimeout(() => setNotice(null), 12000)
     return () => window.clearTimeout(timer)
-  }, [notice])
+  }, [notice, createOpen])
 
   const seriesById = useMemo(() => new Map(series.map(s => [s.id, s])), [series])
   const groups = useMemo(() => view === 'series' ? [] : selectTaskGroups(tasks, view, query, priority, now, series, kind),
@@ -90,7 +111,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     if (!lock.current && editorGuard.current()) closeEditor()
   }, [closeEditor])
   function openCreateDialog(trigger: HTMLElement) {
-    if (loading || error || lock.current || decision || createOrigin.current) return
+    if (loading || error || lock.current || pendingChecklists.current.size || decision || createOrigin.current) return
     // 窄屏详情已是模态窗口，不绕过它的草稿保护；桌面则保留侧栏及其独立草稿。
     if (currentOpened.current && window.matchMedia('(max-width: 1199px)').matches) {
       if (!editorGuard.current()) return
@@ -98,7 +119,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     }
     createOrigin.current = { trigger, listTop: list.current?.scrollTop ?? 0,
       mainTop: list.current?.closest('main')?.scrollTop ?? 0, created: false }
-    setCreateOpen(true)
+    setCreateMode(view === 'series' ? 'series' : 'task')
   }
   useLayoutEffect(() => {
     const previous = createOrigin.current
@@ -121,13 +142,31 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     setOpened(t)
   }
   function switchView(next: View) {
-    if (next === view || lock.current || !editorGuard.current()) return
+    if (next === view || lock.current || pendingChecklists.current.size || !editorGuard.current()) return
     closeEditor(false)
     setView(next)
+    setExpandedSeries(null)
     setActionError('')
   }
   function created(row: Task) {
     if (createOrigin.current) createOrigin.current.created = true
+    const seriesId = row.seriesId
+    if (createMode === 'series' && seriesId) {
+      setNotice({ text: '已创建周期任务：' + row.title, action: { label: '查看系列', afterSeen: row.id, run: () => {
+        const target = currentSeries.current.find(s => s.id === seriesId)
+        if (!target) { setNotice({ text: '这个系列已不在清单中。' }); return }
+        if (lock.current || pendingChecklists.current.size || !editorGuard.current()) return
+        closeEditor(false)
+        // Only the explicit reveal action changes filters, and only those hiding this series.
+        setStatus(previous => previous === 'all' || previous === target.status ? previous : 'all')
+        setSeriesQuery(previous => selectSeries([target], previous, 'all').length ? previous : '')
+        setView('series')
+        setExpandedSeries({ id: seriesId, focus: true })
+        setNotice(null)
+      } } })
+      setActionError('')
+      return
+    }
     const section = dueLabels[dueGroup(row, new Date())]
     setNotice({ text: '已添加到' + section, action: { label: '查看', afterSeen: row.id, run: () => {
       const current = currentTasks.current.find(t => t.id === row.id)
@@ -150,6 +189,27 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
       setNotice({ text: '已撤销，本次实例与原系列状态已恢复。' })
     } catch (cause) { setActionError(taskErrorMessage(cause)); setNotice(null) }
     finally { lock.current = false; setBusy(false) }
+  }
+  async function undoOrdinary(receipt: CompleteReceipt) {
+    if (lock.current || (currentOpened.current?.id === receipt.taskId && !editorGuard.current())) return
+    lock.current = true; setBusy(true); setActionError('')
+    try {
+      await taskService.undoComplete(receipt)
+      if (currentOpened.current?.id === receipt.taskId) closeEditor()
+      setNotice({text:'已撤销完成，恢复先前的子任务状态。'})
+    } catch (cause) { setActionError(taskErrorMessage(cause)); setNotice(null) }
+    finally { lock.current = false; setBusy(false) }
+  }
+  function toggleParent(t:Task) {
+    if (pendingChecklists.current.has(t.id)) return
+    const s = t.seriesId ? seriesById.get(t.seriesId) : undefined
+    if (inlineDrafts.current.get(t.id)?.trim()) {
+      setActionError('这条任务有尚未添加的子任务。请先在展开的清单中确认添加，或取消输入。'); return
+    }
+    const {completed,total} = subtaskProgress(t.subtasks)
+    if (t.completedAt === null && completed < total) { decide({kind:'complete',task:t,series:s}); return }
+    if (s && t.completedAt !== null) history(t,s)
+    else void mutate(t,t.completedAt === null ? 'complete' : 'reopen',s)
   }
   function decide(value: Decision) {
     if (lock.current) return
@@ -185,7 +245,10 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     else void mutate(decision.task, action, decision.series)
   }
   async function mutate(task: Task, change: Change, s?: RecurrenceSeries) {
-    if (lock.current || (task.id === currentOpened.current?.id && !editorGuard.current())) return
+    if (lock.current || pendingChecklists.current.has(task.id) || (task.id === currentOpened.current?.id && !editorGuard.current())) return
+    if (inlineDrafts.current.get(task.id)?.trim()) {
+      setActionError('这条任务有尚未添加的子任务。请先确认添加，或取消输入。'); return
+    }
     lock.current = true; setBusy(true); setActionError('')
     try {
       if (change === 'purge') {
@@ -196,9 +259,9 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         await taskService.create({ ...task, dueDate: change === 'copyUndated' ? null : task.dueDate,
           dueTime: change === 'copy' ? task.dueTime : null })
         setNotice({ text: '已另建一条单次待办，系列历史未改变。' })
-      } else if (s && (change === 'complete' || change === 'skip')) {
-        const result = await taskService.advance(task, s, change)
-        setNotice({ text: (change === 'complete' ? '已完成' : '已跳过') + ' · ' +
+      } else if (s && (change === 'complete' || change === 'completeRemaining' || change === 'skip')) {
+        const result = await taskService.advance(task, s, change === 'skip' ? 'skip' : 'complete', undefined, change === 'completeRemaining')
+        setNotice({ text: (change === 'skip' ? '已跳过' : '已完成') + ' · ' +
           (result.next ? '下一次：' + planned(result.next.dueDate, result.next.dueTime) : '系列已结束') +
           (result.bypassed ? ' · 跨过 ' + result.bypassed + ' 个已过周期（未补建）' : ''),
           action: { label: '撤销', run: () => void undoSeries(result.undo) } })
@@ -221,13 +284,16 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         const result = await taskService.moveToTrashWithReceipt(task, s)
         setNotice({ text: s.activeTaskId === task.id ? '已移入回收站，系列已暂停。' : '已将这条历史移入回收站。',
           action: { label: '撤销', run: () => void mutate(result.task, 'restore', result.series) } })
-      } else if (change === 'trash' || change === 'restore' || change === 'complete' || change === 'reopen') {
+      } else if (change === 'complete' || change === 'completeRemaining') {
+        const {undo} = await taskService.completeTask(task,change === 'completeRemaining')
+        setNotice({text:'任务已完成。',action:{label:'撤销',run:()=>void undoOrdinary(undo)}})
+      } else if (change === 'trash' || change === 'restore' || change === 'reopen') {
         const row = change === 'trash' ? await taskService.moveToTrash(task.id, task.revision) :
           change === 'restore' ? await taskService.restore(task.id, task.revision, s) :
-          await taskService.setCompleted(task.id, task.revision, change === 'complete')
-        if (change === 'complete' || change === 'trash') {
-          setNotice({ text: change === 'complete' ? '任务已完成。' : '已移入回收站。',
-            action: { label: '撤销', run: () => { void mutate(row, change === 'complete' ? 'reopen' : 'restore') } } })
+          await taskService.setCompleted(task.id, task.revision, false)
+        if (change === 'trash') {
+          setNotice({ text: '已移入回收站。',
+            action: { label: '撤销', run: () => { void mutate(row, 'restore') } } })
         } else setNotice({ text: change === 'restore' ? (s ? '已恢复原实例，保留系列原有状态。' :
           row.completedAt === null ? '已恢复到待办。' : '已恢复到已完成。') : '已重新打开任务。' })
       }
@@ -242,13 +308,13 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
       <div className="task-heading-actions">
         {!loading && !error && <span className="task-total"><strong>{counts.pending}</strong> 项待办</span>}
         <button type="button" ref={addButton} aria-haspopup="dialog" className="task-btn task-primary task-create-trigger"
-          disabled={loading || !!error || busy} onClick={e => openCreateDialog(e.currentTarget)}
+          disabled={loading || !!error || busy || writingChecklist} onClick={e => openCreateDialog(e.currentTarget)}
           onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }}>
-          <Plus aria-hidden="true" />添加任务</button>
+          <Plus aria-hidden="true" />{view === 'series' ? '添加周期任务' : '添加任务'}</button>
       </div></header>
     <div className="task-toolbar">
       <div className="task-views" role="group" aria-label="任务视图">{views.map(({ id, label, icon: Icon }) =>
-        <button key={id} aria-pressed={id === view} aria-label={label} onClick={() => switchView(id)}>
+        <button key={id} disabled={writingChecklist} aria-pressed={id === view} aria-label={label} onClick={() => switchView(id)}>
           <Icon aria-hidden="true" />{label}</button>)}</div>
       {view === 'series' ? <div className="task-filters">
         <label className="task-search"><Search aria-hidden="true" /><input type="search" aria-label="搜索系列" placeholder="搜索系列名称或备注"
@@ -256,18 +322,18 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
         <select aria-label="筛选系列状态" value={status} onChange={e => setStatus(e.target.value as typeof status)}>
           <option value="all">全部状态</option><option value="active">进行中</option><option value="paused">已暂停</option><option value="ended">已结束</option></select>
         {(seriesQuery.trim() || status !== 'all') && <button className="task-text-btn" onClick={clearSeries}>清除筛选</button>}
-      </div> : <div className="task-filters"><label className="task-search"><Search aria-hidden="true" /><input type="search" aria-label="搜索任务"
-        placeholder="搜索标题或备注" value={query} onChange={e => setQuery(e.target.value)} /></label>
-        <select aria-label="筛选优先级" value={priority} onChange={e => setPriority(e.target.value as typeof priority)}>
+      </div> : <div className="task-filters"><label className="task-search"><Search aria-hidden="true" /><input type="search" aria-label="搜索任务" disabled={writingChecklist}
+        placeholder="搜索标题、备注或子任务" value={query} onChange={e => setQuery(e.target.value)} /></label>
+        <select aria-label="筛选优先级" disabled={writingChecklist} value={priority} onChange={e => setPriority(e.target.value as typeof priority)}>
           <option value="all">全部优先级</option><PriorityOptions /></select>
-        <select aria-label="筛选任务类型" value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
+        <select aria-label="筛选任务类型" disabled={writingChecklist} value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
           <option value="all">全部类型</option><option value="ordinary">单次</option><option value="recurring">重复</option></select>
-        {filtered && <button className="task-text-btn" onClick={clear}>清除筛选</button>}
+        {filtered && <button className="task-text-btn" disabled={writingChecklist} onClick={clear}>清除筛选</button>}
       </div>}
     </div>
     <div className="task-announcements">
       <div role="status" aria-live="polite" aria-atomic="true">{notice && <div className="task-notice"><CircleCheck aria-hidden="true" />
-        {notice.text}{notice.action && (!notice.action.afterSeen || tasks.some(t => t.id === notice.action!.afterSeen)) && <button className="task-text-btn" onClick={notice.action.run} disabled={busy}>{notice.action.label}</button>}</div>}</div>
+        {notice.text}{notice.action && (!notice.action.afterSeen || tasks.some(t => t.id === notice.action!.afterSeen)) && <button className="task-text-btn" onClick={notice.action.run} disabled={busy || writingChecklist}>{notice.action.label}</button>}</div>}</div>
       {actionError && !decision && !opened && <p className="task-error" role="alert">{actionError}</p>}
     </div>
     <div className={'task-workarea' + (opened ? ' task-with-detail' : '')}>
@@ -276,27 +342,24 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
           <button className="task-btn" onClick={retry}>重新读取</button></div> :
           loading ? <p role="status" className="task-loading">正在读取任务…</p> :
             view === 'series' ? <RecurringSeriesView tasks={tasks} series={series} query={seriesQuery} status={status} busy={busy}
-              onSelect={select} onManage={manage} onClear={clearSeries} /> :
-            <TaskList tasks={tasks} seriesById={seriesById} groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
+              onSelect={select} onManage={manage} onClear={clearSeries} onAdd={openCreateDialog}
+              expanded={expandedSeries} onExpand={setExpandedSeries} /> :
+            <TaskList key={view} query={query} tasks={tasks} appendDrafts={inlineDrafts.current} rememberDraft={rememberInline} writingChecklist={writingChecklist} markPending={markChecklist} seriesById={seriesById} groups={groups} view={view} hasAny={tasks.length > 0} hasCompleted={counts.completed > 0}
               filtered={filtered} selectedId={opened?.id} busy={busy} onSelect={select} onClear={clear}
-              onAdd={openCreateDialog} onToggle={t => {
-                const s = t.seriesId ? seriesById.get(t.seriesId) : undefined
-                if (s && t.completedAt !== null) history(t, s)
-                else void mutate(t, t.completedAt === null ? 'complete' : 'reopen', s)
-              }}
+              onAdd={openCreateDialog} onToggle={toggleParent}
               onRestore={t => void mutate(t, 'restore', t.seriesId ? seriesById.get(t.seriesId) : undefined)}
               onPurge={t => decide({ kind: 'purge', task: t, series: t.seriesId ? seriesById.get(t.seriesId) : undefined })} />}
       </div>
       {opened && <TaskDetails key={opened.id} initial={opened} live={(error || loading) ? opened : tasks.find(t => t.id === opened.id)}
         series={seriesById.get((tasks.find(t => t.id === opened.id) ?? opened).seriesId ?? '')} tasks={tasks} now={now}
         onManage={manage} onHistory={history} onSkip={(t,s) => void mutate(t,'skip',s)}
-        guardRef={editorGuard} suspendModal={createOpen || !!decision} busy={busy || !!error || loading} actionError={actionError}
+        guardRef={editorGuard} suspendModal={createOpen || !!decision} busy={busy || writingChecklist || !!error || loading} actionError={actionError}
         onClose={requestClose} onSaved={() => { closeEditor(); setActionError(''); setNotice({ text: '任务已保存。' }) }}
         onTrash={trash} />}
     </div>
-    <p className="task-privacy"><ShieldCheck aria-hidden="true" />任务仅保存在当前站点与浏览器配置；当前资料库备份不包含任务或周期历史，清除站点数据可能丢失任务。</p>
-    {createOpen && <TaskCreateDialog now={now} leaveGuardRef={createGuard} unavailable={loading || !!error}
-      storageError={error ?? undefined} onRetryStorage={retry} onCreated={created} onClose={() => setCreateOpen(false)} />}
+    <p className="task-privacy"><ShieldCheck aria-hidden="true" />任务仅保存在当前站点与浏览器配置；当前资料库备份不包含任务、子任务或周期历史，清除站点数据可能丢失任务。</p>
+    {createMode && <TaskCreateDialog mode={createMode} now={now} leaveGuardRef={createGuard} unavailable={loading || !!error}
+      storageError={error ?? undefined} onRetryStorage={retry} onCreated={created} onClose={() => setCreateMode(null)} />}
     {decision && <TaskDecisionDialog value={decision} busy={busy} error={actionError}
       cancel={cancelDecision} confirm={confirmAction} />}
   </div>

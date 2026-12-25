@@ -2,6 +2,9 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { AlignLeft, Repeat2, Trash2, X } from 'lucide-react'
 import { normalizeRecurringTaskDraft, normalizeTaskDraft, type Task, type TaskDraft } from './taskModel'
 import { isTaskConflict, taskErrorMessage, taskService } from './taskService'
+import { SubtaskFields, SubtaskReadOnly } from './SubtaskFields'
+import { submittedRows } from './subtaskDraft'
+import { previewTemplateChange, sameSubtaskTemplates, subtaskTemplates } from './subtaskModel'
 import { TaskFormFields } from './TaskFields'
 
 import { RecurrenceFields } from './RecurrenceFields'
@@ -28,8 +31,13 @@ type Props = {
   onSaved: () => void
   onTrash: (task: Task, series?: RecurrenceSeries) => void
 }
-function toDraft({ title, notes, priority, dueDate, dueTime }: Task): TaskDraft {
-  return { title, notes, priority, dueDate, dueTime }
+function equalDraft(a: TaskDraft, b: TaskDraft) {
+  return a.title === b.title && a.notes === b.notes && a.priority === b.priority &&
+    a.dueDate === b.dueDate && a.dueTime === b.dueTime &&
+    sameSubtaskTemplates(submittedRows(a.subtasks,b.subtasks), b.subtasks)
+}
+function toDraft({ title, notes, priority, dueDate, dueTime, subtasks }: Task): TaskDraft {
+  return { title, notes, priority, dueDate, dueTime, subtasks: subtaskTemplates(subtasks) }
 }
 
 function forScope(task: Task, series: RecurrenceSeries | undefined, scope: Scope): Edit {
@@ -44,21 +52,25 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   const [edit, setEdit] = useState<Edit | null>(null)
   const { base, series, scope, rule, draft } = edit ?? forScope(live ?? initial, liveSeries, 'this')
   const [confirmRule, setConfirmRule] = useState(false)
+  const [impact,setImpact] = useState<ReturnType<typeof previewTemplateChange> | null>(null)
+  const [subtaskError,setSubtaskError] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
   const updating = useRef(false)
+  const composing = useRef(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useRef<HTMLInputElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const original = forScope(base, series, scope)
-  const dirty = (Object.keys(draft) as (keyof TaskDraft)[]).some(key => draft[key] !== original.draft[key])
+  const dirty = !equalDraft(draft,original.draft)
     || JSON.stringify(rule) !== JSON.stringify(original.rule)
   const stale = conflict || !live || live.revision !== base.revision
     || (!!base.seriesId && (!liveSeries || liveSeries.revision !== series?.revision))
   const historical = !!base.seriesId && (base.completedAt !== null || base.skippedAt != null)
   const readOnly = base.deletedAt !== null || historical
   const current = !!series && series.activeTaskId === base.id && !readOnly
+  const checklistReadOnly = readOnly || base.completedAt !== null || series?.status === 'paused'
   const locked = saving || busy || stale
   const activeTask = tasks.find(t => t.id === series?.activeTaskId)
   const next = series?.status === 'active'
@@ -66,7 +78,7 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   const canReopen = !!series?.undo && series.undo.previousTaskId === base.id && taskService.canReopen(base, series, tasks)
 
   useLayoutEffect(() => {
-    guardRef.current = () => !updating.current && (!dirty || window.confirm('任务有未保存的修改，确定放弃吗？'))
+    guardRef.current = () => !updating.current && !composing.current && (!dirty || window.confirm('任务有未保存的修改，确定放弃吗？'))
     return () => { guardRef.current = () => true }
   }, [dirty, guardRef])
 
@@ -101,7 +113,7 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
 
   useLayoutEffect(() => {
     function escapePanel(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) {
+      if (e.key === 'Escape' && !e.isComposing && !composing.current && !e.defaultPrevented && !document.querySelector('dialog:modal')) {
         e.preventDefault()
         onClose()
       }
@@ -112,10 +124,11 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
 
   function updateEdit(patch: Partial<Edit>) {
     const next: Edit = { base, series, scope, rule, draft, ...patch }
-    const clean = next.scope === 'this' && !next.rule &&
-      (Object.keys(next.draft) as (keyof TaskDraft)[]).every(key => next.draft[key] === next.base[key])
+    // Keep even a newly opened empty input visible; it isn't a meaningful draft for leave guards.
+    const clean = next.scope === 'this' && !next.rule && equalDraft(next.draft,toDraft(next.base)) &&
+      !next.draft.subtasks?.some(item => !item.title.trim())
     setEdit(clean ? null : next)
-    setConfirmRule(false)
+    setConfirmRule(false); setImpact(null); setSubtaskError('')
     setError('')
   }
   function change(patch: Partial<TaskDraft>) { updateEdit({ draft: { ...draft, ...patch } }) }
@@ -125,14 +138,18 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   }
   function reload() {
     if (!live || !guardRef.current()) return
-    setEdit(null); setConfirmRule(false); setConflict(false); setError('')
+    setEdit(null); setConfirmRule(false); setConflict(false); setImpact(null); setSubtaskError(''); setError('')
   }
   async function save() {
     if (updating.current || locked || readOnly || !dirty) return
     setError('')
     try {
       const validate = rule || series ? normalizeRecurringTaskDraft : normalizeTaskDraft
-      validate(draft)
+      const { subtasks, ...scalar } = draft
+      const rows = submittedRows(subtasks,original.draft.subtasks)
+      // Omission is intentional: a scalar-only change must preserve current-only edits.
+      const input = !checklistReadOnly && !sameSubtaskTemplates(rows,original.draft.subtasks) ? {...scalar,subtasks:rows} : scalar
+      validate(input)
       if (dialog.current?.querySelector('input:invalid:not(:disabled)')) {
         setError('请填写完整、有效的日期和时间。'); return
       }
@@ -142,18 +159,25 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
         if (scope === 'future' && series?.consumedThrough && draft.dueDate! <= series.consumedThrough) {
           setError('新首日必须晚于已完成或跳过的最后计划日期：' + series.consumedThrough + '。'); return
         }
-        if (!confirmRule) { setConfirmRule(true); return }
+        if (!confirmRule) {
+          setImpact(series && scope === 'future' && 'subtasks' in input ?
+            previewTemplateChange(base.subtasks,series.template.subtasks,rows) : null)
+          setConfirmRule(true); return
+        }
       }
       updating.current = true
       setSaving(true)
       if (series && current) {
-        if (scope === 'future' && rule) await taskService.updateSeries(base, series, draft, rule)
-        else await taskService.updateOccurrence(base, series, draft)
-      } else if (rule) await taskService.convertToRecurring(base, draft, rule)
-      else await taskService.update(base.id, base.revision, draft)
+        if (scope === 'future' && rule) await taskService.updateSeries(base, series, input, rule, confirmRule)
+        else await taskService.updateOccurrence(base, series, input)
+      } else if (rule) await taskService.convertToRecurring(base, input, rule)
+      else await taskService.update(base.id, base.revision, input)
       onSaved()
     } catch (cause) {
-      setError(taskErrorMessage(cause))
+      if (cause && typeof cause === 'object' && 'field' in cause && cause.field === 'subtasks') {
+        setSubtaskError(taskErrorMessage(cause))
+        requestAnimationFrame(() => dialog.current?.querySelector<HTMLElement>('.subtask-fields [aria-invalid=true],.subtask-fields [role=alert]')?.focus())
+      } else setError(taskErrorMessage(cause))
       if (isTaskConflict(cause)) setConflict(true)
     } finally { updating.current = false; setSaving(false) }
   }
@@ -161,7 +185,8 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
     onCancel={e => { e.preventDefault(); onClose() }}>
     <header><span><AlignLeft aria-hidden="true" />任务详情</span>
       <button className="task-square" aria-label="关闭任务详情" ref={closeButton} onClick={onClose}><X aria-hidden="true" /></button></header>
-    <form noValidate onSubmit={e => { e.preventDefault(); void save() }}>
+    <form noValidate onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}}
+      onSubmit={e => { e.preventDefault(); if (!composing.current) void save() }}>
       <div className="task-detail-body">
         <p className="task-state"><span />{base.deletedAt !== null ? '回收站 · 只读' : base.completedAt !== null ? '已完成' :
           base.skippedAt != null ? '已跳过 · 历史' : series?.status === 'paused' ? '已暂停' : '待办'}</p>
@@ -198,12 +223,25 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
             <option value="future">本次及以后</option></select><small>{scope === 'this' ? '仅修改本次，不会更改重复日期和系列模板。' :
               '以下是系列默认值。请核对新首日和预览；确认后生效，旧历史不变。'}</small></label>}
           <TaskFormFields draft={draft} change={change} titleRef={title} readOnly={readOnly}
+            afterNotes={checklistReadOnly ? <SubtaskReadOnly items={base.subtasks} /> :
+              <SubtaskFields key={scope} rows={draft.subtasks} saved={original.draft.subtasks} current={base.subtasks}
+                canOrder disabled={locked} error={subtaskError} change={subtasks => change({subtasks})}/>}
             afterSchedule={!readOnly && (scope === 'future' || (!series && base.completedAt === null)) ?
               <RecurrenceFields value={rule} onChange={value => updateEdit({ rule: value })} dueDate={draft.dueDate} dueTime={draft.dueTime}
                 onSuggestDate={dueDate => change({ dueDate })} disabled={locked} allowNone={!series} now={now} /> : undefined} />
         </fieldset>
         {confirmRule && <p className="task-warning" role="status">确认以 {planned(draft.dueDate, draft.dueTime)} 为新首日？
           {series ? '本次及以后使用以上设置，已完成或跳过的记录不变。' : '这条任务将成为系列首个实例，保留原任务编号。'}</p>}
+        {confirmRule && scope === 'future' && <section className="subtask-impact" aria-label="子任务模板变更预览">
+          <strong>本次清单会怎样变化？</strong>
+          {!impact?.changed ? <p>子任务模板未改变，本次的临时子任务和勾选状态全部保留。</p> : <>
+            <p>相同编号的子任务保留本次勾选。新增项和未来实例均从未完成开始。</p>
+            {!!impact.removed.length && <p>从本次移除：{impact.removed.map(x=>x.title).join('、')}</p>}
+            {!!impact.added.length && <p>加入本次：{impact.added.map(x=>x.title).join('、')}</p>}
+            {!!impact.renamed.length && <p>替换本次标题：{impact.renamed.map(x=>x.from+' → '+x.to).join('；')}</p>}
+            {impact.reordered && <p>本次清单顺序将调整为上方模板顺序。</p>}
+          </>}
+        </section>}
         {(error || actionError) && <p className="task-error" role="alert">{error || actionError}</p>}
       </div>
       <footer>

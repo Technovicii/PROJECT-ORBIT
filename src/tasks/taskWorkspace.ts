@@ -2,6 +2,8 @@ import Dexie, { liveQuery, type Table } from 'dexie'
 import { TaskInputError, type Task, type TaskDraft } from './taskModel'
 import type { RecurrenceSeries } from './recurrenceModel'
 
+import { instantiateSubtasks, normalizeSubtasks, normalizeSubtaskTemplates, maxSubtasks } from './subtaskModel'
+
 export class TaskStorageError extends Error {}
 export class TaskConflictError extends TaskStorageError {
   constructor(message = '任务已被修改、移动或删除。请重新加载最新记录后再操作；本次未写入。') { super(message) }
@@ -39,7 +41,7 @@ function storageError(error: unknown, phase: 'open' | 'read' | 'write'): Error {
 }
 
 const workspaceName = 'orbit.workspace'
-const workspaceVersion = 2
+const workspaceVersion = 3
 const nativeVersion = workspaceVersion * 10
 let needsReload = false
 let openingBlocked = false
@@ -67,14 +69,40 @@ const pinnedFactory = factory && {
 // place: legacy tasks have no occurrenceKey and need no rewrite or defaults.
 const db = new Dexie(workspaceName, { indexedDB: pinnedFactory, autoOpen: false })
 db.version(1).stores({ tasks: 'id' })
-db.version(workspaceVersion).stores({ tasks: 'id,&occurrenceKey,seriesId', recurringSeries: 'id' })
+const seriesStores = { tasks: 'id,&occurrenceKey,seriesId', recurringSeries: 'id' }
+db.version(2).stores(seriesStores)
+// v3 embeds bounded checklists in these existing stores. Deliberately no upgrade()
+// data rewrite: the version gate alone prevents older writers dropping new fields.
+db.version(workspaceVersion).stores(seriesStores)
 
 // Only an explicit trash operation records the prior series state. Restoring
 // requires the exact resulting version, not merely a still-paused series.
-export type StoredTask = Task & { trashReceipt?: { seriesRevision: number; status: 'active' | 'paused' } }
+export type StoredTask = Task & {
+  trashReceipt?: { seriesRevision: number; status: 'active' | 'paused' }
+  completionUndo?: { revision: number; previouslyPending: string[] }
+}
 export const tasks: Table<StoredTask, string> = db.table('tasks')
 export const seriesTable: Table<RecurrenceSeries, string> = db.table('recurringSeries')
 export type WorkspaceSnapshot = { tasks: Task[]; series: RecurrenceSeries[] }
+
+export function assertStoredSeriesSubtasks(series: RecurrenceSeries) {
+  if (series.template.subtasks !== undefined) normalizeSubtaskTemplates(series.template.subtasks)
+  if (series.undo?.previousSubtasks !== undefined) normalizeSubtasks(series.undo.previousSubtasks)
+}
+
+function assertStoredTaskSubtasks(row: StoredTask) {
+  if (row.subtasks !== undefined) normalizeSubtasks(row.subtasks)
+  const receipt = row.completionUndo
+  if (receipt === undefined) return
+  if (!receipt || receipt.revision !== row.revision || row.completedAt === null || row.seriesId !== undefined ||
+      !Array.isArray(receipt.previouslyPending) || receipt.previouslyPending.length > maxSubtasks) {
+    throw new TaskStorageError('任务撤销记录异常，未修改原数据。')
+  }
+  const marked = new Set(row.subtasks?.filter(s => s.completedAt === row.completedAt).map(s => s.id))
+  for (const id of receipt.previouslyPending) {
+    if (!marked.delete(id)) throw new TaskStorageError('任务撤销记录与子任务不符，未修改原数据。')
+  }
+}
 
 type ErrorListener = (reason: Error) => void
 const watchers = new Set<ErrorListener>()
@@ -165,6 +193,8 @@ export function watchWorkspace(next: (rows: WorkspaceSnapshot) => void, error: (
         requireConnection(generation)
         return await db.transaction('r', tasks, seriesTable, async () => {
           const [items, series] = await Promise.all([tasks.toArray(), seriesTable.toArray()])
+          for (const row of items) assertStoredTaskSubtasks(row)
+          for (const value of series) assertStoredSeriesSubtasks(value)
           return { tasks: items, series }
         })
       }
@@ -183,11 +213,14 @@ export function watchWorkspace(next: (rows: WorkspaceSnapshot) => void, error: (
 export async function write<T>(work: () => Promise<T>): Promise<T> {
   const generation = await ensureOpen()
   try {
-    return await db.transaction('rw', tasks, seriesTable, () => {
+    // Dexie detects a native async scope to keep its transaction context across
+    // nested awaits. A plain callback returning work() can commit before the
+    // caller observes the result, reporting failure after a successful write.
+    return await db.transaction('rw', tasks, seriesTable, async () => {
       // Dexie may reopen automatically after InvalidStateError. A caller must
       // explicitly retry instead of committing later after a lost connection.
       requireConnection(generation)
-      return work()
+      return await work()
     })
   }
   catch (error) { throw storageError(error, 'write') }
@@ -199,6 +232,7 @@ export async function current(id: string, expectedRevision: number, trashed: boo
       || row.revision !== expectedRevision || (row.deletedAt !== null) !== trashed) {
     throw new TaskConflictError()
   }
+  assertStoredTaskSubtasks(row)
   return row
 }
 
@@ -215,7 +249,9 @@ export function newId(): string {
 }
 
 export function newTask(fields: TaskDraft, now: number, projectId: string | null = null): StoredTask {
-  return { ...fields, id: newId(), projectId, createdAt: now, updatedAt: now, completedAt: null, deletedAt: null, revision: 1 }
+  const { subtasks, ...ordinary } = fields
+  return { ...ordinary, ...(subtasks === undefined ? {} : { subtasks: instantiateSubtasks(subtasks) }),
+    id: newId(), projectId, createdAt: now, updatedAt: now, completedAt: null, deletedAt: null, revision: 1 }
 }
 
 export function changed<T extends StoredTask | RecurrenceSeries>(row: T, fields: Partial<NoInfer<T>>, now: number): T {

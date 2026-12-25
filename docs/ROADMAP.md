@@ -14,9 +14,11 @@ Assets 保留独立入口。原件在 Library 归档一次并由 Projects 或 As
 
 ## Tasks · 独立任务中心（P1）
 
-Issue #21 交付 Tasks V1：独立入口、快速新建与编辑、截止日期和可选时间、优先级、分组/检索/筛选、完成与撤销、独立回收站和本地持久化。保留 Projects 的独立入口，`projectId` 可空；未来在同一工作空间库中扩展项目及关联，不修改 Library 存储。日期和时间是设备本地日历语义，不承诺系统提醒。任务备份、Dashboard 汇总、子任务、日历和项目/资料关联均尚未交付。Issue #23 将创建入口收敛为独立弹窗（备注、日期时间及优先级一起填写），不改变已存任务、分组、完成或回收站语义。参见[弹窗验收](TASKS_CREATE_DIALOG_VALIDATION.md)与[Tasks V1 历史验收](TASKS_V1_VALIDATION.md)。
+Issue #21 交付 Tasks V1：独立入口、快速新建与编辑、截止日期和可选时间、优先级、分组/检索/筛选、完成与撤销、独立回收站和本地持久化。保留 Projects 的独立入口，`projectId` 可空；未来在同一工作空间库中扩展项目及关联，不修改 Library 存储。日期和时间是设备本地日历语义，不承诺系统提醒。当时任务备份、Dashboard 汇总、子任务、日历和项目/资料关联尚未交付。Issue #23 将创建入口收敛为独立弹窗（备注、日期时间及优先级一起填写），不改变已存任务、分组、完成或回收站语义。参见[弹窗验收](TASKS_CREATE_DIALOG_VALIDATION.md)与[Tasks V1 历史验收](TASKS_V1_VALIDATION.md)。
 
 Issue #25 交付 Tasks V2 固定日历周期与系列管理：只保留一个当前实例，按原规则推进，历史、暂停、结束与撤销安全保护。工作区数据库新增系列表，保留旧普通任务及 Library 数据。按次数结束、完成后间隔、复杂 RRULE、节假日、系统提醒和统计仍未实现。参见[周期任务验收](TASKS_RECURRING_VALIDATION.md)。
+
+Issue #27 交付单层子任务清单、主列表执行进度、详情编辑及周期模板联动。工作区升至 v3，保留旧普通任务、历史与回收站；无额外数据库表或 Library 变更。多级嵌套、任务间依赖、独立子任务调度、任务备份、Dashboard 汇总和项目/资料关联仍待立项。参见[子任务验收](TASKS_SUBTASKS_VALIDATION.md)。
 
 ## 版本目标
 
