@@ -1,6 +1,6 @@
 import { CanvasError, uniqueKey } from './model.ts'
 
-export type NodeKind = 'text' | 'note' | 'shape' | 'image'
+export type NodeKind = 'text' | 'note' | 'shape' | 'image' | 'mind'
 export type Align = 'left' | 'center' | 'right'
 export type ShapeKind = 'rectangle' | 'ellipse' | 'diamond'
 export const minNodeSize = 24
@@ -21,7 +21,8 @@ export interface TextNode extends NodeBase { kind: 'text'; text: string; fontSiz
 export interface NoteNode extends NodeBase { kind: 'note'; text: string; fontSize: number; fill: string; align: Align }
 export interface ShapeNode extends NodeBase { kind: 'shape'; shape: ShapeKind; fill: string; stroke: string; strokeWidth: number; text: string }
 export interface ImageNode extends NodeBase { kind: 'image'; assetId: string; alt: string }
-export type CanvasNode = TextNode | NoteNode | ShapeNode | ImageNode
+export interface MindNode extends NodeBase { kind: 'mind'; parentId: string | null; order: number; collapsed: boolean; text: string; fontSize: number; color: string; fill: string; align: Align }
+export type CanvasNode = TextNode | NoteNode | ShapeNode | ImageNode | MindNode
 export interface CanvasAsset {
   id: string
   boardId: string
@@ -33,7 +34,7 @@ export interface CanvasAsset {
   bytes: number
 }
 export const noteColors = ['#fff1b5', '#c9efde', '#d6e7ff', '#e5d9f8', '#ebedf1'] as const
-const dimensions = { text: [260, 48], note: [240, 180], shape: [180, 120], image: [320, 240] } as const
+const dimensions = { text: [260, 48], note: [240, 180], shape: [180, 120], image: [320, 240], mind: [190, 64] } as const
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n))
 
 export function createNode<K extends NodeKind>(kind: K, boardId: string, box: { x: number; y: number; width?: number; height?: number }, z = 0): Extract<CanvasNode, { kind: K }> {
@@ -47,6 +48,7 @@ export function createNode<K extends NodeKind>(kind: K, boardId: string, box: { 
   const node: CanvasNode = kind === 'text' ? { ...base, kind, text: '', fontSize: 24, bold: false, color: '#63789c', align: 'left' }
     : kind === 'note' ? { ...base, kind, text: '', fontSize: 18, fill: noteColors[0], align: 'left' }
     : kind === 'shape' ? { ...base, kind, shape: 'rectangle', fill: 'transparent', stroke: '#4b85db', strokeWidth: 2, text: '' }
+    : kind === 'mind' ? { ...base, kind, parentId: null, order: 0, collapsed: false, text: '', fontSize: 20, color: '#ffffff', fill: '#5879b7', align: 'center' }
     : { ...base, kind: 'image', assetId: '', alt: '' }
   return node as Extract<CanvasNode, { kind: K }>
 }
@@ -75,6 +77,11 @@ export function checkedNode(node: CanvasNode, boardId: string): CanvasNode {
     case 'shape':
       if (!['rectangle','ellipse','diamond'].includes(node.shape) || !validString(node.text, maxTextLength) ||
           !color(node.fill, true) || !color(node.stroke, true) || !range(node.strokeWidth, 0, 32)) return fail()
+      break
+    case 'mind':
+      if (!(node.parentId === null || idString(node.parentId)) || !Number.isSafeInteger(node.order) || node.order < 0 ||
+          typeof node.collapsed !== 'boolean' || !validString(node.text, maxTextLength) || !font(node.fontSize) ||
+          !color(node.color) || !color(node.fill) || !alignment(node.align)) return fail()
       break
     case 'image':
       if (!idString(node.assetId) || !validString(node.alt, 2000)) return fail()

@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { attachCanvasInput } from './input'
 import type { ElementInput, NodeGesture } from './elementInteraction'
-import { gridMetrics, INITIAL_VIEW, localPoint, sameView, screenToWorld, usableSize, usableView, zoomAt } from './viewport'
+import type { EdgePreview } from './edgeInteraction'
+import type { WorldBounds } from './nodeGeometry'
+import { gridMetrics, INITIAL_VIEW, MAX_SCALE, MIN_SCALE, localPoint, sameView, screenToWorld, usableSize, usableView, zoomAt } from './viewport'
 import type { CanvasView, Point, Size } from './viewport'
 
 type Options = {
@@ -10,8 +12,8 @@ type Options = {
   onCommit(): void
   elements?: ElementInput
 }
-type Frame = { view: CanvasView; size: Size; interacting: boolean; spaceHeld: boolean; gestureActive: boolean; preview: NodeGesture | null }
-type Commands = { zoomBy(factor: number): void; resetScale(): void; resetOrigin(): void; flush(): void; cancelGesture(): void; centerOn(point: Point): void }
+type Frame = { view: CanvasView; size: Size; interacting: boolean; spaceHeld: boolean; gestureActive: boolean; edgeGestureActive:boolean; preview: NodeGesture | null; edgePreview:EdgePreview|null; hoverNodeId:string|null }
+type Commands = { zoomBy(factor: number): void; resetScale(): void; resetOrigin(): void; flush(): void; cancelGesture(): void; centerOn(point: Point): void; fitView(view:CanvasView):void; fitWorldRect(bounds:WorldBounds,padding?:number):void }
 
 // Mount a fresh hook per board ID; updates to callback identity never detach active pointers.
 export function useCanvasViewport({ initialView, onChange, onCommit, elements }: Options) {
@@ -21,7 +23,7 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
   useLayoutEffect(() => { callbacks.current = { onChange, onCommit, elements } }, [onChange, onCommit, elements])
   const [frame, render] = useState<Frame>(() => ({
     view: usableView(initialView) ? { ...initialView } : { ...INITIAL_VIEW },
-    size: { width: 0, height: 0 }, interacting: false, spaceHeld: false, gestureActive: false, preview: null,
+    size: { width: 0, height: 0 }, interacting: false, spaceHeld: false, gestureActive: false, edgeGestureActive:false, preview: null, edgePreview:null, hoverNodeId:null,
   }))
   const latest = useRef(frame)
   useLayoutEffect(() => {
@@ -49,6 +51,13 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
         const { view, size } = latest.current
         change(zoomAt(view, size, { x: size.width / 2, y: size.height / 2 }, factor)); flush()
       },
+      fitView(view){change(view);flush()},
+      fitWorldRect(bounds,padding=80){
+        const {size}=latest.current
+        const w=Math.max(1,bounds.right-bounds.left),h=Math.max(1,bounds.bottom-bounds.top)
+        const scale=Math.min(MAX_SCALE,Math.max(MIN_SCALE,Math.min(Math.max(1,size.width-padding*2)/w,Math.max(1,size.height-padding*2)/h)))
+        change({cx:(bounds.left+bounds.right)/2,cy:(bounds.top+bounds.bottom)/2,scale});flush()
+      },
       centerOn(point) { change({ ...latest.current.view, cx: point.x, cy: point.y }); flush() },
       resetScale() { change({ ...latest.current.view, scale: 1 }); flush() },
       resetOrigin() { change({ ...INITIAL_VIEW }); flush() },
@@ -60,6 +69,7 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
       ...api, commit: flush, change, view: () => latest.current.view,
       elements: () => callbacks.current.elements,
       gesture(gestureActive, preview) { update({ gestureActive, preview }) },
+      edgeGesture(edgeGestureActive,edgePreview,hoverNodeId){update({edgeGestureActive,edgePreview,hoverNodeId})},
       measure(s) {
         const { size } = latest.current
         if (size.width !== s.width || size.height !== s.height) update({ size: { width: s.width, height: s.height } })
@@ -79,7 +89,7 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
   }, [])
   const grid = gridMetrics(frame.view, frame.size)
   return {
-    ...frame, surfaceRef,
+    ...frame, gestureActive:frame.gestureActive||frame.edgeGestureActive, surfaceRef,
     getView: () => latest.current.view,
     worldFromClient: (point: Point) => {
       const rect=surfaceRef.current?.getBoundingClientRect()
@@ -91,6 +101,8 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
     resetOrigin: () => commands.current?.resetOrigin(),
     flush: () => commands.current?.flush(),
     cancelGesture: () => commands.current?.cancelGesture(),
+    fitView:(view:CanvasView)=>commands.current?.fitView(view),
+    fitWorldRect:(bounds:WorldBounds,padding?:number)=>commands.current?.fitWorldRect(bounds,padding),
     centerOn: (point: Point) => commands.current?.centerOn(point),
     gridStyle: grid ? {
       backgroundSize: `${grid.spacing}px ${grid.spacing}px`,

@@ -1,5 +1,6 @@
 import { CanvasConflictError, type Board } from './model'
 import { checkedChanges, nodeEqual, orderNodes, type CanvasNode, type NodeChange } from './nodes'
+import { checkedEdgeChanges, edgeEqual, edgeNodeIds, orderEdges, type CanvasEdge, type EdgeChange } from './edges'
 import { commitScene, type CanvasScene, type SceneMutation } from './storage'
 
 export const maxHistory = 100
@@ -9,40 +10,47 @@ export interface SceneState extends CanvasScene {
   busy: boolean
   error: unknown | null
 }
+interface Step { changes:NodeChange[]; edgeChanges:EdgeChange[] }
 interface Plan {
   mutation: SceneMutation
-  undo: NodeChange[][]
-  redo: NodeChange[][]
+  undo: Step[]
+  redo: Step[]
   expected: string
+  fresh?: boolean
 }
 const cloneNode = (node: CanvasNode | null) => node ? { ...node } : null
+const cloneEdge = (edge:CanvasEdge|null) => edge?{...edge,from:{...edge.from},to:{...edge.to}}:null
 function cloneChanges(changes: NodeChange[]): NodeChange[] {
   return changes.map(({before,after}) => ({ before: cloneNode(before), after: cloneNode(after) }))
 }
-function historyAssets(...histories: NodeChange[][][]): string[] {
+function cloneEdgeChanges(changes:EdgeChange[]):EdgeChange[]{
+  return changes.map(({before,after})=>({before:cloneEdge(before),after:cloneEdge(after)}))
+}
+function historyAssets(...histories: Step[][]): string[] {
   const refs = new Set<string>()
-  for (const history of histories) for (const step of history) for (const {before,after} of step) {
+  for (const history of histories) for (const step of history) for (const {before,after} of step.changes) {
     if (before?.kind === 'image') refs.add(before.assetId)
     if (after?.kind === 'image') refs.add(after.assetId)
   }
   return [...refs]
 }
+function matches<T>(a:T|null,b:T|null,equal:(a:T,b:T)=>boolean){return a&&b?equal(a,b):a===b}
 
-/** One session per open board. Only one in-flight command is allowed; UI is
- * synchronously notified of busy/error and can offer retry or explicit discard.
- * A failed write never changes scene data/history or reinterprets user input
- * against a newer board revision.
+/** One session per open board, with atomic object and edge history. Failed
+ * commits preserve the same board revision, the original command and history.
  */
 export function createSceneSession(initial: CanvasScene, onState?: (state: SceneState) => void) {
   let board = { ...initial.board }
   const records = new Map(initial.nodes.map(node => [node.id, { ...node }]))
-  let undoSteps: NodeChange[][] = [], redoSteps: NodeChange[][] = []
+  const connections = new Map(initial.edges.map(edge=>[edge.id,cloneEdge(edge)!]))
+  let undoSteps: Step[] = [], redoSteps: Step[] = []
   let pending: Plan | null = null, busy = false, error: unknown = null, disposed = false
 
   function snapshot(): SceneState {
     return {
       board: { ...board },
       nodes: [...records.values()].sort(orderNodes).map(node => ({ ...node })),
+      edges: [...connections.values()].sort(orderEdges).map(edge=>cloneEdge(edge)!),
       canUndo: undoSteps.length > 0,
       canRedo: redoSteps.length > 0,
       busy,
@@ -50,18 +58,22 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
     }
   }
   function notify() { if (!disposed) onState?.(snapshot()) }
-  function currentMatches(a: CanvasNode | null, b: CanvasNode | null) {
-    return a && b ? nodeEqual(a, b) : a === b
-  }
-  function planHistory(step: NodeChange[], inverse: boolean): NodeChange[] {
-    return step.map(({before,after}) => {
+  function planHistory(step: Step, inverse: boolean): Step {
+    const changes=step.changes.map(({before,after}) => {
       const expected = inverse ? after : before, target = inverse ? before : after
       const id = (before ?? after)!.id
       const current = records.get(id) ?? null
-      if (!currentMatches(current, expected && current ? { ...expected, revision: current.revision } : expected))
+      if (!matches(current, expected && current ? { ...expected, revision: current.revision } : expected,nodeEqual))
         throw new CanvasConflictError()
       return { before: cloneNode(current), after: cloneNode(target) }
     })
+    const edgeChanges=step.edgeChanges.map(({before,after})=>{
+      const expected=inverse?after:before,target=inverse?before:after
+      const current=connections.get((before??after)!.id)??null
+      if(!matches(current,expected&&current?{...expected,revision:current.revision}:expected,edgeEqual))throw new CanvasConflictError()
+      return {before:cloneEdge(current),after:cloneEdge(target)}
+    })
+    return {changes,edgeChanges}
   }
   function allowed() { return !busy && !pending && !error && !disposed }
   function fail(reason: unknown) {
@@ -73,14 +85,22 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
     pending = plan; error = null; busy = true; notify()
     try {
       const receipt = await commitScene(board.id, plan.expected, plan.mutation, historyAssets(plan.undo, plan.redo))
-      // A caller may unmount while a transaction is in flight (forcibly closed
-      // browser/page). Do not deliver a late scene to another board.
+      // If the browser unloads or the editor unmounts, never deliver an old
+      // callback to the newly selected board.
       board = receipt.board
       for (const {before,after} of receipt.changes) {
         if (after) records.set(after.id, after)
         else if (before) records.delete(before.id)
       }
-      undoSteps = plan.undo; redoSteps = plan.redo
+      for(const {before,after} of receipt.edgeChanges){
+        if(after)connections.set(after.id,after)
+        else if(before)connections.delete(before.id)
+      }
+      // For a new action, the durable receipt is the history source, including
+      // incidental deletions generated by storage. Undo/redo retain the original
+      // before/after values and obtain fresh revisions on each replay.
+      undoSteps=plan.fresh?[...plan.undo.slice(0,-1),{changes:receipt.changes,edgeChanges:receipt.edgeChanges}]:plan.undo
+      redoSteps = plan.redo
       pending = null; error = null
       return true
     } catch (reason) {
@@ -96,17 +116,31 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
     async execute(mutation: SceneMutation): Promise<boolean> {
       if (!allowed()) return false
       try {
-        const changes = cloneChanges(checkedChanges(board.id, mutation.changes))
+        const changes = mutation.changes.length?cloneChanges(checkedChanges(board.id, mutation.changes)):[]
+        const edgeChanges=cloneEdgeChanges(checkedEdgeChanges(board.id,mutation.edgeChanges??[]))
         for (const {before,after} of changes) {
           const id = (before ?? after)!.id
-          if (!currentMatches(records.get(id) ?? null, before)) throw new CanvasConflictError()
+          if (!matches(records.get(id) ?? null, before,nodeEqual)) throw new CanvasConflictError()
         }
-        const meaningful = changes.filter(({before,after})=> !(before && after && nodeEqual(before,after)))
-        if (!meaningful.length) return true
+        for(const {before,after} of edgeChanges){
+          const id=(before??after)!.id
+          if(!matches(connections.get(id)??null,before,edgeEqual))throw new CanvasConflictError()
+        }
+        // Include incident edges in optimistic history, but storage independently
+        // enforces the same invariant and returns the authoritative receipt.
+        const removed=new Set(changes.flatMap(c=>c.before&&!c.after?[c.before.id]:[]))
+        const touched=new Set(edgeChanges.map(c=>(c.before??c.after)!.id))
+        for(const edge of connections.values())if(!touched.has(edge.id)&&edgeNodeIds(edge).some(n=>removed.has(n)))
+          edgeChanges.push({before:cloneEdge(edge),after:null})
+        const step:Step={
+          changes:changes.filter(({before,after})=>!(before&&after&&nodeEqual(before,after))),
+          edgeChanges:edgeChanges.filter(({before,after})=>!(before&&after&&edgeEqual(before,after))),
+        }
+        if(!step.changes.length&&!step.edgeChanges.length)return true
         return await perform({
           expected: board.revision,
-          mutation: { changes: meaningful, assets: mutation.assets?.map(a => ({ ...a })) },
-          undo: [...undoSteps, meaningful].slice(-maxHistory), redo: [],
+          mutation: { ...step, assets: mutation.assets?.map(a => ({ ...a })) },
+          undo: [...undoSteps, step].slice(-maxHistory), redo: [], fresh:true,
         })
       } catch (reason) { return fail(reason) }
     },
@@ -116,7 +150,7 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
         const step = undoSteps.at(-1)!
         return await perform({
           expected: board.revision,
-          mutation: { changes: planHistory(step, true) },
+          mutation: planHistory(step, true),
           undo: undoSteps.slice(0,-1), redo: [...redoSteps, step],
         })
       } catch (reason) { return fail(reason) }
@@ -127,7 +161,7 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
         const step = redoSteps.at(-1)!
         return await perform({
           expected: board.revision,
-          mutation: { changes: planHistory(step, false) },
+          mutation: planHistory(step, false),
           undo: [...undoSteps, step].slice(-maxHistory), redo: redoSteps.slice(0,-1),
         })
       } catch (reason) { return fail(reason) }

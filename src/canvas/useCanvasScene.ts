@@ -3,13 +3,15 @@ import { createSceneSession, type SceneState } from './commands'
 import { loadScene, canvasErrorMessage } from './storage'
 import type { Board } from './model'
 import type { CanvasAsset, CanvasNode } from './nodes'
+import type { CanvasEdge, EdgeChange } from './edges'
+import { mindInsert, mindEdit } from './mindmap'
 import { loadTextDraft, saveTextDraft, clearTextDraft } from './textDraft'
 import type { TextEdit } from './CanvasElements'
 
 type Change={before:CanvasNode|null;after:CanvasNode|null}
-type Command={changes:Change[];assets?:CanvasAsset[]}
+type Command={changes:Change[];assets?:CanvasAsset[];edgeChanges?:EdgeChange[]}
 function asEditable(node:CanvasNode):node is TextEdit['node'] { return node.kind!=='image' }
-function mergeChanges(nodes:readonly CanvasNode[],changes:Change[]) {
+function mergeChanges<T extends {id:string}>(nodes:readonly T[],changes:{before:T|null;after:T|null}[]) {
   const map=new Map(nodes.map(n=>[n.id,n]))
   for(const c of changes) {if(c.after)map.set(c.after.id,c.after);else if(c.before)map.delete(c.before.id)}
   return [...map.values()]
@@ -22,6 +24,7 @@ export function useCanvasScene(board:Board) {
   const [readError,setReadError]=useState('')
   const [draftWarning,setDraftWarning]=useState('')
   const [selected,setSelected]=useState<string|null>(null)
+  const [selectedEdge,setSelectedEdge]=useState<string|null>(null)
   const [edit,setEdit]=useState<TextEdit|null>(null)
   const editRef=useRef<TextEdit|null>(null)
   const [pending,setPending]=useState<Command|null>(null)
@@ -37,7 +40,7 @@ export function useCanvasScene(board:Board) {
     clearTimers()
     const d=editRef.current
     if(!d)return
-    try {saveTextDraft(board.id,{boardId:board.id,node:{...d.node,height:d.height},text:d.text,baseRevision:d.baseRevision});setDraftWarning('');setDraftBusy(false)}
+    try {saveTextDraft(board.id,{boardId:board.id,node:{...d.node,height:d.height},text:d.text,baseRevision:d.baseRevision,boardRevision:d.boardRevision});setDraftWarning('');setDraftBusy(false)}
     catch(e){setDraftWarning(canvasErrorMessage(e));setDraftBusy(false)}
   }
   function forgetDraft() {
@@ -57,10 +60,10 @@ export function useCanvasScene(board:Board) {
         if(d&&asEditable(d.node)){
           const actual=scene.nodes.find(n=>n.id===d.node.id)
           if((d.baseRevision===null&&!actual)||(actual&&actual.revision===d.baseRevision&&asEditable(actual))){
-            putEdit({node:d.node,text:d.text,height:d.node.height,isNew:d.baseRevision===null,baseRevision:d.baseRevision});setSelected(d.node.id)
+            putEdit({node:d.node,text:d.text,height:d.node.height,isNew:d.baseRevision===null,baseRevision:d.baseRevision,boardRevision:d.boardRevision});setSelected(d.node.id)
             setDraftWarning('已恢复本标签页未提交的正文草稿，请完成或取消。')
           }else{
-            putEdit({node:d.node,text:d.text,height:d.node.height,isNew:d.baseRevision===null,baseRevision:d.baseRevision})
+            putEdit({node:d.node,text:d.text,height:d.node.height,isNew:d.baseRevision===null,baseRevision:d.baseRevision,boardRevision:d.boardRevision})
             setSelected(d.node.id);setDraftWarning('草稿的原对象已在其他页面修改。请复制所需文字后取消，再重新编辑原对象。')
           }
         }
@@ -76,7 +79,7 @@ export function useCanvasScene(board:Board) {
   function locked(){const s=snapshot();return !s||s.busy||!!s.error}
   function begin(node:CanvasNode,isNew=false) {
     if(!asEditable(node)||locked()||editRef.current)return
-    const d={node,text:node.text,height:node.height,isNew,baseRevision:isNew?null:node.revision}
+    const d={node,text:node.text,height:node.height,isNew,baseRevision:isNew?null:node.revision,boardRevision:snapshot()?.board.revision}
     putEdit(d);setSelected(node.id);flushDraft()
   }
   function changeText(text:string,height:number) {
@@ -114,10 +117,21 @@ export function useCanvasScene(board:Board) {
     if((d.baseRevision===null&&n)||(d.baseRevision!==null&&n?.revision!==d.baseRevision)){
       setDraftWarning('对象已改变，草稿不能覆盖新版本。请复制草稿正文后取消。');return false
     }
-    if(d.isNew&&d.node.kind==='text'&&!d.text.trim()){cancelEdit();return true}
+    if(d.isNew&&(d.node.kind==='text'||d.node.kind==='mind')&&!d.text.trim()){cancelEdit();return true}
+    if(d.isNew&&d.node.kind==='mind'&&d.boardRevision&&d.boardRevision!==snapshot()?.board.revision){
+      setDraftWarning('导图结构已改变，草稿不能覆盖新版本。请复制正文后取消，再选择新位置。');return false
+    }
     const result={...d.node,text:d.text,height:d.height}
     if(n&&'text' in n&&n.text===result.text&&n.height===result.height){finishEdit();return true}
     flushDraft()
+    if(result.kind==='mind'){
+      try {
+        const all=snapshot()?.nodes??[]
+        const changes=d.isNew?mindInsert(all,result):mindEdit(all,result)
+        if(!changes.length){finishEdit();return true}
+        return execute({changes},true)
+      }catch(e){setDraftWarning(canvasErrorMessage(e));return false}
+    }
     return execute({changes:[{before:n??null,after:result}]},true)
   }
   function discard(){
@@ -126,18 +140,31 @@ export function useCanvasScene(board:Board) {
   }
   function reload(){
     if(snapshot()?.busy||editRef.current)return
-    discard();setSelected(null);updateState(null);retryLoad(x=>x+1)
+    discard();setSelected(null);setSelectedEdge(null);updateState(null);retryLoad(x=>x+1)
   }
   function adoptBoard(next:Board){service.current?.adoptBoard(next)}
   const nodes=useMemo(()=>{
     const result=state?mergeChanges(state.nodes,pending?.changes??[]):[]
     if(edit){
       const node={...edit.node,text:edit.text,height:edit.height}
-      const i=result.findIndex(n=>n.id===node.id);if(i<0)result.push(node);else result[i]=node
+      const i=result.findIndex(n=>n.id===node.id)
+      if(i<0)result.push(node)
+      else {
+        const current=result[i]
+        // A recovered stale mind text draft must not visually resurrect an old
+        // parent or position. Retain current topology and show only the draft text.
+        result[i]=node.kind==='mind'&&current.kind==='mind'&&current.revision!==edit.baseRevision
+          ? {...current,text:edit.text,height:edit.height}:node
+      }
     }
     return result
   },[state,pending,edit])
-  return {state,nodes,pendingAssets:pending?.assets,selected,setSelected,edit,draftWarning,draftBusy,readError,reload,discard,execute,retry,
+  const edges=useMemo(()=>{
+    const all=state?mergeChanges<CanvasEdge>(state.edges,pending?.edgeChanges??[]):[]
+    const ids=new Set(nodes.map(n=>n.id))
+    return all.filter(e=>(e.from.kind==='point'||ids.has(e.from.nodeId))&&(e.to.kind==='point'||ids.has(e.to.nodeId)))
+  },[state,pending,nodes])
+  return {state,nodes,edges,selectedEdge,setSelectedEdge,pendingAssets:pending?.assets,selected,setSelected,edit,draftWarning,draftBusy,readError,reload,discard,execute,retry,
     undo:()=>service.current?.undo(),redo:()=>service.current?.redo(),adoptBoard,locked,begin,changeText,cancelEdit,commitEdit,flushDraft,
     hasUnsaved:()=>!!editRef.current||!!pendingRef.current||!!snapshot()?.busy||!!snapshot()?.error}
 }

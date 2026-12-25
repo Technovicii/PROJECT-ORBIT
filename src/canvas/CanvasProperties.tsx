@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, Copy, Edit3, Ellipsis, Settings2, Trash2, X, ArrowUpToLine, ArrowDownToLine } from 'lucide-react'
+import { ChevronDown, Copy, Edit3, Ellipsis, Settings2, Trash2, X, ArrowUpToLine, ArrowDownToLine, Link2 } from 'lucide-react'
 import { noteColors as palette, type CanvasNode } from './nodes'
 import type { Size, Point } from './viewport'
 const noteColors=palette.map((color,i)=>[['黄色','薄荷','淡蓝','薰衣草','中性'][i],color])
 const inks=[['深色','#243445'],['白色','#ffffff'],['青色','#147e78'],['蓝色','#3c6fbd'],['紫色','#7654cc'],['红色','#a43f44']]
 const fills=[...noteColors,['白色','#ffffff'],['深色','#243445'],['透明','transparent']]
-export type NodeAction='edit'|'copy'|'delete'|'front'|'back'|'ratio'
+export type NodeAction='edit'|'copy'|'delete'|'front'|'back'|'ratio'|'connect'
 function Option({label,values,value,onChange}:{label:string;values:string[][];value:string;onChange:(v:string)=>void}) {
   const options=values.some(e=>e[1]===value)?values:[['当前',value],...values]
   return <label className="canvas-property-field"><span>{label}</span><select aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>{options.map(([label,value])=><option key={value} value={value}>{label}</option>)}</select></label>
@@ -53,15 +53,16 @@ export function CanvasProperties({node,enabled,onPatch,onAction,onClose}:{node:C
   </div>
 }
 
-export function CanvasSelectionBar({anchor,size,node,menu,setMenu,panel,setPanel,enabled,run}:{anchor:Point;size:Size;node:CanvasNode;menu:boolean;setMenu:(v:boolean)=>void;panel:boolean;setPanel:(v:boolean)=>void;enabled:boolean;run:(action:NodeAction)=>void}) {
+export function CanvasSelectionBar({anchor,bottom,size,node,menu,setMenu,panel,setPanel,enabled,run}:{anchor:Point;bottom?:Point;size:Size;node:CanvasNode;menu:boolean;setMenu:(v:boolean)=>void;panel:boolean;setPanel:(v:boolean)=>void;enabled:boolean;run:(action:NodeAction)=>void}) {
   const x=Math.max(8,Math.min(size.width-210,anchor.x-85))
-  const y=Math.max(61,Math.min(size.height-90,anchor.y-50))
+  const y=anchor.y>=140?Math.min(size.height-90,anchor.y-76):Math.max(64,Math.min(size.height-90,(bottom?.y??anchor.y)+28))
   return <div className="canvas-selection-bar canvas-float" style={{left:x,top:y}} data-canvas-interactive>
     {node.kind!=='image'&&<button title="编辑正文" aria-label="编辑正文" disabled={!enabled} onClick={()=>run('edit')}><Edit3/></button>}
     <button aria-label="对象属性" title="对象属性" aria-expanded={panel} onClick={()=>setPanel(!panel)}><Settings2/></button>
     <button aria-label="更多操作" title="更多操作" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Ellipsis/></button>
-    {menu&&<div className="canvas-node-menu canvas-float">
+    {menu&&<div className="canvas-node-menu canvas-float" data-open-up={size.height-y<255}>
 
+      <Action name="从当前项连接" icon={<Link2/>} run={()=>{setMenu(false);run('connect')}} disabled={!enabled}/>
       <Action name="置顶" icon={<ArrowUpToLine/>} run={()=>{setMenu(false);run('front')}} disabled={!enabled}/>
       <Action name="置底" icon={<ArrowDownToLine/>} run={()=>{setMenu(false);run('back')}} disabled={!enabled}/>
       <Action name="复制对象" icon={<Copy/>} run={()=>{setMenu(false);run('copy')}} disabled={!enabled}/>
