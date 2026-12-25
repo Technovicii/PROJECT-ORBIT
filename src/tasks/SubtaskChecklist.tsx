@@ -10,8 +10,8 @@ type Operation = (s:Snapshot) => Promise<Snapshot>
 
 /** Each row owns its serial queue. Only this queue's own committed receipts can
  * supply newer revisions. A conflicting tab aborts the batch instead of rebasing. */
-export function SubtaskChecklist({task,series,open,toggle,busy,onComplete,appendDraft,rememberDraft,markPending}:Snapshot & {
-  open:boolean; toggle:()=>void; busy:boolean; onComplete:()=>void; appendDraft:string; rememberDraft:(draft:string)=>void; markPending:(pending:boolean)=>void
+export function SubtaskChecklist({task,series,open,toggle,busy,onComplete,onOrganize,appendDraft,rememberDraft,markPending}:Snapshot & {
+  open:boolean; toggle:()=>void; busy:boolean; onComplete:()=>void; onOrganize:(trigger:HTMLElement)=>void; appendDraft:string; rememberDraft:(draft:string)=>void; markPending:(pending:boolean)=>void
 }) {
   const {completed,total} = subtaskProgress(task.subtasks)
   const readOnly = task.deletedAt !== null || task.completedAt !== null || task.skippedAt != null ||
@@ -87,6 +87,8 @@ export function SubtaskChecklist({task,series,open,toggle,busy,onComplete,append
         <button type="button" className="task-chip" disabled={working.has('append')} onClick={cancelAppend}>取消</button>
       </div> : <button type="button" ref={addButton} className="task-text-btn subtask-add" disabled={busy}
         onClick={()=>setAdding(true)}><Plus aria-hidden="true"/>追加子任务</button>)}
+      {!readOnly && <button type="button" className="task-text-btn subtask-organize" disabled={busy || working.size > 0}
+        onClick={e=>onOrganize(e.currentTarget)}>整理子任务</button>}
       {working.size > 0 && <small role="status">正在保存子任务…</small>}
       {error && <p className="task-field-error" role="alert">{error}</p>}
     </div>}</div>

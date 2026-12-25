@@ -40,6 +40,8 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   const [seriesQuery, setSeriesQuery] = useState('')
   const [status, setStatus] = useState<'all'|RecurrenceSeries['status']>('all')
   const [opened, setOpened] = useState<Task | null>(null)
+  const [focusSubtasks,setFocusSubtasks] = useState(0)
+  const editorScroll = useRef<{ list: number; main: number } | null>(null)
   const [decision, setDecision] = useState<Decision | null>(null)
   const [createMode, setCreateMode] = useState<CreateMode | null>(null)
   const createOpen = createMode !== null
@@ -100,8 +102,14 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
   function clear() { setQuery(''); setPriority('all'); setKind('all') }
   function clearSeries() { setSeriesQuery(''); setStatus('all') }
   const closeEditor = useCallback((restoreFocus = true) => {
+    const scroll = editorScroll.current
+    editorScroll.current = null
+    setFocusSubtasks(0)
     setOpened(null)
     if (restoreFocus) requestAnimationFrame(() => {
+      const main = list.current?.closest('main')
+      if (scroll && list.current) list.current.scrollTop = scroll.list
+      if (scroll && main) main.scrollTop = scroll.main
       const target = origin.current
       if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true })
       else addButton.current?.focus({ preventScroll: true })
@@ -135,9 +143,11 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
     const stillPresent = trigger.isConnected && trigger.getClientRects().length && !previous.created
     ;(stillPresent ? trigger : addButton.current)?.focus({ preventScroll: true })
   }, [createOpen])
-  function select(t: Task, trigger?: HTMLElement) {
+  function select(t: Task, trigger?: HTMLElement, organize = false) {
     if (lock.current || (currentOpened.current?.id !== t.id && !editorGuard.current())) return
     origin.current = trigger ?? addButton.current
+    editorScroll.current = organize ? { list: list.current?.scrollTop ?? 0, main: list.current?.closest('main')?.scrollTop ?? 0 } : null
+    setFocusSubtasks(n => organize ? n + 1 : 0)
     setActionError('')
     setOpened(t)
   }
@@ -352,7 +362,7 @@ export function TasksPage({ registerLeaveGuard }: { registerLeaveGuard: (guard: 
       </div>
       {opened && <TaskDetails key={opened.id} initial={opened} live={(error || loading) ? opened : tasks.find(t => t.id === opened.id)}
         series={seriesById.get((tasks.find(t => t.id === opened.id) ?? opened).seriesId ?? '')} tasks={tasks} now={now}
-        onManage={manage} onHistory={history} onSkip={(t,s) => void mutate(t,'skip',s)}
+        focusSubtasks={focusSubtasks} onManage={manage} onHistory={history} onSkip={(t,s) => void mutate(t,'skip',s)}
         guardRef={editorGuard} suspendModal={createOpen || !!decision} busy={busy || writingChecklist || !!error || loading} actionError={actionError}
         onClose={requestClose} onSaved={() => { closeEditor(); setActionError(''); setNotice({ text: '任务已保存。' }) }}
         onTrash={trash} />}

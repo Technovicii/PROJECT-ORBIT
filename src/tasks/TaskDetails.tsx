@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { AlignLeft, Repeat2, Trash2, X } from 'lucide-react'
 import { normalizeRecurringTaskDraft, normalizeTaskDraft, type Task, type TaskDraft } from './taskModel'
 import { isTaskConflict, taskErrorMessage, taskService } from './taskService'
-import { SubtaskFields, SubtaskReadOnly } from './SubtaskFields'
+import { SubtaskFields, SubtaskReadOnly, type SubtaskEditor } from './SubtaskFields'
 import { submittedRows } from './subtaskDraft'
 import { previewTemplateChange, sameSubtaskTemplates, subtaskTemplates } from './subtaskModel'
 import { TaskFormFields } from './TaskFields'
@@ -21,6 +21,7 @@ type Props = {
   onManage: (task: Task, series: RecurrenceSeries, action: SeriesAction) => void
   onSkip: (task: Task, series: RecurrenceSeries) => void
   onHistory: (task: Task, series: RecurrenceSeries) => void
+  focusSubtasks: number
   initial: Task
   live: Task | undefined
   guardRef: RefObject<() => boolean>
@@ -46,13 +47,16 @@ function forScope(task: Task, series: RecurrenceSeries | undefined, scope: Scope
     draft: future ? { ...series.template, dueDate: task.scheduledDate ?? series.cursorDate } : toDraft(task) }
 }
 
-export function TaskDetails({ initial, live, tasks, series: liveSeries, now, guardRef, suspendModal = false, busy,
+export function TaskDetails({ initial, focusSubtasks, live, tasks, series: liveSeries, now, guardRef, suspendModal = false, busy,
   actionError, onClose, onSaved, onTrash, onManage, onSkip, onHistory }: Props) {
   // 未编辑时直接呈现订阅的最新记录。首次改动冻结基础版本，用于冲突检测及重试。
   const [edit, setEdit] = useState<Edit | null>(null)
   const { base, series, scope, rule, draft } = edit ?? forScope(live ?? initial, liveSeries, 'this')
   const [confirmRule, setConfirmRule] = useState(false)
   const [impact,setImpact] = useState<ReturnType<typeof previewTemplateChange> | null>(null)
+  const editor = useRef<SubtaskEditor>(null)
+  const [bulkPending, setBulkPending] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
   const [subtaskError,setSubtaskError] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -63,7 +67,7 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   const title = useRef<HTMLInputElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const original = forScope(base, series, scope)
-  const dirty = !equalDraft(draft,original.draft)
+  const dirty = bulkPending || !equalDraft(draft,original.draft)
     || JSON.stringify(rule) !== JSON.stringify(original.rule)
   const stale = conflict || !live || live.revision !== base.revision
     || (!!base.seriesId && (!liveSeries || liveSeries.revision !== series?.revision))
@@ -78,7 +82,7 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   const canReopen = !!series?.undo && series.undo.previousTaskId === base.id && taskService.canReopen(base, series, tasks)
 
   useLayoutEffect(() => {
-    guardRef.current = () => !updating.current && !composing.current && (!dirty || window.confirm('任务有未保存的修改，确定放弃吗？'))
+    guardRef.current = () => !updating.current && !composing.current && !editor.current?.guard() && (!dirty || window.confirm('任务有未保存的修改，确定放弃吗？'))
     return () => { guardRef.current = () => true }
   }, [dirty, guardRef])
 
@@ -107,6 +111,10 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   }, [suspendModal])
 
   useLayoutEffect(() => {
+    if (focusSubtasks) editor.current?.focus()
+  }, [focusSubtasks])
+
+  useLayoutEffect(() => {
     const node = dialog.current
     return () => node?.close()
   }, [])
@@ -115,7 +123,7 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
     function escapePanel(e: KeyboardEvent) {
       if (e.key === 'Escape' && !e.isComposing && !composing.current && !e.defaultPrevented && !document.querySelector('dialog:modal')) {
         e.preventDefault()
-        onClose()
+        if (!editor.current?.dismiss()) onClose()
       }
     }
     document.addEventListener('keydown', escapePanel)
@@ -125,7 +133,7 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   function updateEdit(patch: Partial<Edit>) {
     const next: Edit = { base, series, scope, rule, draft, ...patch }
     // Keep even a newly opened empty input visible; it isn't a meaningful draft for leave guards.
-    const clean = next.scope === 'this' && !next.rule && equalDraft(next.draft,toDraft(next.base)) &&
+    const clean = !bulkPending && next.scope === 'this' && !next.rule && equalDraft(next.draft,toDraft(next.base)) &&
       !next.draft.subtasks?.some(item => !item.title.trim())
     setEdit(clean ? null : next)
     setConfirmRule(false); setImpact(null); setSubtaskError('')
@@ -138,10 +146,10 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
   }
   function reload() {
     if (!live || !guardRef.current()) return
-    setEdit(null); setConfirmRule(false); setConflict(false); setImpact(null); setSubtaskError(''); setError('')
+    setReloadKey(i=>i+1); setEdit(null); setConfirmRule(false); setConflict(false); setImpact(null); setSubtaskError(''); setError('')
   }
   async function save() {
-    if (updating.current || locked || readOnly || !dirty) return
+    if (updating.current || composing.current || locked || readOnly || editor.current?.guard() || !dirty) return
     setError('')
     try {
       const validate = rule || series ? normalizeRecurringTaskDraft : normalizeTaskDraft
@@ -182,7 +190,11 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
     } finally { updating.current = false; setSaving(false) }
   }
   return <dialog className="task-detail" ref={dialog} aria-label="任务详情"
-    onCancel={e => { e.preventDefault(); onClose() }}>
+    onCancel={e => { e.preventDefault(); if (!composing.current && !editor.current?.dismiss()) onClose() }}
+    onKeyDown={e => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 &&
+        !composing.current && editor.current?.dismiss()) { e.preventDefault(); e.stopPropagation() }
+    }}>
     <header><span><AlignLeft aria-hidden="true" />任务详情</span>
       <button className="task-square" aria-label="关闭任务详情" ref={closeButton} onClick={onClose}><X aria-hidden="true" /></button></header>
     <form noValidate onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}}
@@ -224,8 +236,12 @@ export function TaskDetails({ initial, live, tasks, series: liveSeries, now, gua
               '以下是系列默认值。请核对新首日和预览；确认后生效，旧历史不变。'}</small></label>}
           <TaskFormFields draft={draft} change={change} titleRef={title} readOnly={readOnly}
             afterNotes={checklistReadOnly ? <SubtaskReadOnly items={base.subtasks} /> :
-              <SubtaskFields key={scope} rows={draft.subtasks} saved={original.draft.subtasks} current={base.subtasks}
-                canOrder disabled={locked} error={subtaskError} change={subtasks => change({subtasks})}/>}
+              <SubtaskFields key={scope+':'+reloadKey} ref={editor} setPending={pending => {
+                setBulkPending(pending)
+                // A pending paste already owns a revision, even before it changes any rows.
+                if (pending) setEdit(previous => previous ?? { base, series, scope, rule, draft })
+              }} rows={draft.subtasks} saved={original.draft.subtasks} current={base.subtasks}
+                disabled={locked} error={subtaskError} change={subtasks => change({subtasks})}/>}
             afterSchedule={!readOnly && (scope === 'future' || (!series && base.completedAt === null)) ?
               <RecurrenceFields value={rule} onChange={value => updateEdit({ rule: value })} dueDate={draft.dueDate} dueTime={draft.dueTime}
                 onSuggestDate={dueDate => change({ dueDate })} disabled={locked} allowNone={!series} now={now} /> : undefined} />

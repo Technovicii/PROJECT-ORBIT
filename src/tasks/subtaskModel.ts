@@ -19,6 +19,16 @@ function validTimestamp(x: unknown): x is number | null {
   return x === null || (typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 && x <= 8.64e15)
 }
 
+/** Shared rule for persisted rows, drafts and the ID-free bulk preview. */
+export function normalizeSubtaskTitle(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) invalid('子任务标题不能为空。')
+  const title = raw.trim()
+  if (title.length > maxSubtaskTitle && (title.length > maxSubtaskTitle * 2 || Array.from(title).length > maxSubtaskTitle)) {
+    invalid(`每个子任务标题最多 ${maxSubtaskTitle} 个字符。`)
+  }
+  return title
+}
+
 function entry(value: unknown, ids: Set<string>, stored: boolean) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) invalid('子任务数据格式异常。')
   const o = value as Record<string, unknown>
@@ -26,11 +36,7 @@ function entry(value: unknown, ids: Set<string>, stored: boolean) {
     invalid('子任务标识缺失、重复或无效，未修改原数据。')
   }
   ids.add(o.id)
-  if (typeof o.title !== 'string' || !o.title.trim()) invalid('子任务标题不能为空。')
-  const title = o.title.trim()
-  if (title.length > maxSubtaskTitle && (title.length > maxSubtaskTitle * 2 || Array.from(title).length > maxSubtaskTitle)) {
-    invalid(`每个子任务标题最多 ${maxSubtaskTitle} 个字符。`)
-  }
+  const title = normalizeSubtaskTitle(o.title)
   if (stored && o.title !== title) invalid('已保存的子任务标题格式异常，未修改原数据。')
   return { o, id: o.id, title }
 }

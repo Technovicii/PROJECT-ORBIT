@@ -44,3 +44,42 @@
 .task-row:has(.subtask-progress[aria-expanded=true]) { align-items:start }
 .task-row:has(.subtask-progress[aria-expanded=true]) > .task-check-area { align-self:start;min-height:38px }
 @media(min-width:651px){.task-row:has(.subtask-progress[aria-expanded=true]) > .task-row-meta { padding-top:8px }}
+
+/* A multiline editor for one logical title: long text wraps while Enter still adds the next row. */
+.subtask-fields { min-width:0 }
+.subtask-fields .subtask-edit-row { min-width:0 }
+.subtask-fields .subtask-sortable { grid-template-columns:auto auto minmax(0,1fr) auto }
+.task-center .subtask-edit-row .subtask-title-entry {
+  width:100%;min-width:0;margin:0;min-height:36px;max-height:8em;line-height:1.4;
+  resize:none;field-sizing:content;overflow-wrap:anywhere;
+}
+.subtask-fields h3:focus-visible { outline:2px solid var(--accent-text);outline-offset:2px }
+.subtask-batch {
+  display:grid;gap:7px;min-width:0;margin-block:6px;padding:10px;
+  border:1px solid var(--task-line);background:var(--task-soft);border-radius:9px;
+}
+.subtask-batch p,.subtask-batch-resume { margin:0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere }
+.subtask-batch label,.subtask-batch .subtask-batch-count { color:var(--text);font-weight:600 }
+.task-center .subtask-batch textarea { margin:0;width:100%;min-width:0;max-height:min(30dvh,14em);overflow:auto }
+.task-center .subtask-batch .subtask-batch-strip {
+  display:flex;align-items:center;gap:6px;min-height:34px;font-size:13px;font-weight:500;
+}
+.task-center .subtask-batch-strip input { width:16px;height:16px;min-height:0;flex:none;margin:0;padding:0;accent-color:var(--accent-text) }
+.subtask-batch .subtask-batch-preview { list-style:none;margin:0;padding:0 4px;max-height:9em;overflow:auto;overscroll-behavior:contain }
+.subtask-batch-preview li { margin-block:3px;overflow-wrap:anywhere;font-size:13px;line-height:1.45;color:var(--text) }
+.subtask-batch-preview li > span,.subtask-batch-preview small { color:var(--muted);font-size:12px }
+.subtask-batch-preview strong,.subtask-batch .task-field-error { display:block;color:var(--task-alert);font-size:12px }
+.subtask-batch-actions { display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap }
+.subtask-panel .subtask-organize { font-size:12px;margin-inline-start:6px }
+.task-detail .subtask-fields .subtask-edit-row { grid-template-columns:auto minmax(0,1fr);row-gap:0 }
+.task-detail .subtask-fields .subtask-sortable { grid-template-columns:auto auto minmax(0,1fr) }
+.task-detail .subtask-row-actions { grid-column:1/-1;justify-self:end }
+@media(max-width:650px) {
+  .subtask-fields .subtask-edit-row { grid-template-columns:auto minmax(0,1fr);row-gap:0 }
+  .subtask-fields .subtask-sortable { grid-template-columns:auto auto minmax(0,1fr) }
+  .subtask-row-actions { grid-column:1/-1;justify-self:end }
+}
+@media(pointer:coarse) {
+  .subtask-fields .task-square,.subtask-fields .task-text-btn,.subtask-batch-strip,.subtask-organize { min-height:44px }
+  .subtask-fields .task-square { min-width:44px }
+}
