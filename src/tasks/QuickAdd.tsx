@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject }
 import { Check, ListPlus, X } from 'lucide-react'
 import { emptyTaskDraft, normalizeRecurringTaskDraft, normalizeTaskDraft, TaskInputError, type Task, type TaskDraft } from './taskModel'
 import { taskErrorMessage, taskService } from './taskService'
-import { SubtaskFields } from './SubtaskFields'
+import { SubtaskFields, type SubtaskEditor } from './SubtaskFields'
 import { submittedRows } from './subtaskDraft'
 import { TaskFormFields } from './TaskFields'
 
@@ -56,6 +56,8 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
+  const editor = useRef<SubtaskEditor>(null)
+  const [bulkPending, setBulkPending] = useState(false)
   const [continued, setContinued] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useRef<HTMLInputElement>(null)
@@ -69,7 +71,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
   const heading = useId()
   const description = useId()
   const ruleDirty = seriesOnly ? !(rule?.kind === 'daily' && rule.interval === 1 && rule.endDate === null) : rule !== null
-  const dirty = !!submittedRows(draft.subtasks).length || ruleDirty || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
+  const dirty = bulkPending || !!submittedRows(draft.subtasks).length || ruleDirty || (Object.keys(defaults) as (keyof TaskDraft)[]).some(key => draft[key] !== defaults[key])
 
   useLayoutEffect(() => {
     const node = dialog.current
@@ -81,6 +83,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
   // Guard is also used by module navigation; it never writes or discards a draft.
   const mayClose = useCallback(() => {
     if (locked.current || composing.current || confirming) return false
+    if (editor.current?.guard()) return false
     if (!dirty && !incompleteSchedule(dialog.current)) return true
     const active = document.activeElement
     returnTo.current = active instanceof HTMLElement && dialog.current?.contains(active) ? active : title.current
@@ -131,6 +134,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
   // form submit (date/time inputs, IME selection); note fields keep native Enter.
   async function submit(behavior: 'close' | 'continue') {
     if (locked.current || unavailable || confirming || composing.current || (seriesOnly && !rule)) return
+    if (editor.current?.guard()) return
     locked.current = true
     setBusy(true)
     setFailure(null)
@@ -181,7 +185,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
 
   return <dialog ref={dialog} className="task-create" aria-labelledby={heading}
     aria-describedby={confirming ? description : undefined}
-    onCancel={e => { e.preventDefault(); close() }}
+    onCancel={e => { e.preventDefault(); if (!composing.current && (confirming || !editor.current?.dismiss())) close() }}
     onPointerDown={e => { backdropDown.current = e.button === 0 && isBackdrop(e.currentTarget, e.target, e.clientX, e.clientY) }}
     onPointerCancel={() => { backdropDown.current = false }}
     onClick={e => {
@@ -191,6 +195,9 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
     }}
     onKeyDown={e => {
       if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composing.current) return
+      if (e.key === 'Escape' && !confirming && editor.current?.dismiss()) {
+        e.preventDefault(); e.stopPropagation(); return
+      }
       if (e.key === 'Tab') {
         // Native showModal makes the app inert. Wrap the two edges as well so
         // keyboard navigation stays in this window instead of moving to browser chrome.
@@ -220,7 +227,7 @@ export function TaskCreateDialog({ mode, now, leaveGuardRef, unavailable, storag
       <div className="task-create-body">
         <fieldset disabled={busy}>
           <TaskFormFields create titleRef={title} draft={draft} change={change}
-            afterNotes={<><SubtaskFields key={continued} rows={draft.subtasks} change={subtasks => change({subtasks})}
+            afterNotes={<><SubtaskFields key={continued} ref={editor} setPending={setBulkPending} rows={draft.subtasks} change={subtasks => change({subtasks})}
               disabled={busy} error={failure?.field === 'subtasks' ? failure.message : undefined} />
               {seriesOnly && <p className="task-recur-help">截止日期是这个系列的首次日期，可在下方修改。</p>}</>}
             afterSchedule={<RecurrenceFields key={continued} allowNone={!seriesOnly} value={rule} dueDate={draft.dueDate} dueTime={draft.dueTime} now={now}

@@ -1,0 +1,31 @@
+/* Keep touch scrolling, selection and editing native everywhere except the small handle. */
+:is([data-subtask-handle], [data-subtask-preview-grip]) {
+  display: inline-grid; place-items: center; align-self: center;
+  width: 30px; height: 36px; padding: 0; border-radius: 6px;
+  font: inherit; color: var(--muted); background: transparent;
+  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+[data-subtask-handle]:enabled:is(:hover,:focus-visible) { color: var(--accent-text); background: var(--hover); }
+[data-subtask-handle]:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+[data-subtask-handle]:active { cursor: grabbing; }
+[data-subtask-handle]:disabled { cursor: default; }
+@media (pointer:coarse), (max-width:650px) {
+  :is([data-subtask-handle], [data-subtask-preview-grip]) { width: 32px; height: 44px; color: var(--text); }
+}
+[data-subtask-placeholder] {
+  outline: 1px dashed var(--accent-text); outline-offset: -1px; border-radius: 6px;
+  background: var(--task-soft);
+}
+[data-subtask-placeholder] > * { opacity: .18; }
+/* A native modal stays above the document: the non-interactive overlay belongs to its own editor. */
+.subtask-reorder-layer {
+  position: fixed; inset: 0; z-index: 42; overflow: hidden;
+  pointer-events: none; user-select: none;
+}
+[data-subtask-ghost], [data-subtask-insert] { position: absolute; top: 0; left: 0; pointer-events: none; margin: 0; }
+[data-subtask-ghost] {
+  box-sizing: border-box; border-radius: 6px; background: var(--surface); color: var(--text);
+  box-shadow: 0 4px 14px #0003, 0 0 0 1px var(--edge);
+}
+[data-subtask-insert] { height: 2px; border-radius: 2px; background: var(--accent-text); }
+[data-subtask-insert][hidden] { display: none; }

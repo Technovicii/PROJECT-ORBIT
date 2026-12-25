@@ -25,7 +25,7 @@ type Props = {
   hasCompleted: boolean
   selectedId?: string
   busy: boolean
-  onSelect: (task: Task, trigger: HTMLElement) => void
+  onSelect: (task: Task, trigger: HTMLElement, organize?: boolean) => void
   onToggle: (task: Task) => void
   onRestore: (task: Task) => void
   onPurge: (task: Task) => void
@@ -82,7 +82,7 @@ export function TaskList({ groups, tasks, seriesById, view, query, appendDrafts,
             {matchesSubtask(task,query) && <small className="subtask-match">匹配子任务</small>}
             {warning && <p className="task-time-warning">{warning}</p>}
             {!!task.subtasks?.length && <SubtaskChecklist task={task} series={series} open={expanded.has(task.id)}
-              toggle={() => toggle(task.id)} appendDraft={appendDrafts.get(task.id) ?? ''} rememberDraft={text=>rememberDraft(task.id,text)} markPending={pending=>markPending(task.id,pending)} busy={busy} onComplete={()=>onToggle(task)}/>}
+              toggle={() => toggle(task.id)} appendDraft={appendDrafts.get(task.id) ?? ''} rememberDraft={text=>rememberDraft(task.id,text)} markPending={pending=>markPending(task.id,pending)} busy={busy} onComplete={()=>onToggle(task)} onOrganize={el=>onSelect(task,el,true)}/>}
           </div>
           <div className="task-row-meta">
             {task.priority !== 'medium' && <span className={'task-priority task-priority-' + task.priority}>
