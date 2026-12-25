@@ -1,0 +1,82 @@
+.reminders { position: relative; }
+.reminder-bell { position: relative; }
+.reminder-bell[aria-expanded=true] { color: var(--accent-text); background: var(--selected); }
+.reminder-badge {
+  position: absolute; right: 0; top: 0; min-width: 16px; height: 16px;
+  display: grid; place-items: center; padding-inline: 3px; border-radius: 9px;
+  background: var(--accent-text); color: var(--surface); font: 650 10px/1 system-ui,sans-serif;
+}
+.reminder-panel, .reminder-float, .reminder-toast {
+  z-index: 8; border: 1px solid var(--edge); background: var(--surface);
+  color: var(--text); border-radius: var(--compact-radius); box-shadow: var(--panel-shadow);
+  overflow-wrap: anywhere;
+}
+.reminder-panel {
+  position: absolute; right: 0; top: calc(100% + 9px); width: min(384px,calc(100vw - 32px));
+  max-height: calc(100dvh - var(--header-height) - 12px); overflow: auto; overscroll-behavior: contain;
+  padding: 16px; scrollbar-gutter: stable;
+}
+.reminder-float, .reminder-toast {
+  position: fixed; right: var(--gutter); top: calc(var(--header-height) + 12px);
+  width: min(360px,calc(100vw - 24px)); max-height: calc(100dvh - var(--header-height) - 24px);
+  overflow: auto; padding: 16px;
+}
+.reminder-heading { display: flex; align-items: center; gap: 9px; color: var(--accent-text); font-weight: 650; }
+.reminder-heading h2 { color: var(--text); font-size: 18px; line-height: 1.4; }
+.reminder-heading .icon-button { flex: none; margin-inline-start: auto; width: 32px; height: 32px; }
+.reminder-heading .icon-button svg { width: 17px; }
+.reminder-late { color: var(--rose) !important; }
+.reminder-float p, .reminder-panel p { color: var(--muted); margin-block: 4px; font-size: 13px; }
+.reminder-card-title {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 16px; margin-block-start: 8px;
+}
+.reminder-actions, .reminder-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 10px; }
+.reminder-tabs { padding: 3px; border-radius: var(--control-radius); background: var(--input); }
+.reminder-tabs button { flex: 1 1 auto; }
+.reminders :is(.reminder-tabs,.reminder-actions,.reminder-feedback,.reminder-settings) button,
+.reminders .reminder-read-all,.reminder-float>button {
+  padding: 5px 9px; min-height: 32px; border: 1px solid var(--edge); border-radius: 8px;
+  color: var(--accent-text); background: var(--surface); font-size: 13px;
+}
+.reminder-tabs button:not([aria-pressed=true]) { border-color: transparent; background: transparent; color: var(--muted); }
+.reminders .reminder-tabs button[aria-pressed=true],.reminders .reminder-actions button:first-child { background: var(--selected); }
+.reminders button:enabled:hover { color: var(--text); background: var(--hover); }
+.reminders :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.reminder-read-all { display: block; margin: 8px 0 0 auto; }
+.reminder-list { margin: 8px 0; padding: 0; list-style: none; }
+.reminder-list li { padding-block: 12px; border-block-start: 1px solid var(--border); }
+.reminder-list p svg { width: 14px; height: 14px; display: inline-block; vertical-align: text-bottom; margin-right: 5px; }
+.reminder-panel .reminder-empty { padding: 24px 8px; text-align: center; }
+.reminder-settings { border-block-start: 1px solid var(--border); margin-block-start: 10px; padding-block-start: 10px; }
+.reminder-settings summary { cursor: pointer; color: var(--accent-text); }
+.reminder-settings label { display: flex; gap: 6px; align-items: center; margin: 10px 0; }
+.reminder-feedback { margin-block: 7px; color: var(--text); }
+.reminder-feedback button { margin-inline-start: 6px; }
+@media (max-width: 620px) {
+  .reminder-panel,.reminder-float,.reminder-toast {
+    position: fixed; inset: calc(var(--header-height) + 6px) 12px auto;
+    width: auto; max-height: calc(100dvh - var(--header-height) - 18px); padding: 12px;
+  }
+  .reminder-panel { overscroll-behavior: contain; }
+}
+
+.reminder-live {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* A temporary right-aligned shelf keeps the floating card off every page's
+   toolbars. The existing main/scroll container keeps its identity and focus. */
+.workspace:has(> .reminder-tray) { grid-template-rows: var(--header-height) auto minmax(0,1fr); }
+.workspace:has(> .reminder-tray) > main { grid-row: 3; grid-column: 1; }
+.reminder-tray { grid-row: 2; grid-column: 1; display: flex; justify-content: flex-end;
+  padding: 8px var(--gutter) 0; min-width: 0; }
+.reminder-tray > :is(.reminder-float,.reminder-toast) {
+  position: relative; inset: auto; width: min(360px,100%); max-height: min(32dvh,240px);
+  overflow: auto; overscroll-behavior: contain; z-index: auto;
+}
+@media (max-width:620px) {
+  .reminder-tray { padding: 6px 12px 0; }
+  .reminder-tray > :is(.reminder-float,.reminder-toast) { width: 100%; }
+}

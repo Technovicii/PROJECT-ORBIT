@@ -75,7 +75,7 @@ async function insertSeries(settings: Plan, existing?: Task): Promise<Task> {
     ? changed(existing, { ...fields, ...(desired === undefined ? {} : { subtasks: reconcileSubtasks(existing.subtasks, desired) }) }, now)
     : newTask(template, now)
   const checklist = row.subtasks === undefined ? {} : { subtasks: subtaskTemplates(row.subtasks) }
-  const series: RecurrenceSeries = { ...settings, template: { ...fields, ...checklist }, id: newId(), cursorDate: anchorDate, activeTaskId: row.id,
+  const series: RecurrenceSeries = { ...settings, template: { ...fields, ...(row.reminder ? { reminder: row.reminder } : {}), ...checklist }, id: newId(), cursorDate: anchorDate, activeTaskId: row.id,
     projectId: row.projectId, consumedThrough: null, status: 'active', revision: 1, ruleRevision: 1, createdAt: now, updatedAt: now }
   const first = { ...row, ...occurrence(series, anchorDate) }
   await seriesTable.add(series)
@@ -125,7 +125,12 @@ async function updateSeries(task: Task, expected: RecurrenceSeries, input: TaskD
       throw new TaskInputError('subtasks', '请先确认模板更新对本次清单中标题、顺序和移除项的影响。')
     }
     const effective = desired ?? oldTemplate
-    const template = { ...fields, ...(effective === undefined ? {} : { subtasks: effective }) }
+    // An edit to unrelated template fields retains both the series rule and any
+    // current-only override. Explicit null is different from omission.
+    const old = series.template.reminder
+    const retained = fields.reminder === undefined && old && ((fields.dueTime === null) === (old.kind === 'allDay'))
+      ? { reminder: old } : {}
+    const template = { ...fields, ...retained, ...(effective === undefined ? {} : { subtasks: effective }) }
     const updatedSeries = changeSeries(series, { ...settings, template, ruleRevision: bump(series.ruleRevision), cursorDate: settings.anchorDate }, now)
     const updated = changed(row, { ...fields, ...(impact.changed ? { subtasks: impact.items } : {}),
       ...occurrence(updatedSeries, settings.anchorDate) }, now)
