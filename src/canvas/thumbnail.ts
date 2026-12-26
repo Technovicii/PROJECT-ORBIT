@@ -4,6 +4,7 @@ import { treeCurve } from './edgeGeometry'
 import { inspectCanvasImage } from './imageHeader'
 import { loadThumbnailAssetPreview, loadThumbnailScene, readThumbnail, writeThumbnail } from './storage'
 import type { Point } from './viewport'
+import { inkPaths } from './inkGeometry'
 
 import { thumbnailPlan, thumbnailWidth, thumbnailHeight } from './thumbnailPlan'
 const maxPreviewBytes = 2 * 1024 ** 2
@@ -21,7 +22,7 @@ function textInk(fill: string) {
   const [r,g,b] = [0,2,4].map(i => { const x=parseInt(h.slice(i,i+2),16)/255; return x<=.04045?x/12.92:((x+.055)/1.055)**2.4 })
   return .2126*r + .7152*g + .0722*b > .179 ? '#182431' : '#ffffff'
 }
-function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'}>, scale: number) {
+function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'|'stroke'}>, scale: number) {
   const fontSize = node.kind === 'shape' ? 18 : node.fontSize
   if (!node.text || fontSize * scale < 2 || node.width * scale < 5 || node.height * scale < 4) return
   const align = node.kind === 'shape' ? 'center' : node.align
@@ -56,7 +57,27 @@ function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{k
   lines.forEach((s,i) => ctx.fillText(s,x,y+i*lineHeight,maxWidth))
   ctx.restore()
 }
+const inkScratch=new WeakMap<CanvasRenderingContext2D,CanvasRenderingContext2D>()
 function drawNode(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'}>, scale: number) {
+  if(node.kind==='stroke'){
+    const {outline,texture}=inkPaths(node)
+    ctx.save();ctx.translate(node.x,node.y)
+    // Single outline fill: self intersections of one highlighter stroke do
+    // not darken. For pencil texture use a bounded, reusable thumbnail-sized
+    // scratch buffer so opacity is applied to both paths as one SVG group.
+    if(texture&&node.brush.opacity<1){
+      let sc=inkScratch.get(ctx)
+      if(!sc){const c=document.createElement('canvas');c.width=thumbnailWidth;c.height=thumbnailHeight;sc=c.getContext('2d')??undefined;if(sc)inkScratch.set(ctx,sc)}
+      if(sc){
+        sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,thumbnailWidth,thumbnailHeight);sc.setTransform(ctx.getTransform());sc.globalAlpha=1;sc.fillStyle=node.brush.color
+        sc.fill(new Path2D(outline),'nonzero');sc.globalAlpha=.32;sc.fillStyle='#ffffff';sc.fill(new Path2D(texture),'nonzero')
+        ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=node.brush.opacity;ctx.drawImage(sc.canvas,0,0);ctx.restore();return
+      }
+    }
+    ctx.globalAlpha=node.brush.opacity;ctx.fillStyle=node.brush.color;ctx.fill(new Path2D(outline),'nonzero')
+    if(texture){ctx.globalAlpha=node.brush.opacity*.32;ctx.fillStyle='#ffffff';ctx.fill(new Path2D(texture),'nonzero')}
+    ctx.restore();return
+  }
   const { x,y,width:w,height:h }=node
   if (node.kind !== 'text') {
     ctx.beginPath()

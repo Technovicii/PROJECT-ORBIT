@@ -22,13 +22,13 @@ const asMap=(nodes:readonly CanvasNode[]|ReadonlyMap<string,CanvasNode>):Readonl
 const actualPoint=(e:Endpoint,map:ReadonlyMap<string,CanvasNode>):Point|null=>{
   if(e.kind==='point')return {x:e.x,y:e.y}
   const n=map.get(e.nodeId)
-  return !n?null:e.anchor==='auto'?center(n):nodePorts(n)[e.anchor]
+  return !n||n.kind==='stroke'?null:e.anchor==='auto'?center(n):nodePorts(n)[e.anchor]
 }
 
 export function resolveEndpoint(ep:Endpoint,other:Point,map:ReadonlyMap<string,CanvasNode>,scale=1,previous?:Side):ResolvedEndpoint|null{
   if(ep.kind==='point')return {point:{x:ep.x,y:ep.y}}
   const node=map.get(ep.nodeId)
-  if(!node)return null
+  if(!node||node.kind==='stroke')return null
   const ports=nodePorts(node)
   let side:Side
   if(ep.anchor!=='auto')side=ep.anchor
@@ -124,7 +124,7 @@ export type NearestPort={endpoint:Extract<Endpoint,{kind:'node'}>;distancePx:num
 // Coordinates are world units, but ranking/tolerance are always in CSS screen pixels.
 export function nearestPort(nodes:readonly CanvasNode[],p:Point,scale:number,radiusPx:number):NearestPort|null{
   let best:NearestPort|null=null,bestNode:CanvasNode|null=null
-  for(const n of nodes)for(const side of sides){
+  for(const n of nodes)if(n.kind!=='stroke')for(const side of sides){
     const d=dist(nodePorts(n)[side],p)*scale
     if(d>radiusPx)continue
     const higher=bestNode&&(n.z>bestNode.z||n.z===bestNode.z&&n.id.localeCompare(bestNode.id)>0)
@@ -142,12 +142,12 @@ export function snapEndpoint(nodes:readonly CanvasNode[],p:Point,scale:number,to
   if(nearest&&nearest.distancePx<=5)return {endpoint:nearest.endpoint,nodeId:nearest.endpoint.nodeId}
   if(previous?.kind==='node'){
     const n=map.get(previous.nodeId)
-    if(n&&previous.anchor!=='auto'&&dist(nodePorts(n)[previous.anchor],p)<=leave)return {endpoint:previous,nodeId:n.id}
-    if(n&&previous.anchor==='auto'&&nodeHit(n,p,leave))return {endpoint:previous,nodeId:n.id}
+    if(n&&n.kind!=='stroke'&&previous.anchor!=='auto'&&dist(nodePorts(n)[previous.anchor],p)<=leave)return {endpoint:previous,nodeId:n.id}
+    if(n&&n.kind!=='stroke'&&previous.anchor==='auto'&&nodeHit(n,p,leave))return {endpoint:previous,nodeId:n.id}
   }
   if(nearest)return {endpoint:nearest.endpoint,nodeId:nearest.endpoint.nodeId}
   // Body targeting is an automatic side, independent of the specific fixed anchor circles.
-  const top=[...nodes].sort((a,b)=>b.z-a.z||b.id.localeCompare(a.id)).find(n=>nodeHit(n,p,0))
+  const top=[...nodes].sort((a,b)=>b.z-a.z||b.id.localeCompare(a.id)).find(n=>n.kind!=='stroke'&&nodeHit(n,p,0))
   return top?{endpoint:{kind:'node',nodeId:top.id,anchor:'auto'},nodeId:top.id}:{endpoint:{kind:'point',x:Math.max(-maxNodeCoordinate,Math.min(maxNodeCoordinate,p.x)),y:Math.max(-maxNodeCoordinate,Math.min(maxNodeCoordinate,p.y))},nodeId:null}
 }
 export function sameEndpoint(a:Endpoint,b:Endpoint):boolean{

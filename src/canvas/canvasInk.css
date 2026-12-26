@@ -1,0 +1,55 @@
+.canvas-node-stroke{background:transparent;pointer-events:none}
+.canvas-node-stroke .canvas-ink-stroke{position:absolute;inset:0;overflow:visible;pointer-events:none;display:block}
+.canvas-node-stroke:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.canvas-ink-readonly{font-size:12px;color:var(--muted)}
+.canvas-ink-toolbox{position:absolute;z-index:7;top:calc(var(--cs-top) + 55px);right:var(--cs-right);width:min(314px,calc(100% - 18px));max-height:calc(100% - 116px);display:flex;flex-direction:column;overflow:hidden;color:var(--text)}
+.canvas-ink-toolbox[data-ink-side=left]{left:var(--cs-left);right:auto}
+.canvas-ink-toolbox[data-ink-collapsed=true]{width:auto;max-width:calc(100% - 18px)}
+.canvas-ink-toolbox header{display:flex;align-items:center;justify-content:space-between;padding:3px;gap:4px;min-height:42px}
+.canvas-ink-toolbox header button{gap:6px;min-height:38px}
+.canvas-ink-live-color{display:flex;gap:2px;align-items:center;padding:2px;border:1px solid var(--edge);border-radius:6px}
+.canvas-ink-settings{overflow:auto;border-top:1px solid var(--edge);padding:8px;overscroll-behavior:contain;display:grid;gap:9px}
+.canvas-ink-brushes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.canvas-ink-brushes button{display:grid;align-content:center;justify-items:center;gap:2px;padding:4px;min-height:64px;height:auto;border:1px solid var(--edge);border-radius:8px;min-width:0}
+.canvas-ink-brushes button span{display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:12px}
+.canvas-ink-brushes svg:not(.lucide){width:100%;height:29px}
+.canvas-ink-toolbox button[aria-pressed=true]{color:var(--accent-text);border:1px solid var(--accent);background:var(--selected)}
+.canvas-ink-line{display:flex;flex-wrap:wrap;align-items:center;gap:3px;font-size:12px}
+.canvas-ink-line>span{margin-right:auto;color:var(--muted)}
+.canvas-ink-line button{gap:3px;font-size:12px}
+.canvas-ink-dot{display:inline-block;border-radius:50%;border:1px solid var(--edge)}
+.canvas-ink-slider{display:grid;grid-template-columns:86px minmax(48px,1fr) 42px;align-items:center;font-size:12px;gap:4px}
+.canvas-ink-slider input{min-width:0;width:100%;accent-color:var(--accent)}
+.canvas-ink-slider output{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+.canvas-ink-color-row{display:flex;align-items:center;gap:3px;flex-wrap:wrap;font-size:12px}
+.canvas-ink-color-row button.canvas-ink-swatch{height:30px;width:30px;min-width:30px;padding:3px;border:1px solid var(--edge)}
+.canvas-ink-swatch>span{width:100%;height:100%;border-radius:5px;display:block;border:1px solid #7775}
+.canvas-ink-color-row input[type=color]{width:32px;height:30px;cursor:pointer;border:1px solid var(--edge);border-radius:6px;background:var(--surface)}
+.canvas-ink-check{display:flex;align-items:center;justify-content:space-between;font-size:12px;min-height:24px}
+.canvas-ink-check input{accent-color:var(--accent);width:18px;height:18px}
+.canvas-ink-toolbox footer{display:flex;justify-content:space-between;gap:3px;border-top:1px solid var(--edge);padding-top:4px}
+.canvas-ink-toolbox footer button{gap:4px}
+.canvas-ink-contrast,.canvas-ink-settings small{color:var(--muted);font-size:11px}
+.canvas-ink-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;background:transparent}
+.canvas-ink-recognition,.canvas-ink-queue{position:absolute;z-index:7;left:50%;transform:translateX(-50%);bottom:calc(var(--cs-bottom) + 55px);display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:6px;max-width:calc(100% - 16px);color:var(--text)}
+.canvas-ink-recognition button,.canvas-ink-queue button{gap:4px;white-space:nowrap}
+.canvas-ink-toolbox button:focus-visible,.canvas-ink-toolbox input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@container(max-width:560px){
+ .canvas-ink-toolbox:not([data-ink-collapsed=true]){top:auto;bottom:0;left:0;right:0;width:100%;max-height:min(65%,440px);border-radius:14px 14px 0 0}
+ .canvas-ink-toolbox[data-ink-collapsed=true]{top:calc(var(--cs-top) + 55px);max-width:calc(100% - 18px)}
+ .canvas-ink-toolbox button{min-height:44px;min-width:44px}
+ .canvas-ink-color-row button.canvas-ink-swatch{height:44px;width:44px;min-width:44px}
+ .canvas-ink-slider{min-height:42px}
+ .canvas-ink-check{min-height:44px}
+}
+.canvas-v2[data-tool=pen] .canvas-surface:not([data-panning=true]),
+.canvas-v2[data-tool=eraser] .canvas-surface:not([data-panning=true]){cursor:none}
+.canvas-v2[data-tool=pen] .canvas-surface[data-panning=true],
+.canvas-v2[data-tool=eraser] .canvas-surface[data-panning=true]{cursor:grabbing}
+.canvas-v2[data-tool=pen] .canvas-surface [data-canvas-interactive],
+.canvas-v2[data-tool=eraser] .canvas-surface [data-canvas-interactive]{cursor:pointer}
+/* Painting is a tool mode rather than a node interaction. The surface must
+   receive the pointer even over reference images, edge labels and fold
+   buttons, avoiding native dragging/focus or selection of the reference. */
+.canvas-v2:is([data-tool=pen],[data-tool=eraser]) .canvas-surface :is(.canvas-node,.canvas-edge-world,.canvas-edge-controls),
+.canvas-v2:is([data-tool=pen],[data-tool=eraser]) .canvas-surface :is(.canvas-node,.canvas-edge-world,.canvas-edge-controls) *{pointer-events:none!important}

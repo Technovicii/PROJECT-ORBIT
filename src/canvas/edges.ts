@@ -120,7 +120,9 @@ export function validateGraph(nodes: ReadonlyMap<string,CanvasNode>, edges: Iter
   for(const edge of edges){
     checkedEdge(edge,boardId)
     for(const id of edgeNodeIds(edge)) {
-      if(nodes.get(id)?.boardId!==boardId)throw new CanvasError('连线目标已不存在或不属于此画布，未修改原数据。')
+      const target=nodes.get(id)
+      if(target?.kind==='stroke')throw new CanvasError('笔迹不能作为连线锚点，未修改原数据。')
+      if(target?.boardId!==boardId)throw new CanvasError('连线目标已不存在或不属于此画布，未修改原数据。')
     }
     const key=edgeKey(edge)
     if(seen.has(key))throw new CanvasError('已存在相同端点、方向和样式的连线。')

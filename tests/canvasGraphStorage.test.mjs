@@ -62,7 +62,7 @@ test('边单独编辑、节点删除自动删除关联边、单次撤销恢复�
     r.onsuccess=()=>{const db=r.result,tx=db.transaction('edges'),q=tx.objectStore('edges').index('nodeIds').count(id);tx.oncomplete=()=>{ok([db.version,q.result]);db.close()};tx.onabort=()=>no(tx.error)}
     r.onerror=()=>no(r.error)
   }),ids.leaf)
-  assert.deepEqual(indexed,[50,2])
+  assert.deepEqual(indexed,[60,2])
 })
 
 test('同板禁止改挂到其他树、环、同级冲突及错板/重复边；无静默覆盖',async t=>{

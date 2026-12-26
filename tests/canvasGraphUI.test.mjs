@@ -173,6 +173,7 @@ test('同级重排、菜单改挂、禁止跨树及自/后代循环；删除上�
 
 test('普通边事务失败及过期删除确认：同一命令不产生孤儿边；跨页不会覆盖最新树层级',{timeout:130000},async t=>{
   const {page:p,tab}=await profile(t,1440,false);await start(p);await create(p,'关系事务异常')
+  if(await button(p,'关闭操作提示').isVisible())await button(p,'关闭操作提示').click()
   const root=await rootAt(p,-360,-160,'树根')
   const branch=await keyAddMind(p,root.id,'Tab','分支')
   const child=await keyAddMind(p,branch.id,'Tab','后代')

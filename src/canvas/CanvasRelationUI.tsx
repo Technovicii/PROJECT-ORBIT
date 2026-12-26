@@ -37,7 +37,7 @@ export function CanvasTargetPanel({kind,targets,onClose,onConfirm,enabled}:{kind
   return <section className="canvas-property-panel canvas-target-panel canvas-float" data-canvas-interactive aria-label={kind==='move'?'移动导图节点':'从当前项连接'}>
     <header><span>{kind==='move'?'移动到…':'从当前项连接'}</span><button aria-label="取消目标选择" onClick={onClose}><X/></button></header>
     <label className="canvas-property-field"><span>{kind==='move'?'移动目标':'连接目标'}</span><select autoFocus aria-label={kind==='move'?'移动目标':'连接目标'} value={target} onChange={e=>{setTarget(e.target.value);setPlace('child')}}>
-      <option value="">请选择</option>{targets.map(n=><option key={n.id} value={n.id}>{n.kind==='image'?n.alt||'图片':n.text||n.kind} · {n.id.slice(-6)}</option>)}
+      <option value="">请选择</option>{targets.map(n=><option key={n.id} value={n.id}>{n.kind==='image'?n.alt||'图片':n.kind==='stroke'?'笔迹':n.text||n.kind} · {n.id.slice(-6)}</option>)}
     </select></label>
     {kind==='move'&&selected&&<label className="canvas-property-field"><span>放置方式</span><select aria-label="放置方式" value={place} onChange={e=>setPlace(e.target.value as typeof place)}>
       <option value="child">成为子节点</option>{selected.kind==='mind'&&selected.parentId!==null&&<><option value="before">排在此节点前</option><option value="after">排在此节点后</option></>}

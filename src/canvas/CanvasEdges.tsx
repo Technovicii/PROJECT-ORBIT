@@ -91,7 +91,7 @@ export function CanvasEdgeControls(props:ControlsProps){
         onFocus={()=>onSelectEdge?.(edge.id)} style={{left:p.x,top:p.y}}>{edge.label}</span>
     })}
     {active&&Array.from(nodeIds).flatMap(id=>{
-      const n=map.get(id);if(!n)return []
+      const n=map.get(id);if(!n||n.kind==='stroke')return []
       const ports=nodePorts(n)
       return sides.map(side=>{
         const p=screen(ports[side])
@@ -106,7 +106,7 @@ export function CanvasEdgeControls(props:ControlsProps){
       })
     })}
     {preview?.snapNodeId&&(()=>{
-      const n=map.get(preview.snapNodeId);if(!n)return null
+      const n=map.get(preview.snapNodeId);if(!n||n.kind==='stroke')return null
       const p=screen({x:n.x,y:n.y});return p?<span className="canvas-edge-snap-target" data-canvas-snap-target={n.id} style={{left:p.x,top:p.y,width:n.width*view.scale,height:n.height*view.scale}}/>:null
     })()}
     {tool==='select'&&selectedId&&selectedGeometry&&(['from','to'] as const).map(side=>{

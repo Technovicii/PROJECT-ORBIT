@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlignEndHorizontal, AlignEndVertical, AlignCenterHorizontal, AlignCenterVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Crosshair, Ellipsis, Eye, EyeOff, Folder, Group, Image, Layers, Link2, LockKeyhole, Network, PanelRightClose, Shapes, StickyNote, Trash2, Type, Ungroup, UnlockKeyhole, X } from 'lucide-react'
+import { AlignEndHorizontal, AlignEndVertical, AlignCenterHorizontal, AlignCenterVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Crosshair, Ellipsis, Eye, EyeOff, Folder, Group, Image, Layers, Link2, LockKeyhole, Network, PanelRightClose, PenLine, Shapes, StickyNote, Trash2, Type, Ungroup, UnlockKeyhole, X } from 'lucide-react'
 import type { CanvasNode } from './nodes'
 import { orderNodes } from './nodes'
 import type { CanvasEdge } from './edges'
@@ -16,7 +16,7 @@ const groupKey=(id:string)=>('group:'+id) as SelectionKey
 function rowIcon(item:Item):ReactNode{
   if('name' in item)return <Folder/>
   if('from' in item)return <Link2/>
-  switch(item.kind){case 'image':return <Image/>;case 'text':return <Type/>;case 'note':return <StickyNote/>;case 'mind':return <Network/>;default:return <Shapes/>}
+  switch(item.kind){case 'stroke':return <PenLine/>;case 'image':return <Image/>;case 'text':return <Type/>;case 'note':return <StickyNote/>;case 'mind':return <Network/>;default:return <Shapes/>}
 }
 interface LayerProps{
  nodes:readonly CanvasNode[];edges:readonly CanvasEdge[];groups:readonly CanvasGroup[];selected:readonly SelectionKey[];locked:boolean;
