@@ -36,7 +36,8 @@ export function createViewQueue<T>(
     if (!item || disposed) return Promise.resolve(undefined)
     unschedule()
     notify('saving')
-    active = Promise.resolve().then(() => write(item.view, item.interaction)).then(didWrite => {
+    active = Promise.resolve().then(() => disposed ? false : write(item.view, item.interaction)).then(didWrite => {
+      if (disposed) return item // Never acknowledge an abandoned or unverified old-session write.
       if (pending === item) {
         pending = undefined
         notify('saved', didWrite ? undefined : '其他页面的较新视角已保留。')

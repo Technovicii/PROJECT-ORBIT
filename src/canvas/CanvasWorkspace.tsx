@@ -3,7 +3,7 @@ import { ArrowLeft, Check, CircleHelp, Crosshair, Hand, Minus, Plus, RotateCw, X
 import { useCanvasGuard } from './useCanvasGuard'
 import type { RegisterLeaveGuard } from '../navigation'
 import { uniqueKey, type Board, type CanvasView } from './model'
-import { canvasErrorMessage, loadAsset } from './storage'
+import { canvasErrorMessage, loadAsset, subscribeBoard } from './storage'
 import { createViewSaver } from './viewSaver'
 import { useCanvasViewport } from './useCanvasViewport'
 import { worldTransform, worldToScreen, visibleBounds, type Point } from './viewport'
@@ -22,6 +22,8 @@ import { MindControls, EdgeControls, CanvasTargetPanel, MindDeleteDialog, type M
 import type { NodeGesture } from './elementInteraction'
 import { hitNode, moveBox, visibleNodes, type CanvasTool } from './nodeGeometry'
 import { useCanvasImports } from './useCanvasImports'
+import { CanvasSessionRecovery, type Recovery } from './CanvasSessionRecovery'
+import { loadTextDraft, type TextDraft } from './textDraft'
 import { imageSizeForView, localImageFiles } from './imageAssets'
 
 export interface CanvasSession { board: Board; view: CanvasView; viewReset: boolean }
@@ -43,14 +45,30 @@ const toolItems: {tool:CanvasTool;label:string;icon:ReactNode}[]=[
   {tool:'rectangle',label:'形状工具',icon:<Shapes/>},{tool:'image',label:'图片工具',icon:<ImageIcon/>},
   {tool:'line',label:'连线工具',icon:<Link2/>},{tool:'mind',label:'思维导图工具',icon:<Network/>},
 ]
-export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuard }: {
+interface WorkspaceProps {
   session: CanvasSession; editOnOpen: boolean; onExit: () => void; registerLeaveGuard: RegisterLeaveGuard
+}
+export function CanvasWorkspace(props: WorkspaceProps) {
+  const [recovery, setRecovery] = useState<Recovery | null>(null)
+  // Unmount the original editing surface on invalidation. This detaches input
+  // handlers, releases all image URLs and drops undo/redo without losing a draft.
+  return recovery ? <CanvasSessionRecovery recovery={recovery} boardId={props.session.board.id}
+    title={props.session.board.title} onExit={props.onExit} registerLeaveGuard={props.registerLeaveGuard}/> :
+    <CanvasOpenEditor {...props} onInvalid={setRecovery}/>
+}
+function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onInvalid }: WorkspaceProps & {
+  onInvalid: (recovery: Recovery) => void
 }) {
   const [board, setBoard] = useState(session.board)
-  const scene=useCanvasScene(session.board)
+  const retired=useRef(false)
+  const onExpired=useLive((reason:string, draft?:TextDraft)=>freeze(reason,draft))
+  const scene=useCanvasScene(session.board,onExpired)
   const currentBoard=scene.state?.board??board
   const [notice, setNotice] = useState(session.viewReset ? '此画布的视角记录异常，已临时显示原点。移动视角可重新保存，画布本身未被删除。' : '')
-  const name = useCanvasName(b=>{setBoard(b);scene.adoptBoard(b)}, copy => {setNotice('已另存为新画布「' + copy.title + '」。原画布未被覆盖，可返回列表打开。');scene.reload()}, editOnOpen ? session.board : null, b=>{setBoard(b);scene.reload()})
+  const name = useCanvasName(b=>{setBoard(b);scene.adoptBoard(b)}, copy => {setNotice('已另存为新画布「' + copy.title + '」。原画布未被覆盖，可返回列表打开。');scene.reload()}, editOnOpen ? session.board : null, b=>{
+    if(b.lifecycle!==session.board.lifecycle){onExpired('已经恢复，旧编辑会话已失效');return}
+    setBoard(b);scene.reload()
+  })
   const [helpOpen, setHelpOpen] = useState(firstHint)
   const hintVisible = useRef(helpOpen)
   const showHelp = (value: boolean) => {
@@ -88,7 +106,7 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
       if (!mounted) return
       setSave(status); setSaveError(status === 'failed' ? canvasErrorMessage(e) : '')
       if (status === 'saved' && typeof e === 'string') setNotice(e)
-    })
+    }, session.board.lifecycle)
     saver.current = current
     function background() { if (current.dirty()) void current.flush() }
     function hidden() { if (document.visibilityState === 'hidden') background() }
@@ -97,21 +115,22 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
       mounted = false; current.dispose(); saver.current = null
       window.removeEventListener('pagehide', background); document.removeEventListener('visibilitychange', hidden)
     }
-  }, [session.board.id])
+  }, [session.board.id, session.board.lifecycle])
   const changed = useCallback((view: CanvasView) => {
     saver.current?.update(view)
     if (hintVisible.current) { hintVisible.current = false; setHelpOpen(false); markHintSeen() }
   }, [])
   const commit = useCallback(() => { if (saver.current?.dirty()) void saver.current.flush() }, [])
   const imports=useCanvasImports(async(image,anchor,file)=>{
+    if(retired.current)return false
     const size=imageSizeForView(image.width,image.height,importViewport.current.size,importViewport.current.view.scale)
     const asset:CanvasAsset={id:uniqueKey(),boardId:board.id,...image}
     const node={...createNode('image',board.id,{x:anchor.x-size.width/2,y:anchor.y-size.height/2,...size},topZ()),assetId:asset.id,alt:file.name.slice(0,200)} as CanvasNode
     scene.setSelectedEdge(null);scene.setSelected(node.id)
-    return scene.execute({changes:[{before:null,after:node}],assets:[asset]})
+    return scene.execute({changes:[{before:null,after:node}],assets:[asset],sourceFile:file})
   })
   function topZ(){return Math.max(0,...scene.nodes.map(n=>n.z))+1}
-  function locked(){return scene.locked()||!!scene.edit||!!edgeEdit||!!deletePrompt||name.blocked()||!!name.editing||imports.locked()||actionLock.current}
+  function locked(){return retired.current||scene.locked()||!!scene.edit||!!edgeEdit||!!deletePrompt||name.blocked()||!!name.editing||imports.locked()||actionLock.current}
   function select(id:string|null){if(scene.edit||edgeEdit||deletePrompt)return;scene.setSelected(id);scene.setSelectedEdge(null);if(id!==scene.selected){setProperties(false);setMenu(false);setTargetMode(null)}}
   function selectEdge(id:string|null){if(scene.edit||edgeEdit||deletePrompt)return;scene.setSelected(null);scene.setSelectedEdge(id);setProperties(false);setMenu(false);setTargetMode(null)}
   function selectedEdge(){return inputEdges.find(e=>e.id===scene.selectedEdge)}
@@ -283,7 +302,7 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
     }
     if(action==='ratio'&&node.kind==='image'){
       actionLock.current=true;setRatioBusy(true)
-      try{const asset=await loadAsset(node.assetId,node.boardId);actionLock.current=false; if(asset){const scale=Math.min(node.width/asset.width,100000/Math.max(asset.width,asset.height));patch({...node,width:asset.width*scale,height:asset.height*scale})}}
+      try{const asset=await loadAsset(node.assetId,node.boardId,session.board.lifecycle);actionLock.current=false; if(!retired.current){const scale=Math.min(node.width/asset.width,100000/Math.max(asset.width,asset.height));patch({...node,width:asset.width*scale,height:asset.height*scale})}}
       catch(e){setNotice(canvasErrorMessage(e))}
       finally{actionLock.current=false;setRatioBusy(false)}
     }
@@ -399,6 +418,66 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
     // Only reattach when entering a different editor; typing must not pan the board.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[editId])
+  function freeze(reason:string, foreign?:TextDraft) {
+    if(retired.current)return
+    retired.current=true
+    const dirtyView=!!saver.current?.dirty()
+    saver.current?.dispose();saver.current=null
+    const {edit,pending,unfinished}=scene.interrupt()
+    const files=imports.interrupt().filter((file,i,all)=>all.indexOf(file)===i)
+      .map(file=>({name:file.name||'待导入图片',blob:file as Blob}))
+    const recovery:Recovery={reason,fields:[],files}
+    const field=(label:string,value:string)=>recovery.fields.push({label,value})
+    // The observer may invalidate the session before the initial scene load
+    // has had time to rehydrate this tab's persisted text.
+    let draft=foreign
+    if(!edit&&!draft){
+      try { draft=loadTextDraft(session.board.id)??undefined }
+      catch { field('草稿读取提示','无法访问本标签页的正文草稿；不要清除站点数据。') }
+    }
+    // A browser IME may display a composition before React has received an
+    // input event. Keep the text actually visible when the editor is interrupted.
+    const root=viewport.surfaceRef.current?.closest('.canvas-editor')
+    const visibleText=root?.querySelector<HTMLTextAreaElement>('.canvas-object-editor')?.value
+    if(edit||draft)field('未提交的正文',visibleText??(edit??draft)!.text)
+    const visibleName=root?.querySelector<HTMLInputElement>('.canvas-name-form input')?.value
+    if(name.dirty||(name.editing&&visibleName!==undefined&&visibleName!==name.editing.title))
+      field('未提交的画布名称',visibleName??name.draft)
+    if(edgeEdit)field('未提交的连线标签',root?.querySelector<HTMLTextAreaElement>('.canvas-edge-label-edit textarea')?.value??edgeEdit.text)
+    // Uncontrolled property inputs have their own draft until blur.
+    const properties=root?.querySelector('.canvas-property-panel')
+    properties?.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input:not([type=checkbox]),textarea').forEach(input=>{
+      if(input.value!==input.defaultValue)field('未提交的'+(input.getAttribute('aria-label')??'对象属性'),input.value)
+    })
+    if(pending){
+      field('未确认的对象或连线变更',JSON.stringify({changes:pending.changes,edgeChanges:pending.edgeChanges},null,2))
+      for(const asset of pending.assets??[]){
+        const node=pending.changes.find(c=>c.after?.kind==='image'&&c.after.assetId===asset.id)?.after
+        const name=node?.kind==='image'&&node.alt?node.alt:'待导入图片'
+        const blob=pending.sourceFile??asset.blob
+        if(!files.some(f=>f.blob===blob))files.push({name:pending.sourceFile?.name||name,blob})
+      }
+    }else if(unfinished)field('操作状态','有一项操作尚未收到保存确认。请在重新打开画布后核对。')
+    const gesture=viewport.getGesture()
+    if(gesture)field('未确认的拖动',JSON.stringify(gesture,null,2))
+    if(dirtyView)field('未保存的视角',JSON.stringify(viewport.getView()))
+    try { if(sessionStorage.getItem('orbit.canvas.lastBoard')===session.board.id){sessionStorage.removeItem('orbit.canvas.lastBoard');sessionStorage.removeItem('orbit.canvas.lastBoardGeneration')} }
+    catch { /* Reopening still validates the stored ID and generation. */ }
+    onInvalid(recovery)
+  }
+  const [watchAttempt,retryWatch]=useState(0)
+  const [watchError,setWatchError]=useState('')
+  useLayoutEffect(()=>{
+    let live=true
+    const stop=subscribeBoard(session.board.id,latest=>{
+      if(!live||retired.current)return
+      if(!latest)onExpired('已永久删除或不再存在')
+      else if(latest.deletedAt!==undefined)onExpired('已在其他页面移入回收站')
+      else if(latest.lifecycle!==session.board.lifecycle)onExpired('已被移除后恢复，请从列表重新打开')
+      else setWatchError('')
+    },e=>{if(live&&!retired.current)setWatchError(canvasErrorMessage(e))})
+    return ()=>{live=false;stop()}
+  },[session.board.id,session.board.lifecycle,onExpired,watchAttempt])
   function canLeave() {
     if (name.blocked()) { setNotice('名称尚未保存。请先确认、取消或处理名称冲突，再离开画布。'); return false }
     if(edgeEdit){setNotice('连线标签仍未提交，请完成或取消。');return false}
@@ -454,7 +533,7 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
       onPaste={e=>{if(editable(e.target))return;const files=localImageFiles(e.clipboardData);if(files.length){e.preventDefault();filesAt(files,center())}}}>
       <div className="canvas-world" style={{ transform: worldTransform(viewport.view, viewport.size) }}>
         <CanvasEdges nodes={previewNodes} edges={inputEdges} view={viewport.view} size={viewport.size} preview={viewport.edgePreview} selectedId={scene.selectedEdge} treeLines={treeLines}/>
-        {visible.map((node,index)=><CanvasElement key={node.id} node={node} layer={index} selected={node.id===scene.selected} scale={node.kind==='image'?viewport.view.scale:1} edit={scene.edit?.node.id===node.id?scene.edit:null}
+        {visible.map((node,index)=><CanvasElement key={node.id} node={node} lifecycle={session.board.lifecycle} layer={index} selected={node.id===scene.selected} scale={node.kind==='image'?viewport.view.scale:1} edit={scene.edit?.node.id===node.id?scene.edit:null}
           onSelect={selectLive} onEdit={editLive} onTextChange={textLive} onTextCommit={commitLive} onTextCancel={cancelLive} disabled={!!scene.state?.busy||!!scene.state?.error} pendingAsset={node.kind==='image'?scene.pendingAssets?.find(a=>a.id===node.assetId):undefined} hiddenCount={hiddenCounts.get(node.id)} onFold={foldLive} dropTarget={(preview?.type==='move'&&preview.targetId===node.id)||viewport.edgePreview?.snapNodeId===node.id} dropPlacement={preview?.type==='move'&&preview.targetId===node.id?preview.placement:undefined}/>)}
         {preview?.type==='create'&&<div className="canvas-create-preview" style={{left:preview.box.x,top:preview.box.y,width:preview.box.width,height:preview.box.height,borderWidth:1/viewport.view.scale}}/>}
       </div>
@@ -478,6 +557,7 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
         <Tool label="撤销" disabled={!scene.state?.canUndo||uiLocked} action={()=>void scene.undo()}><Undo2/></Tool>
         <Tool label="重做" disabled={!scene.state?.canRedo||uiLocked} action={()=>void scene.redo()}><Redo2/></Tool>
       </div></div>
+      {watchError&&<div className="canvas-message canvas-float" role="alert">无法同步画布状态：{watchError} <button onClick={()=>retryWatch(n=>n+1)}>重试同步</button></div>}
       {scene.readError&&<div className="canvas-message canvas-float" role="alert">{scene.readError}<button onClick={scene.reload}>重试读取画布</button></div>}
       {!!scene.state?.error&&<div className="canvas-message canvas-float canvas-command-error" role="alert">
         {canvasErrorMessage(scene.state.error)}。未确认的操作仍保留。<button onClick={scene.discard}>撤销失败的操作</button>

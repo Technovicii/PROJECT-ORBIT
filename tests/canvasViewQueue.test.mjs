@@ -59,3 +59,14 @@ test('失败保留快照，重试沿用首次交互时间；外页较新位置�
   assert.match(statuses.at(-1)[1], /较新/); assert.equal(q.dirty(), false)
   q.dispose()
 })
+
+test('生命周期结束在 flush 排队与写事务启动之间：旧回调不再发起写入', async () => {
+  const writes=[], statuses=[]
+  const queue=createViewQueue(()=>1, async v=>{writes.push(v);return true}, s=>statuses.push(s))
+  queue.update(view(9))
+  const flush=queue.flush()
+  queue.dispose()
+  assert.equal(await flush, false)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(statuses, ['saving'])
+})
