@@ -5,7 +5,7 @@ import {test} from 'node:test'
 import {button,surface,idleFrame,pose} from './canvasBrowserHelpers.mjs'
 import {quotaFault} from './canvasElementHelpers.mjs'
 import {dbRows} from './canvasV4UiHelpers.mjs'
-import {inkPage,inkTool,hideSettings,screenPoints,device,draw,nstrokes,strokes,points} from './canvasInkUiHelpers.mjs'
+import {inkPage,inkTool,hideSettings,screenPoints,draw,nstrokes,strokes,points} from './canvasInkUiHelpers.mjs'
 
 async function stallWriter(p){
   await p.evaluate(async()=>{
@@ -41,28 +41,44 @@ test('写入延迟和配额错误之后：连续三笔按落笔顺序重试，�
 test('笔画途中 Esc / 失焦 / 捕获丢失均取消；空格临时平移不画线；下一笔正常',{timeout:120000},async t=>{
   const {page:p}=await inkPage(t);await inkTool(p);await hideSettings(p)
   const sample=await screenPoints(p,[[-120,20],[0,44],[110,30]])
-  await surface(p).evaluate(el=>el.addEventListener('pointerdown',e=>{window.capturedInkPointer=e.pointerId},{capture:true}))
-  const pen=await device(p,'mouse')
+  await surface(p).evaluate(el=>{
+    el.addEventListener('pointerdown',e=>{window.capturedInkPointer=e.pointerId;window.captureLost=false},{capture:true})
+    el.addEventListener('lostpointercapture',e=>{if(e.pointerId===window.capturedInkPointer)window.captureLost=true},{capture:true})
+  })
+  // Position the real mouse before pressing. Unlike raw CDP mouse packets,
+  // this exercises platform capture/loss and uses one mouse device throughout.
+  const down=async a=>{await p.mouse.move(a.x,a.y);await p.mouse.down()}
+  const move=a=>p.mouse.move(a.x,a.y)
+  const up=()=>p.mouse.up()
   try{
     for(const event of ['Escape','blur','lostpointercapture']){
-      await pen.down(sample[0]);await pen.move(sample[1])
+      await down(sample[0]);await move(sample[1])
       if(event==='Escape')await p.keyboard.press('Escape')
       else if(event==='blur')await p.evaluate(()=>window.dispatchEvent(new Event('blur')))
-      else await surface(p).evaluate(el=>{
-        // Synthetic CDP mouse events need not generate real platform capture
-        // transitions. Explicitly replay the browser notification for THIS live ID.
-        el.dispatchEvent(new PointerEvent('lostpointercapture',{pointerId:window.capturedInkPointer,pointerType:'mouse',bubbles:true}))
-      })
-      await pen.move(sample[2]);await pen.up(sample[2])
+      else assert.equal(await surface(p).evaluate(el=>{
+        const id=window.capturedInkPointer
+        if(!el.hasPointerCapture(id))return false
+        el.releasePointerCapture(id)
+        return true
+      }),true,'real mouse capture exists before interruption')
+      await move(sample[2])
+      if(event==='lostpointercapture')assert.equal(await p.evaluate(()=>window.captureLost),true,'Chromium delivered genuine capture loss before pointerup')
+      await up();await idleFrame(p)
       assert.equal(strokes(await dbRows(p)).length,0,'cancelled '+event)
     }
     await surface(p).focus();const before=await pose(p);await p.keyboard.down('Space')
-    try{await pen.down(sample[0]);await pen.move(sample[2]);await pen.up(sample[2])}
+    try{await down(sample[0]);await move(sample[2]);await up()}
     finally{await p.keyboard.up('Space')}
-    await idleFrame(p)
+    // Rendering is frame scheduled; wait for the unchanged motion threshold,
+    // without tolerating a missed drag or checking only an intermediate frame.
+    await p.waitForFunction(cx=>{
+      const s=document.querySelector('.canvas-surface')
+      const m=new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.canvas-world')).transform)
+      return Math.abs((s.getBoundingClientRect().width/2-m.e)/m.a-cx)>100
+    },before.cx,{timeout:5000})
     const moved=await pose(p);assert.ok(Math.abs(moved.cx-before.cx)>100)
     assert.equal(strokes(await dbRows(p)).length,0)
     await draw(p,[[0,65],[20,58],[50,67]],{kind:'mouse'})
     assert.equal(strokes(await nstrokes(p,1)).length,1)
-  }finally{await pen.dispose()}
+  }finally{await p.mouse.up()}
 })
