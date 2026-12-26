@@ -236,3 +236,10 @@ Canvas 通过现有应用壳按需加载；世界层共用一个局部 CSS 仿�
 - QR 编码固定 qrcode@1.5.4（MIT），本地解码 jsqr@1.4.0（Apache-2.0）。编码矩阵输出安全 SVG/PNG；二维码图片与摄像头不上传，解码 Worker 随离开释放，输出只按用户显式动作复制/打开。许可证见 `public/licenses/laboratory-qr/`，包体及具体限制见验收。
 - 数学递归受限解析和白名单函数，转换使用各量纲基准及温度偏移；文本处理使用 UTF-8、有界计算与 Worker 对比，JSON 不使用任意脚本执行。支持参数或输入变化时失效旧结果。
 - 使用现有 registerLeaveGuard，避免通知跳转绕过草稿保护。不新增 IndexedDB、不改变 Tasks、Canvas、Library 数据或归档。资源就绪后离线可用，不提供全站离线刷新/安装承诺。详见 [验收](LABORATORY_V1_VALIDATION.md)。
+
+## Bookmarks V1：本地收藏与迁移（Issue #54）
+
+- 独立 `orbit.bookmarks`（Dexie v1/native10），bookmarks、folders、tags、imageBlobs、settings 五表；规范 URL 唯一索引、标签 multiEntry、内容 revision 及事务代际用于并发防损；跨页 liveQuery 同步。元数据快照独立于图像 Blob，分页减轻渲染和图像解码压力。
+- 所有链接使用 HTTP/HTTPS URL 解析，明确主机，拒绝内嵌凭据及危险协议；保留路径、参数及片段差异。目录防环、软删除/恢复及专属图像清理使用事务。书签仅记录本应用明确打开动作的可选访问时间，不读取浏览器历史。
+- 安全离线解析 Netscape HTML/版本化 JSON，预览、容量与重复检查、代际复核及原子写入；不挂载原 HTML，不加载 ICON 或远程资源。导出默认排除回收、访问和检查信息。
+- 用户主动检查及获准取图才允许站点网络访问，限制并发、超时、无凭据与来源页、手动重定向，不尝试绕过 CORS。浏览器不能可靠判断公网 DNS 最终地址，网络状态只作提示。Canvas、Library、Tasks 及其协议保持不变。详见 [验收](BOOKMARKS_V1_VALIDATION.md)。
