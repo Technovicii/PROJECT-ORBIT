@@ -31,7 +31,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const element = elementController(host.elements, host.gesture)
   const edge = edgeController(host.elements,host.edgeGesture)
   const selection = selectionController(surface,()=>host.elements()?.selection,host.view,host.change,v=>host.gesture(v,null))
-  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' | 'edge' | 'selectedEdge' | 'selection' | 'ink' | 'precision' = 'pan'
+  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' | 'edge' | 'selectedEdge' | 'selection' | 'ink' | 'precision' | 'paint' = 'pan'
+  let paintDown:{p:Point;edgeId?:string;dragged:boolean}|null=null
   let inkBasis:{rect:DOMRect;view:CanvasView}|null=null
   // Draw/edit previews see only the latest sample of an animation frame. The
   // release sample is evaluated synchronously before a single history write.
@@ -49,7 +50,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const fromControl = (e: Event) => e.target instanceof Element && !!e.target.closest(controls)
   const fromHandle = (e: Event) => e.target instanceof Element && !!e.target.closest('[data-canvas-resize]')
   function cancelElement() {
-    cancelPrecisionFrame()
+    cancelPrecisionFrame();paintDown=null
     if(mode==='precision'){host.elements()?.precision?.cancel();host.gesture(false,null)}
     if(mode==='ink'){inkBasis=null;host.elements()?.ink?.cancel();host.gesture(false,null)}
     if(selection.active()){lastObjectDrag=performance.now();selection.cancel()}
@@ -90,7 +91,10 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (!points.size) {
       cancelPrecisionFrame();const forceHand=e.button===1 || space
       const w=screenToWorld(pos,host.view(),rect)
-      if(!forceHand&&w&&a?.precision?.start(e,w,host.view().scale)){mode='precision';host.gesture(true,null)}
+      if(!forceHand&&!e.shiftKey&&a?.paint?.active()){
+        const target=e.target instanceof Element?e.target.closest<HTMLElement>('[data-canvas-edge-hit-id],[data-canvas-edge-id]'):null
+        paintDown={p:pos,edgeId:target?.dataset.canvasEdgeHitId??target?.dataset.canvasEdgeId,dragged:false};mode='paint'
+      }else if(!forceHand&&w&&a?.precision?.start(e,w,host.view().scale)){mode='precision';host.gesture(true,null)}
       else if(writing){
         const point=inkPoint(e,host.view(),rect)
         if(forceHand||e.pointerType==='touch'&&!a!.ink!.finger()){mode='pan';a!.ink!.hover(null)}
@@ -118,7 +122,10 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       if (e.type==='pointermove'&&!modal()&&!fromControl(e)){
         const rect=getRect(),pos=localPoint(client(e),rect)
         const a=host.elements(), t=a?.getTool()
-        if(t==='geometry'&&a?.precision&&pos){const w=screenToWorld(pos,host.view(),rect);if(w){const scale=host.view().scale;animatePrecision(()=>host.elements()?.precision?.hover(e,w,scale))}}else if((t==='pen'||t==='eraser')&&a?.ink){
+        if(a?.paint?.active()&&pos){
+          const el=e.target instanceof Element?e.target:null,ni=el?.closest<HTMLElement>('[data-canvas-node-id]')?.dataset.canvasNodeId,ei=el?.closest<HTMLElement>('[data-canvas-edge-hit-id],[data-canvas-edge-id]')?.dataset
+          animatePrecision(()=>host.elements()?.paint?.hover?.(pos,ni,ei?.canvasEdgeHitId??ei?.canvasEdgeId))
+        }else if(t==='geometry'&&a?.precision&&pos){const w=screenToWorld(pos,host.view(),rect);if(w){const scale=host.view().scale;animatePrecision(()=>host.elements()?.precision?.hover(e,w,scale))}}else if((t==='pen'||t==='eraser')&&a?.ink){
           if(!points.size&&e.pointerType!=='touch')a.ink.hover(pos?screenToWorld(pos,host.view(),rect):null)
         }else if(pos&&usableSize(rect))edge.move(e,pos,host.view(),rect)
       }
@@ -129,6 +136,17 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     // handlers below retire the tracked ID and ignore every later move/up.
     if (modal() || activeType !== 'touch' && !(e.buttons & mouseMask) && e.type === 'pointermove') { reset(); return }
     const next = client(e)
+    if(mode==='paint'){
+      const rect=getRect(),pos=localPoint(next,rect);points.set(e.pointerId,next)
+      if(!paintDown||!pos)return
+      paintDown.dragged ||= Math.hypot(pos.x-paintDown.p.x,pos.y-paintDown.p.y)>(activeType==='touch'?8:5)
+      if(e.type==='pointerup'){
+        const w=screenToWorld(pos,host.view(),rect),brush=host.elements()?.paint
+        if(w&&!paintDown.dragged&&brush?.active())brush.apply(w,host.view().scale,activeType==='touch',paintDown.edgeId)
+        paintDown=null;lastObjectDrag=performance.now()
+      }
+      return
+    }
     if(mode==='ink'){
       const rect=getRect(),basis=inkBasis,view=host.view()
       // A sidebar transition/zoom can move the coordinate frame mid-stroke.
@@ -175,7 +193,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     }
   }
   surface.addEventListener('pointermove', motion, opts)
-  surface.addEventListener('pointerleave',()=>{edge.leave();if(!points.size)host.elements()?.ink?.hover(null)},opts)
+  surface.addEventListener('pointerleave',()=>{if(!points.size)cancelPrecisionFrame();host.elements()?.paint?.hover?.(null);edge.leave();if(!points.size)host.elements()?.ink?.hover(null)},opts)
   surface.addEventListener('pointerup', e => { motion(e); finishPointer(e.pointerId) }, opts)
   function interrupted(e: PointerEvent) {
     if (!points.has(e.pointerId)) return
@@ -186,7 +204,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   surface.addEventListener('auxclick', e => { if (e.button === 1 && !fromControl(e)) e.preventDefault() }, opts)
   surface.addEventListener('dragstart', e => { if (!fromControl(e)) e.preventDefault() }, opts)
   surface.addEventListener('dblclick', e => {
-    if (e.defaultPrevented || fromControl(e) || modal() || performance.now()-lastObjectDrag<400) return
+    if (e.defaultPrevented || fromControl(e) || modal() || host.elements()?.paint?.active() || performance.now()-lastObjectDrag<400) return
     const rect=getRect(), pos=localPoint(client(e),rect)
     const a=host.elements(),w=pos&&screenToWorld(pos,host.view(),rect)
     if(a?.getTool()==='geometry'&&a.precision?.doubleClick()){e.preventDefault();return}
@@ -202,7 +220,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (e.defaultPrevented || fromControl(e) || modal() || e.metaKey || e.altKey) return
     const rect = getRect(), anchor = localPoint(client(e), rect), action = wheelMotion(e, rect)
     if (!anchor || !action) return
-    if (mode==='precision'||mode==='ink'||element.active()||edge.active()||selection.active()) reset()
+    if (mode==='paint'||mode==='precision'||mode==='ink'||element.active()||edge.active()||selection.active()) reset()
     e.preventDefault()
     host.change('pan' in action ? panBy(host.view(), action.pan) : zoomAt(host.view(), rect, anchor, action.factor))
     window.clearTimeout(wheelEnd)
@@ -220,11 +238,11 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       e.preventDefault(); e.stopPropagation(); return
     }
     if (plain && (e.code === 'Space' || e.key === ' ')) {
-      if (mode==='precision'||mode==='ink'||element.active()||edge.active()||selection.active()) reset()
+      if (mode==='paint'||mode==='precision'||mode==='ink'||element.active()||edge.active()||selection.active()) reset()
       space = true; indicate(); e.preventDefault(); return
     }
     // The UI owns content commands and history. Don't invoke them during an uncommitted gesture.
-    if (mode==='precision'||mode==='ink'||element.active()||edge.active()||selection.active()) {
+    if (mode==='paint'||mode==='precision'||mode==='ink'||element.active()||edge.active()||selection.active()) {
       // Camera/command shortcuts must not perturb the transform used by a live object gesture.
       if (plain && (e.key.startsWith('Arrow') || ['+','=','-','0','Home','Delete','Backspace'].includes(e.key)) ||
         (e.ctrlKey || e.metaKey) && ['a','d','g','z','y'].includes(e.key.toLowerCase())) e.preventDefault()

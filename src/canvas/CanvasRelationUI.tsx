@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Edit3, Ellipsis, GitBranch, GitFork, LocateFixed, Plus, Target, Trash2, X } from 'lucide-react'
+import { CanvasPalette } from './CanvasPalette'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { PaletteContext } from './paletteContext'
+import { Settings2, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Edit3, Ellipsis, GitBranch, GitFork, LocateFixed, Plus, Target, Trash2, X } from 'lucide-react'
 import type { CanvasEdge } from './edges'
 import type { CanvasNode, MindNode } from './nodes'
 import type { Point, Size } from './viewport'
@@ -15,16 +17,16 @@ const menuActions:{action:MindAction;label:string;icon:React.ReactNode}[]=[
   {action:'connect',label:'从当前项连接',icon:<Target/>},
   {action:'delete',label:'删除节点',icon:<Trash2/>}
 ]
-export function MindControls({node,anchor,bottom,size,menu,onMenu,hiddenCount,hasChildren,enabled,action}:{
-  node:MindNode;anchor:Point;bottom?:Point;size:Size;menu:boolean;onMenu:(open:boolean)=>void;hiddenCount:number;hasChildren:boolean;enabled:boolean;action:(a:MindAction)=>void
+export function MindControls({node,anchor,bottom,size,menu,onMenu,hiddenCount,hasChildren,enabled,action,properties,onProperties,brush}:{
+  properties:boolean;onProperties:()=>void;brush?:React.ReactNode;node:MindNode;anchor:Point;bottom?:Point;size:Size;menu:boolean;onMenu:(open:boolean)=>void;hiddenCount:number;hasChildren:boolean;enabled:boolean;action:(a:MindAction)=>void
 }) {
-  const left=Math.max(8,Math.min(size.width-210,anchor.x-56)),top=anchor.y>=146?Math.min(size.height-96,anchor.y-76):Math.max(70,Math.min(size.height-96,(bottom?.y??anchor.y)+28))
+  const left=Math.max(8,Math.min(size.width-(hasChildren?277:235),anchor.x-56)),top=anchor.y>=146?Math.min(size.height-96,anchor.y-76):Math.max(70,Math.min(size.height-96,(bottom?.y??anchor.y)+28))
   return <div data-canvas-interactive className="canvas-selection-bar canvas-mind-bar canvas-float" style={{left,top}}>
     <button aria-label="新增子节点" title="新增子节点 (Tab)" disabled={!enabled} onClick={()=>action('child')}><Plus/><span>子节点</span></button>
     <button aria-label="编辑正文" title="编辑正文 (F2)" disabled={!enabled} onClick={()=>action('edit')}><Edit3/></button>
     {hasChildren&&<button disabled={!enabled} aria-label={node.collapsed?'展开分支':'折叠分支'} title={node.collapsed?'展开分支':'折叠分支'} onClick={()=>action('fold')}>
       {node.collapsed?<ChevronRight/>:<ChevronDown/>}{node.collapsed&&<span>{hiddenCount}</span>}</button>}
-    <button aria-label="更多操作" title="更多操作" aria-expanded={menu} onClick={()=>onMenu(!menu)}><Ellipsis/></button>
+    <button aria-label="导图节点属性" title="导图节点属性" aria-expanded={properties} onClick={onProperties}><Settings2/></button>{brush}<button aria-label="更多操作" title="更多操作" aria-expanded={menu} onClick={()=>onMenu(!menu)}><Ellipsis/></button>
     {menu&&<div className="canvas-node-menu canvas-float" data-open-up={size.height-top<270} role="group" aria-label="导图节点操作">
       <small className="cp-mind-lock">导图采用自动布局，不支持旋转与翻转。</small>
       {menuActions.filter(a=>node.parentId!==null||!['sibling','up','down','move'].includes(a.action)).map(a=><button key={a.action} disabled={!enabled} onClick={()=>{onMenu(false);action(a.action)}}>{a.icon}{a.label}</button>)}
@@ -64,10 +66,12 @@ const lineColors=[['青灰','#536e83'],['蓝色','#487fda'],['绿色','#168f88']
 function EdgeOption({label,value,options,onChange}:{label:string;value:string;options:string[][];onChange:(v:string)=>void}) {
   return <label className="canvas-property-field"><span>{label}</span><select aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>{(options.some(x=>x[1]===value)?options:[['当前',value],...options]).map(([name,val])=><option key={val} value={val}>{name}</option>)}</select></label>
 }
-export function EdgeControls({edge,anchor,size,enabled,onStyle,onEdit,onDelete,editing,onLabel,onSubmit,onCancel,editingBusy,editingReadOnly}:{
+export function EdgeControls({edge,anchor,size,enabled,onStyle,onEdit,onDelete,editing,onLabel,onSubmit,onCancel,editingBusy,editingReadOnly,brush}:{
+  brush?:React.ReactNode;
   edge:CanvasEdge;anchor:Point;size:Size;enabled:boolean;onStyle:(edge:CanvasEdge)=>void;onEdit:()=>void;onDelete:()=>void;
   editing:string|null;onLabel:(text:string)=>void;onSubmit:()=>void;onCancel:()=>void;editingBusy:boolean;editingReadOnly:boolean
 }) {
+  const palette=useContext(PaletteContext)
   const [more,setMore]=useState(false)
   const composing=useRef(false),labelBox=useRef<HTMLDivElement>(null)
   const editingOpen=editing!==null
@@ -82,7 +86,7 @@ export function EdgeControls({edge,anchor,size,enabled,onStyle,onEdit,onDelete,e
   const left=Math.max(8,Math.min(size.width-245,anchor.x-100)),top=Math.max(68,Math.min(size.height-110,anchor.y-64))
   const patch=(p:Partial<CanvasEdge>)=>onStyle({...edge,...p})
   return <>
-    <div className="canvas-selection-bar canvas-edge-bar canvas-float" data-canvas-interactive style={{left,top}}>
+    <div className="canvas-selection-bar canvas-edge-bar canvas-float" data-canvas-interactive style={{left,top}}>{brush}
       <button aria-label="编辑连线标签" title="编辑连线标签" disabled={!enabled} onClick={onEdit}><Edit3/></button>
       <label><span className="canvas-visually-hidden">线型</span><select aria-label="线型" disabled={!enabled} value={edge.path} onChange={e=>patch({path:e.target.value as CanvasEdge['path']})}><option value="straight">直线</option><option value="elbow">折线</option><option value="curve">曲线</option></select></label>
       <button aria-label="更多连线样式" aria-expanded={more} title="更多连线样式" onClick={()=>setMore(!more)}><Ellipsis/></button>
@@ -93,7 +97,8 @@ export function EdgeControls({edge,anchor,size,enabled,onStyle,onEdit,onDelete,e
       <fieldset disabled={!enabled}>
         <EdgeOption label="箭头方向" options={ [['无箭头','none'],['起点','start'],['终点','end'],['双向','both']] } value={edge.arrow} onChange={arrow=>patch({arrow:arrow as CanvasEdge['arrow']})}/>
         <label className="canvas-property-field"><span>虚线</span><input type="checkbox" aria-label="虚线" checked={edge.dash} onChange={e=>patch({dash:e.target.checked})}/></label>
-        <EdgeOption label="线条颜色" options={lineColors} value={edge.stroke} onChange={stroke=>patch({stroke})}/>
+        <EdgeOption label="线条颜色" options={lineColors} value={edge.stroke} onChange={stroke=>{palette?.remember(stroke);patch({stroke})}}/>
+        <CanvasPalette label="线条颜色" color={edge.stroke} opacity={edge.opacity??1} onChange={(stroke,opacity)=>patch({stroke,opacity})}/>
         <label className="canvas-property-field"><span>线条粗细</span><input key={edge.strokeWidth} type="number" min="1" max="16" aria-label="线条粗细" defaultValue={edge.strokeWidth} onBlur={e=>{const n=Number(e.target.value);if(e.target.validity.valid&&n!==edge.strokeWidth)patch({strokeWidth:n})}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/></label>
       </fieldset>
     </section>}

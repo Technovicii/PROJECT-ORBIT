@@ -4,6 +4,8 @@ import {vectorPdfPage} from '../src/canvas/exportPdfVector.ts'
 import {defaultPdfOptions,planPdf} from '../src/canvas/exportPdfPlan.ts'
 import {createGeometry} from '../src/canvas/preciseGeometry.ts'
 import {createNode} from '../src/canvas/nodes.ts'
+import {createEdge} from '../src/canvas/edges.ts'
+import {mindShapes,outlinePath,outlineDetails} from '../src/canvas/outline.ts'
 import {createGroup} from '../src/canvas/groups.ts'
 import {sceneVersion,encodeScene,checkScene,effectiveLimits,archiveFormat} from '../src/canvas/editableProtocol.ts'
 import {remapScene} from '../src/canvas/sceneRemap.ts'
@@ -11,7 +13,7 @@ import {buildExportScene} from '../src/canvas/exportScene.ts'
 
 const scene=(nodes,groups=[])=>({nodes,edges:[],groups})
 const view={cx:-9,cy:88,scale:.1},limits=effectiveLimits()
-const manifest=(version,rows)=>({format:archiveFormat,formatVersion:version,title:'合成实验',counts:{nodes:rows.nodes.length,edges:0,groups:rows.groups.length,assets:0},assets:[]})
+const manifest=(version,rows)=>({format:archiveFormat,formatVersion:version,title:'合成实验',counts:{nodes:rows.nodes.length,edges:rows.edges.length,groups:rows.groups.length,assets:0},assets:[]})
 test('严格分派 v1/v2 线协议，保留参数与局部点，拒绝伪降级及越权/非有限点',()=>{
  const groups=[{...createGroup('b','合成'),rotation:90,flipY:true,pivotX:5,pivotY:-10}]
  const curves=[['segment',[[0,0],[10,1]]],['circle',[[4,2],[14,2]]],['ellipse',[[0,4],[20,20]]],['arc',[[1,0],[5,6],[10,3]]],['line',[[-3,2],[5,14]]],['ray',[[3,7],[62,2]]],['bezier',[[0,1],[17,11],[33,-5],[45,20]]],['polyline',[[2,2],[3,2],[10,12]]]]
@@ -49,4 +51,38 @@ test('旋转后的矩形向量 PDF 使用局部矩阵；未知本地字段不允
  const page=planPdf(v.bounds,defaultPdfOptions()).pages[0],content=vectorPdfPage(v,page,'#ffffff')
  assert.match(content,/0 1 1 0 [\d.-]+ [\d.-]+ cm/);assert.match(content,/0\.26667 0\.53333 0 rg/)
  assert.throws(()=>encodeScene(remapScene(scene([{...n,futureShape:true}]),'scene',true),view),/无法无损保存/)
+})
+
+test('全部 15 种导图形状、独立文字开关与各绘制透明度保真；V1 拒绝 V2 专属属性（包括仅含连线的工程）',()=>{
+ const nodes=mindShapes.map((mindShape,i)=>({...createNode('mind','b',{x:i*300,y:0,width:250,height:250},i),
+   mindShape,fillEnabled:i%2===0,fillOpacity:i/20,stroke:'#ABCDEF',strokeWidth:5,strokeOpacity:.2,textOpacity:.3}))
+ for(let i=0;i<4;i++)nodes.push({...createNode('text','b',{x:i*140,y:340,width:120,height:80},i),showBorder:!!(i&1),showBackground:!!(i&2),
+   borderColor:'#123456',borderWidth:3,borderOpacity:.12,backgroundColor:'#fedcba',backgroundOpacity:.77,textOpacity:0})
+ nodes.push({...createNode('shape','b',{x:0,y:440}),fill:'#224466',fillOpacity:0,strokeOpacity:.42},{...createNode('note','b',{x:200,y:440}),fillOpacity:.31})
+ const edge={...createEdge('b',{kind:'node',nodeId:nodes[0].id,anchor:'auto'},{kind:'node',nodeId:nodes[1].id,anchor:'left'}),opacity:.23}
+ nodes[1].parentId=nodes[0].id
+ const rows={nodes,edges:[edge],groups:[]},map=remapScene(rows,'scene',true),encoded=encodeScene(map,view),m=manifest(2,rows)
+ assert.equal(sceneVersion(rows),2)
+ const result=checkScene(encoded,m,limits)
+ assert.deepEqual(result.nodes,map.nodes);assert.deepEqual(result.edges,map.edges)
+ assert.equal(result.nodes[1].parentId,result.nodes[0].id)
+ assert.throws(()=>checkScene(encoded,manifest(1,rows),limits),/字段/)
+ const free={...createEdge('b',{kind:'point',x:0,y:0},{kind:'point',x:1,y:1}),opacity:0}
+ const only={nodes:[],edges:[free],groups:[]},wire=encodeScene(remapScene(only,'scene',true),view)
+ assert.equal(sceneVersion(only),2);assert.throws(()=>checkScene(wire,manifest(1,only),limits),/字段/)
+ for(const mutate of [s=>s.nodes[0].mindShape='arbitrary-svg',s=>s.nodes[0].fillEnabled=1,s=>s.nodes[0].stroke='url(https://example.com)',s=>s.nodes[0].strokeOpacity=-.1,
+   s=>s.nodes[15].showBorder='false',s=>s.nodes[15].borderWidth=33,s=>s.nodes[15].backgroundColor='rgba(0,0,0,.2)',s=>s.nodes[15].textOpacity=NaN,s=>s.edges[0].opacity=2]){
+   const bad=structuredClone(encoded);mutate(bad);assert.throws(()=>checkScene(bad,m,limits))
+ }
+ const plain=createNode('mind','b',{x:4,y:8,width:100,height:40})
+ const old=scene([plain]);assert.equal(sceneVersion(old),1)
+ const rendered=buildExportScene(old,{kind:'whole'});assert.equal(rendered.commands.length,1);assert.equal(rendered.commands[0].transform,undefined)
+ const changed=scene(nodes.slice(0,15).map(n=>({...n,parentId:null,stroke:'#334455',strokeWidth:4,strokeOpacity:.5,fillEnabled:true,fillOpacity:.4})))
+ const v2=buildExportScene(changed,{kind:'whole'})
+ for(const n of changed.nodes){
+   assert.ok(v2.commands.some(op=>op.kind==='path'&&op.d===outlinePath(n.mindShape,n.width,n.height)&&op.fillOpacity===.4&&op.strokeOpacity===.5))
+   const detail=outlineDetails(n.mindShape,n.width,n.height)
+   if(detail)assert.ok(v2.commands.some(op=>op.kind==='path'&&op.d===detail))
+ }
+ assert.equal(vectorPdfPage(v2,planPdf(v2.bounds,defaultPdfOptions()).pages[0]),null,'translucent shape cannot be flattened to opaque PDF vector')
 })

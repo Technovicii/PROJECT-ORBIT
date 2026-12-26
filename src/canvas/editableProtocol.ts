@@ -79,11 +79,17 @@ const spec:Record<NodeKind,string[]>={
 }
 const member=['groupId','hidden','locked','displayName']
 const v2GroupFields=['rotation','flipX','flipY','pivotX','pivotY']
-const v2Fields:Partial<Record<NodeKind,string[]>>={}
+const v2Fields:Partial<Record<NodeKind,string[]>>={
+  text:['showBorder','showBackground','borderColor','borderWidth','borderOpacity','backgroundColor','backgroundOpacity','textOpacity'],
+  note:['fillOpacity'],shape:['fillOpacity','strokeOpacity'],
+  mind:['mindShape','fillEnabled','fillOpacity','stroke','strokeWidth','strokeOpacity','textOpacity'],
+}
+const v2EdgeFields=['opacity']
 const v2NodeFields=(kind:NodeKind)=>['rotation','flipX','flipY',...(v2Fields[kind]??[])]
 // Do not silently emit a lossy v1 archive when a node carries a v2 feature.
 export function sceneVersion(rows:SceneRows):1|2{
-  return rows.nodes.some(n=>n.kind==='geometry'||v2NodeFields(n.kind).some(k=>Object.hasOwn(n,k)))||rows.groups.some(g=>v2GroupFields.some(k=>Object.hasOwn(g,k)))?2:1
+  return rows.nodes.some(n=>n.kind==='geometry'||v2NodeFields(n.kind).some(k=>Object.hasOwn(n,k)))||
+    rows.groups.some(g=>v2GroupFields.some(k=>Object.hasOwn(g,k)))||rows.edges.some(e=>v2EdgeFields.some(k=>Object.hasOwn(e,k)))?2:1
 }
 const common=['id','kind','x','y','width','height','z']
 const wireFields=(row:object,keys:string[])=>Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,(row as Record<string,unknown>)[k]]))
@@ -95,12 +101,12 @@ export function encodeScene(rows:SceneRows,view:CanvasView){
   // Never downgrade an unrecognized local record by projecting away fields.
   // Only internal identity/revision are excluded from the portable form.
   for(const n of rows.nodes)requireArchive(Object.hasOwn(spec,n.kind)&&fields(n,[...common,...spec[n.kind], 'boardId','revision'],[...member,...v2NodeFields(n.kind)]),'工程节点包含未知对象或属性，无法无损保存。')
-  for(const e of rows.edges)requireArchive(fields(e,[...edgeFields,'boardId','revision'],[...member,'z'])&&
+  for(const e of rows.edges)requireArchive(fields(e,[...edgeFields,'boardId','revision'],[...member,'z',...v2EdgeFields])&&
     fields(e.from,endFields(e.from))&&fields(e.to,endFields(e.to)),'连线包含未知属性，无法无损保存。')
   for(const g of rows.groups)requireArchive(fields(g,[...groupFields,'boardId','revision'],['locked','hidden',...v2GroupFields]),'组包含未知属性，无法无损保存。')
   return {view:{cx:view.cx,cy:view.cy,scale:view.scale},
     nodes:rows.nodes.map(n=>wireFields(n,[...common,...spec[n.kind],...member,...(version===2?v2NodeFields(n.kind):[])])),
-    edges:rows.edges.map(e=>({...wireFields(e,[...edgeFields,...member,'z']),from:wireFields(e.from,endFields(e.from)),to:wireFields(e.to,endFields(e.to))})),
+    edges:rows.edges.map(e=>({...wireFields(e,[...edgeFields,...member,'z',...(version===2?v2EdgeFields:[])]),from:wireFields(e.from,endFields(e.from)),to:wireFields(e.to,endFields(e.to))})),
     groups:rows.groups.map(g=>wireFields(g,[...groupFields,'locked','hidden',...(version===2?v2GroupFields:[])]))}
 }
 function endpoint(v:unknown){
@@ -123,7 +129,7 @@ export function checkScene(value:unknown,m:FileManifest,l:ArchiveLimits){
     return row
   })
   const edges=value.edges.map(e=>{
-    requireArchive(fields(e,edgeFields,[...member,'z'])&&endpoint(e.from)&&endpoint(e.to),'工程连线或端点字段无效。')
+    requireArchive(fields(e,edgeFields,[...member,'z',...(m.formatVersion===2?v2EdgeFields:[])])&&endpoint(e.from)&&endpoint(e.to),'工程连线或端点字段无效。')
     own(e.id,'e');return checkedEdge({...e,...base} as CanvasEdge,sceneBoard)
   })
   const groups=value.groups.map(g=>{

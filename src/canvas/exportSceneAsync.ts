@@ -15,7 +15,7 @@ export async function buildExportSceneAsync(snapshot:ExportSnapshot,scope:Export
       worker.onmessage=(e:MessageEvent<{scene?:ExportScene;error?:string}>)=>{
         cleanup();if(!e.data.scene){reject(new Error(e.data.error||'无法生成导出指令。'));return}
         const scene=e.data.scene
-        scene.commands.forEach(c=>{Object.freeze(c.bounds);if(c.transform)Object.freeze(c.transform);if(c.kind==='image'&&c.imageBounds)Object.freeze(c.imageBounds);Object.freeze(c)})
+        scene.commands.forEach(c=>{Object.freeze(c.bounds);if(c.transform)Object.freeze(c.transform);if(c.kind==='image'&&c.imageBounds)Object.freeze(c.imageBounds);if(c.kind==='text'&&c.clip)Object.freeze(c.clip);Object.freeze(c)})
         if(scene.extensionClip)Object.freeze(scene.extensionClip)
         Object.freeze(scene.commands);Object.freeze(scene.bounds);resolve(Object.freeze(scene))
       }

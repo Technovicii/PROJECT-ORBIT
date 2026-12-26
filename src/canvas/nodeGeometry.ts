@@ -1,6 +1,7 @@
 import { maxNodeCoordinate, maxNodeSize, minNodeSize, orderNodes } from './nodes.ts'
 import type { CanvasNode, NodeKind, NodeBox } from './nodes.ts'
 import type { Point, Size } from './viewport.ts'
+import { customMindAppearance, outlineContains, outlineDistance, outlinePolyline, outlinePorts, outlineShape } from './outline.ts'
 import { inkHit } from './inkGeometry.ts'
 
 import { hasTransform, localToWorld, reframeLocal, worldToLocal, worldBox, nodeMatrix } from './nodeTransform.ts'
@@ -71,42 +72,32 @@ export function resizeBox(node: CanvasNode, handle: ResizeHandle, delta: Point, 
 }
 
 type ShapeNode = Extract<CanvasNode, {kind:'shape'}>
-function contains(n: ShapeNode, p: Point) {
-  const dx = Math.abs(p.x - n.x - n.width / 2) / (n.width / 2)
-  const dy = Math.abs(p.y - n.y - n.height / 2) / (n.height / 2)
-  return n.shape === 'ellipse' ? dx * dx + dy * dy <= 1 : n.shape === 'diamond' ? dx + dy <= 1 : dx <= 1 && dy <= 1
-}
 export function outlinePoints(node: NodeBox & { shape?: ShapeNode['shape'] }): Point[] {
-  const { x, y, width: w, height: h } = node
-  if (node.shape === 'ellipse') return Array.from({length: 96}, (_, i) => {
-    const a = i * Math.PI / 48
-    return { x: x + w / 2 * (1 + Math.cos(a)), y: y + h / 2 * (1 + Math.sin(a)) }
-  })
-  if (node.shape === 'diamond') return [{ x:x+w/2,y }, {x:x+w,y:y+h/2},{x:x+w/2,y:y+h},{x,y:y+h/2}]
-  return [{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}]
+  return outlinePolyline(node.shape??'rectangle',node.width,node.height).map(p=>({x:node.x+p.x,y:node.y+p.y}))
 }
-
 export function nodePorts(node: NodeBox): { top: Point; right: Point; bottom: Point; left: Point } {
-  const w=node.width,h=node.height
-  return {top:localToWorld(node,{x:w/2,y:0}),right:localToWorld(node,{x:w,y:h/2}),
-    bottom:localToWorld(node,{x:w/2,y:h}),left:localToWorld(node,{x:0,y:h/2})}
+  const n=node as CanvasNode
+  const pts=outlinePorts(n.kind==='mind'&&customMindAppearance(n)?outlineShape(n):n.kind==='shape'?n.shape:'rectangle',node.width,node.height)
+  return {top:localToWorld(node,pts.top),right:localToWorld(node,pts.right),bottom:localToWorld(node,pts.bottom),left:localToWorld(node,pts.left)}
 }
 
-function distanceToSegment(p: Point, a: Point, b: Point) {
-  const dx=b.x-a.x, dy=b.y-a.y
-  const t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy),0,1)
-  return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
-}
 export function nodeHit(node: CanvasNode, p: Point, tolerance = 0): boolean {
   if(node.kind==='geometry')return geometryHit(node,p,tolerance)
   if(node.kind==='stroke')return inkHit(node,p,tolerance)
   if(hasTransform(node)){
     const q=worldToLocal(node,p);p={x:node.x+q.x,y:node.y+q.y}
   }
-  const growth = tolerance + (node.kind === 'shape' ? node.strokeWidth / 2 : 0)
+  const growth = tolerance + (node.kind === 'shape' ? node.strokeWidth / 2 : node.kind==='mind'&&customMindAppearance(node)?(node.strokeWidth??1)/2:0)
   if (p.x < node.x-growth || p.y < node.y-growth || p.x > node.x+node.width+growth || p.y > node.y+node.height+growth) return false
+  const local={x:p.x-node.x,y:p.y-node.y}
+  if(node.kind==='mind'&&customMindAppearance(node)){
+    const kind=outlineShape(node)
+    // Even a truly unfilled mind node has selectable content and its shape
+    // body; don't make text-only decisions impossible to pick or edit.
+    return outlineContains(kind,node.width,node.height,local)||outlineDistance(kind,node.width,node.height,local)<=growth
+  }
   if (node.kind !== 'shape') return true
-  if (node.fill !== 'transparent' && contains(node,p)) return true
+  if (node.fill !== 'transparent' && outlineContains(node.shape,node.width,node.height,local)) return true
   if (node.stroke === 'transparent' || node.strokeWidth <= 0) return false
   // Transparent interior is not a hit; tested in screen-relative tolerance.
   if (node.shape === 'ellipse') {
@@ -128,8 +119,7 @@ export function nodeHit(node: CanvasNode, p: Point, tolerance = 0): boolean {
     }
     return Math.min(best,distance((lo+hi)/2))<=growth
   }
-  const poly = outlinePoints(node)
-  return poly.some((a,i) => distanceToSegment(p,a,poly[(i+1)%poly.length]) <= growth)
+  return outlineDistance(node.shape,node.width,node.height,local)<=growth
 }
 export function hitNode(nodes: readonly CanvasNode[], p: Point, scale: number, touch = false): CanvasNode | null {
   const tolerance = (touch ? 10 : 4) / scale
@@ -147,7 +137,7 @@ export function visibleNodes(nodes: readonly CanvasNode[], area: WorldBounds | n
       const [a,b]=geometryControlPoints(node),pad=padding+node.strokeWidth/2
       return !!clipLinear(a,b,{left:area.left-pad,right:area.right+pad,top:area.top-pad,bottom:area.bottom+pad},node.geometryKind).length
     }
-    const b=bounds(node),pad=padding+(node.kind==='geometry'?node.strokeWidth/2:0)
+    const b=bounds(node),pad=padding+(node.kind==='geometry'||node.kind==='shape'?node.strokeWidth/2:node.kind==='mind'&&customMindAppearance(node)?(node.strokeWidth??1)/2:0)
     return b.left<=area.right+pad&&b.top<=area.bottom+pad&&b.right>=area.left-pad&&b.bottom>=area.top-pad
   }).sort(orderNodes)
 }

@@ -14,6 +14,7 @@ export type NodeGesture =
   | { type: 'move' | 'resize'; id: string; node: CanvasNode; box: NodeBox; targetId?:string|null;placement?:'child'|'before'|'after' }
 
 export type ElementInput = {
+  paint?:{active():boolean;hover?(p:Point|null,nodeId?:string,edgeId?:string):void;apply(point:Point,scale:number,touch:boolean,edgeId?:string):void}
   precision?:PrecisionInput
   ink?:InkInput
   selection?: SelectionInput

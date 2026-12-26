@@ -30,6 +30,8 @@ V1 字段和旧文件解码规则保持不变，读取两种版本都执行完�
 
 - 新节点 `kind:"geometry"`，`geometryKind` 限定为 `segment/line/ray/circle/ellipse/arc/polyline/bezier`。按定义存 2、3、4 个或最多 4,096 个局部控制点 `{x,y}`，保存描边 RGB 色值、宽度和透明度。直线和射线保留有限起点及方向点，不写入临时裁剪端点。禁用任意 SVG 路径、脚本和未知几何类型；共线三点弧、无效尺寸、非有限坐标、不相符的局部包围盒或超预算均拒绝。
 - 允许可选 `rotation`（顺时针度数 −180 至 180）、`flipX`、`flipY`（布尔值）。绕边框中心先局部翻转再旋转，旧行缺省等同零旋转、无翻转；导图节点不允许非平凡变换。组可保留 `rotation/flipX/flipY` 以及成对的 `pivotX/pivotY`（相对于成员重心的枢轴偏移）。复制/整板导入仍重映射关系而不改世界坐标。
+- 文字对象可独立保存 `showBorder/showBackground`、`borderColor/borderWidth/borderOpacity`、`backgroundColor/backgroundOpacity`、`textOpacity`。两个显示开关缺省均为关闭，关闭时仍可保存历史颜色和透明度；辅助编辑虚线不属于工程字段。便签支持 `fillOpacity`，普通图形支持 `fillOpacity/strokeOpacity`，普通连线支持 `opacity`。
+- 导图增加 `mindShape`（矩形、圆角矩形、圆、椭圆、三角形、菱形、平行四边形、梯形、五边形、六边形、胶囊、云朵、星形、气泡、圆柱体对应受控标识），`fillEnabled/fillOpacity/stroke/strokeWidth/strokeOpacity/textOpacity`。没有新字段的导图沿用原外观和层级，样式不影响父 ID、同级顺序、折叠状态和连线。透明度为有限数值 [0,1]，颜色字段为六位十六进制 RGB，拒绝脚本、外部 URL 或任意轮廓。分享导出只按实际绘制显示，不暴露隐藏文字、零透明度的内容或安全文字框之外的文字。
 - 检查版本后再选白名单，V1 拒绝扩展字段，未知格式版本清晰报错。Canvas DB Dexie v7/native70 只升级版本围栏，原七张表与索引不变，不重写历史行；不能通过降级客户端清除新字段。工程版本与数据库版本无映射关系。
 - `tests/fixtures/editable-v2-geometry.base64` 是 Python 标准库独立生成的 V2 DEFLATE 固定样例，含一个已旋转并水平翻转的射线；V1 固定样例继续保留。
 

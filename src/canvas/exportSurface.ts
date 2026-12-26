@@ -5,6 +5,7 @@ import type { WorldBounds } from './nodeGeometry.ts'
 import { boxesIntersect } from './selectionHit.ts'
 import { maxCanvasImageBytes,maxCanvasImagePixels,inspectCanvasImage } from './imageHeader.ts'
 import { fontSpec } from './exportText.ts'
+import { paintBatches,type PaintBatch } from './exportBatches.ts'
 
 export type AssetReader=(id:string)=>Promise<Pick<CanvasAsset,'id'|'blob'>|null|undefined>
 export interface RenderOptions {width:number;height:number;bounds?:WorldBounds;background?:string|null;grid?:boolean;allowEmpty?:boolean;quality?:number;signal?:AbortSignal;onProgress?:(fraction:number)=>void}
@@ -88,16 +89,34 @@ async function draw(ctx:Ctx,op:DrawInstruction,read:AssetReader,signal:AbortSign
         ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(im,b.left+(bw-dw)/2,b.top+(bh-dh)/2,dw,dh)
       })
     }else if(op.kind==='text'){
+      ctx.globalAlpha=op.opacity??1
+      if(op.clip){const b=op.clip;ctx.beginPath();ctx.rect(b.left,b.top,b.right-b.left,b.bottom-b.top);ctx.clip()}
       ctx.fillStyle=op.fill;ctx.font=fontSpec(op.size,op.weight);ctx.fillText(op.value,op.x,op.y)
     }else if(op.kind==='ink'){ink(ctx,op,clip,camera)}
     else {
-      ctx.globalAlpha=op.opacity??1
       const p=new Path2D(op.d)
-      if(op.fill!=='none'){ctx.fillStyle=op.fill;ctx.fill(p)}
-      if(op.stroke&&op.lineWidth){ctx.lineWidth=op.lineWidth;ctx.strokeStyle=op.stroke;ctx.lineJoin='round';ctx.lineCap='round'
+      if(op.fill!=='none'){ctx.globalAlpha=(op.opacity??1)*(op.fillOpacity??1);ctx.fillStyle=op.fill;ctx.fill(p)}
+      if(op.stroke&&op.lineWidth){ctx.globalAlpha=(op.opacity??1)*(op.strokeOpacity??1);ctx.lineWidth=op.lineWidth;ctx.strokeStyle=op.stroke;ctx.lineJoin='round';ctx.lineCap='round'
         if(op.dash)ctx.setLineDash([op.lineWidth*3,op.lineWidth*2]);ctx.stroke(p)}
     }
   }finally{ctx.restore()}
+}
+async function drawBatch(ctx:Ctx,batch:PaintBatch,read:AssetReader,signal:AbortSignal|undefined,clip:WorldBounds){
+  const {ops,box,opacity}=batch
+  if(opacity===1){for(const op of ops)if(boxesIntersect(op.bounds,clip))await draw(ctx,op,read,signal,clip);return}
+  const b=intersection(clip,box),m=ctx.getTransform()
+  if(!validExportBounds(b))return
+  const x=Math.max(0,Math.floor(b.left*m.a+m.e)),y=Math.max(0,Math.floor(b.top*m.d+m.f))
+  const w=Math.min(ctx.canvas.width,Math.ceil(b.right*m.a+m.e))-x,h=Math.min(ctx.canvas.height,Math.ceil(b.bottom*m.d+m.f))-y
+  if(w<1||h<1)return
+  // Limit isolated compositing to the on-page pixel intersection.
+  const c=surface(w,h)
+  try{
+    const sub=context(c);sub.setTransform(m.a,m.b,m.c,m.d,m.e-x,m.f-y)
+    for(const op of ops)if(boxesIntersect(op.bounds,clip)){abort(signal);await draw(sub,op,read,signal,clip)}
+    ctx.save()
+    try{ctx.resetTransform();ctx.globalAlpha=opacity;ctx.drawImage(c,x,y)}finally{ctx.restore()}
+  }finally{c.width=c.height=1}
 }
 function background(ctx:Ctx,o:RenderOptions,area:WorldBounds,jpg:boolean){
   ctx.save()
@@ -140,10 +159,10 @@ export async function raster(scene:ExportScene,read:AssetReader,o:RenderOptions,
       if(validExportBounds(clip)){
         ctx.beginPath();ctx.rect(clip.left,clip.top,clip.right-clip.left,clip.bottom-clip.top);ctx.clip()
         let last=performance.now(),i=0;const n=scene.commands.length
-        for(const op of scene.commands){
+        for(const batch of paintBatches(scene.commands)){
           abort(o.signal)
-          if(boxesIntersect(op.bounds,clip))await draw(ctx,op,read,o.signal,clip)
-          i++
+          if(boxesIntersect(batch.box,clip))await drawBatch(ctx,batch,read,o.signal,clip)
+          i+=batch.ops.length
           if(performance.now()-last>10||i===n){o.onProgress?.(i/n*.90);await yieldTurn();last=performance.now()}
         }
       }

@@ -3,6 +3,7 @@ import type { CanvasEdge } from './edges.ts'
 import type { CanvasGroup } from './groups.ts'
 import type { Point } from './viewport.ts'
 import { bounds, type WorldBounds } from './nodeGeometry.ts'
+import {customMindAppearance} from './outline.ts'
 import { edgeGeometry } from './edgeGeometry.ts'
 import { validateMindForest, edgeNodeIds } from './edges.ts'
 import { boxesIntersect, growBounds, nodeHitsBox, pathHitsBox, unionBounds } from './selectionHit.ts'
@@ -84,7 +85,7 @@ export function buildSelectionIndex(nodes:readonly CanvasNode[],edges:readonly C
       if(!hidden){
         const geometry=bounds(n)
         unit.bounds=unionBounds(unit.bounds,geometry)
-        footprints.push({key,node:n,bounds:growBounds(geometry,n.kind==='shape'||n.kind==='geometry'?n.strokeWidth/2:0),radius:0})
+        footprints.push({key,node:n,bounds:growBounds(geometry,n.kind==='shape'||n.kind==='geometry'?n.strokeWidth/2:n.kind==='mind'&&customMindAppearance(n)?(n.strokeWidth??1)/2:0),radius:0})
         if(!locked)editableNodeIds.add(n.id)
       }
     }

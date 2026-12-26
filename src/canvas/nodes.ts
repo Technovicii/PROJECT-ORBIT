@@ -1,3 +1,4 @@
+import { validOutline, type MindShapeKind } from './outline.ts'
 import { validGeometry } from './preciseGeometry.ts'
 import type { Orientation } from './nodeTransform.ts'
 import type { Point } from './viewport.ts'
@@ -22,11 +23,19 @@ interface NodeBase extends NodeBox, LayerMember, Orientation {
   z: number
   revision: string
 }
-export interface TextNode extends NodeBase { kind: 'text'; text: string; fontSize: number; bold: boolean; color: string; align: Align }
-export interface NoteNode extends NodeBase { kind: 'note'; text: string; fontSize: number; fill: string; align: Align }
-export interface ShapeNode extends NodeBase { kind: 'shape'; shape: ShapeKind; fill: string; stroke: string; strokeWidth: number; text: string }
+export interface TextNode extends NodeBase {
+  kind:'text'; text:string; fontSize:number; bold:boolean; color:string; align:Align
+  showBorder?:boolean; showBackground?:boolean; borderColor?:string; borderWidth?:number; borderOpacity?:number
+  backgroundColor?:string; backgroundOpacity?:number; textOpacity?:number
+}
+export interface NoteNode extends NodeBase { kind: 'note'; text: string; fontSize: number; fill: string; align: Align; fillOpacity?:number }
+export interface ShapeNode extends NodeBase { kind: 'shape'; shape: ShapeKind; fill: string; stroke: string; strokeWidth: number; text: string; fillOpacity?:number; strokeOpacity?:number }
 export interface ImageNode extends NodeBase { kind: 'image'; assetId: string; alt: string }
-export interface MindNode extends NodeBase { kind: 'mind'; parentId: string | null; order: number; collapsed: boolean; text: string; fontSize: number; color: string; fill: string; align: Align }
+export interface MindNode extends NodeBase {
+  kind:'mind'; parentId:string|null; order:number; collapsed:boolean; text:string; fontSize:number; color:string; fill:string; align:Align
+  mindShape?:MindShapeKind; fillEnabled?:boolean; fillOpacity?:number; stroke?:string; strokeWidth?:number
+  strokeOpacity?:number; textOpacity?:number
+}
 export type GeometryKind='segment'|'line'|'ray'|'circle'|'ellipse'|'arc'|'polyline'|'bezier'
 export interface GeometryNode extends NodeBase {kind:'geometry';geometryKind:GeometryKind;points:Point[];stroke:string;strokeWidth:number;opacity:number}
 export interface InkPoint { x:number; y:number; p:number }
@@ -78,6 +87,11 @@ const range = (n: unknown, min: number, max: number): n is number => typeof n ==
 const color = (c: unknown, transparent = false) => typeof c === 'string' && (/^#[\da-f]{6}$/i.test(c) || (transparent && c === 'transparent'))
 const alignment = (v: unknown) => v === 'left' || v === 'center' || v === 'right'
 const font = (v: unknown) => range(v, 8, 160)
+const optional=(v:unknown,validate:(value:unknown)=>boolean)=>v===undefined||validate(v)
+const alpha=(v:unknown)=>optional(v,x=>range(x,0,1))
+const flag=(v:unknown)=>optional(v,x=>typeof x==='boolean')
+const optionalColor=(v:unknown)=>optional(v,color)
+const optionalWidth=(v:unknown)=>optional(v,x=>range(x,0,32))
 
 function validInk(n:StrokeNode):boolean {
   const b=n.brush
@@ -146,19 +160,23 @@ export function checkedNode(node: CanvasNode, boardId: string): CanvasNode {
   switch (node.kind) {
     case 'text':
       if (!validString(node.text, maxTextLength) || !font(node.fontSize) || typeof node.bold !== 'boolean' ||
-          !color(node.color) || !alignment(node.align)) return fail()
+          !color(node.color) || !alignment(node.align) ||
+          !flag(node.showBorder)||!flag(node.showBackground)||!optionalColor(node.borderColor)||!optionalWidth(node.borderWidth)||
+          !alpha(node.borderOpacity)||!optionalColor(node.backgroundColor)||!alpha(node.backgroundOpacity)||!alpha(node.textOpacity)) return fail()
       break
     case 'note':
-      if (!validString(node.text, maxTextLength) || !font(node.fontSize) || !color(node.fill) || !alignment(node.align)) return fail()
+      if (!validString(node.text, maxTextLength) || !font(node.fontSize) || !color(node.fill) || !alignment(node.align)||!alpha(node.fillOpacity)) return fail()
       break
     case 'shape':
       if (!['rectangle','ellipse','diamond'].includes(node.shape) || !validString(node.text, maxTextLength) ||
-          !color(node.fill, true) || !color(node.stroke, true) || !range(node.strokeWidth, 0, 32)) return fail()
+          !color(node.fill, true) || !color(node.stroke, true) || !range(node.strokeWidth, 0, 32)||!alpha(node.fillOpacity)||!alpha(node.strokeOpacity)) return fail()
       break
     case 'mind':
       if (!(node.parentId === null || idString(node.parentId)) || !Number.isSafeInteger(node.order) || node.order < 0 ||
           typeof node.collapsed !== 'boolean' || !validString(node.text, maxTextLength) || !font(node.fontSize) ||
-          !color(node.color) || !color(node.fill) || !alignment(node.align)) return fail()
+          !color(node.color) || !color(node.fill) || !alignment(node.align)||!optional(node.mindShape,validOutline)||
+          !flag(node.fillEnabled)||!alpha(node.fillOpacity)||!optionalColor(node.stroke)||!optionalWidth(node.strokeWidth)||
+          !alpha(node.strokeOpacity)||!alpha(node.textOpacity)||node.mindShape==='circle'&&Math.abs(node.width-node.height)>1e-7) return fail()
       break
     case 'geometry':
       if(!color(node.stroke)||!range(node.strokeWidth,.25,32)||!range(node.opacity,0,1)||!validGeometry(node))return fail()

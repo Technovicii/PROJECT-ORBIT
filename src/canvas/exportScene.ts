@@ -12,15 +12,16 @@ import { edgeGeometry,treeCurve } from './edgeGeometry.ts'
 import { mindTreeLines } from './mindmap.ts'
 import { inkPaths,inkRadius } from './inkGeometry.ts'
 import { wrapText,metrics,truncateLabel } from './exportText.ts'
+import { customMindAppearance,mindTextFrame,outlinePath,outlineDetails } from './outline.ts'
 import type { Point } from './viewport.ts'
 
 export type ExportSnapshot = {nodes:readonly CanvasNode[];edges:readonly CanvasEdge[];groups:readonly CanvasGroup[]}
 export type ExportScope = {kind:'whole';extensionMargin?:number} | {kind:'selection';keys:readonly SelectionKey[];extensionMargin?:number} | {kind:'region';bounds:WorldBounds}
-type Shape = {kind:'path';d:string;fill:string;stroke?:string;lineWidth?:number;dash?:boolean;opacity?:number}
+type Shape = {kind:'path';d:string;fill:string;stroke?:string;lineWidth?:number;dash?:boolean;opacity?:number;fillOpacity?:number;strokeOpacity?:number}
 type Ink = {kind:'ink';x:number;y:number;d:string;texture:string;fill:string;opacity:number}
-type Text = {kind:'text';x:number;y:number;value:string;size:number;weight:number;fill:string}
+type Text = {kind:'text';x:number;y:number;value:string;size:number;weight:number;fill:string;opacity?:number;clip?:Readonly<WorldBounds>}
 type Image = {kind:'image';assetId:string;imageBounds?:Readonly<WorldBounds>}
-export type DrawInstruction=Readonly<(Shape|Ink|Text|Image)&{bounds:Readonly<WorldBounds>;transform?:Readonly<Matrix2D>}>
+export type DrawInstruction=Readonly<(Shape|Ink|Text|Image)&{bounds:Readonly<WorldBounds>;transform?:Readonly<Matrix2D>;batchId?:number;batchOpacity?:number}>
 export interface ExportScene { readonly bounds:Readonly<WorldBounds>; readonly commands:readonly DrawInstruction[]; readonly region:boolean; readonly extensionClip?:Readonly<WorldBounds> }
 const none='none'
 const problem=()=>new Error('画布内容过于复杂，请缩小选区或分次导出。')
@@ -64,6 +65,7 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
   // paint order, then evaluate its true line against the eventual output box.
   const extended:{node:GeometryNode;at:number}[]=[]
   let currentTransform:Readonly<Matrix2D>|undefined
+  let batchId:number|undefined,batchOpacity:number|undefined,nextBatch=0
   let chars=0,inkPoints=0,pathChars=0,union:WorldBounds|null=null
   const add=(op:DrawInstruction,list=commands)=>{
     if(currentTransform){
@@ -72,6 +74,7 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
       op={...op,transform:currentTransform,bounds:pts(...corners.map(p=>({x:a*p.x+c*p.y+e,y:b*p.x+d*p.y+f})))}
     }
     if(scope.kind==='region'&&!boxesIntersect(op.bounds,scope.bounds))return
+    if(batchId!==undefined)op={...op,batchId,batchOpacity}
     if(commands.length+labels.length>=60_000)throw problem()
     if(op.kind==='ink'||op.kind==='path'){
       pathChars+=op.d.length+(op.kind==='ink'?op.texture.length:0)
@@ -80,13 +83,25 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
     Object.freeze(op.bounds);list.push(Object.freeze(op))
     union=union?unionBounds(union,op.bounds):{...op.bounds}
   }
-  const path=(d:string,box:WorldBounds,fill:string,stroke?:string,lineWidth=0,dash=false,list=commands)=>
-    add({kind:'path',d,bounds:lineWidth?growBounds(box,lineWidth/2):box,fill,stroke,lineWidth,dash},list)
-  const text=(value:string,x:number,baseline:number,size:number,weight:number,fill:string,list=commands)=>{
-    if(!value.trim())return
+  const path=(d:string,box:WorldBounds,fill:string,stroke?:string,lineWidth=0,dash=false,list=commands,style:{fillOpacity?:number;strokeOpacity?:number}={})=>{
+    if(!d)return
+    if(style.fillOpacity===0)fill=none
+    if(style.strokeOpacity===0||stroke==='transparent'||stroke===none){stroke=undefined;lineWidth=0}
+    if((fill===none||fill==='transparent')&&(!stroke||!lineWidth))return
+    add({kind:'path',d,bounds:lineWidth?growBounds(box,lineWidth/2):box,fill,stroke,lineWidth,dash,...style},list)
+  }
+  const text=(value:string,x:number,baseline:number,size:number,weight:number,fill:string,list=commands,opacity=1,clip?:WorldBounds)=>{
+    if(!value.trim()||!opacity)return
     const m=metrics(value,size,weight)
-    add({kind:'text',value,x,y:baseline,size,weight,fill,bounds:{left:x-m.actualBoundingBoxLeft,top:baseline-m.actualBoundingBoxAscent,
-      right:x+m.actualBoundingBoxRight,bottom:baseline+m.actualBoundingBoxDescent}},list)
+    const measured={left:x-m.actualBoundingBoxLeft,top:baseline-m.actualBoundingBoxAscent,right:x+m.actualBoundingBoxRight,bottom:baseline+m.actualBoundingBoxDescent}
+    // Never serialize hidden overflow in a vector text element. Only a text
+    // row intersecting the safe frame can be painted; a crossing row uses
+    // pixels and its local clip in the sharing exporters.
+    if(clip&&!boxesIntersect(measured,clip))return
+    const clipped=clip&&!within(measured,clip)?clip:undefined
+    const box=clipped?{left:Math.max(measured.left,clipped.left),top:Math.max(measured.top,clipped.top),right:Math.min(measured.right,clipped.right),bottom:Math.min(measured.bottom,clipped.bottom)}:measured
+    if(clipped&&!validExportBounds(box))return
+    add({kind:'text',value,x,y:baseline,size,weight,fill,bounds:box,...(opacity!==1?{opacity}:{}),...(clipped?{clip:Object.freeze({...clipped})}:{})},list)
   }
   for(const n of nodes)if(ix.visibleNodeIds.has(n.id)){
     const root=ix.roots.get(n.id)??n.id,g=ix.nodeMap.get(root)?.groupId
@@ -98,11 +113,13 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
       path(treeCurve(t.from,t.to),pts(t.from,t.to),none,t.stroke,t.width)
   }
   for(const e of [...edges].sort(orderEdges)){
-    if(!ix.visibleEdgeIds.has(e.id))continue
+    if(!ix.visibleEdgeIds.has(e.id)||e.opacity===0)continue
     if(keys&&!keys.has('edge:'+e.id)&&!(e.groupId&&keys.has('group:'+e.groupId))&&
       !(e.from.kind==='node'&&e.to.kind==='node'&&selected.has(e.from.nodeId)&&selected.has(e.to.nodeId)))continue
     const g=edgeGeometry(e,ix.nodeMap)
     if(!g)continue
+    const translucent=e.opacity!==undefined&&e.opacity<1
+    batchId=translucent?++nextBatch:undefined;batchOpacity=translucent?e.opacity:undefined
     path(g.d,pathBounds(g.d,g.bounds),none,e.stroke,e.strokeWidth,e.dash)
     const arrow=(tip:Point,t:Point,sign:number)=>{
       const len=5*e.strokeWidth,dx=t.x*sign,dy=t.y*sign
@@ -113,10 +130,12 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
     if(e.arrow==='start'||e.arrow==='both')arrow(g.from,g.startTangent,-1)
     if(e.arrow==='end'||e.arrow==='both')arrow(g.to,g.endTangent,1)
     if(e.label){
+      batchId=translucent?++nextBatch:undefined
       const val=truncateLabel(e.label,184),w=metrics(val,12,400).width+16,box=frame(g.label.x-w/2,g.label.y-12,w,24)
       path(rect(box.left,box.top,w,24,5),box,'#ffffff','#d7dde5',1,false,labels)
       text(val,box.left+8,g.label.y+4.4,12,400,'#202631',labels)
     }
+    batchId=batchOpacity=undefined
   }
   for(const n of [...nodes].sort(orderNodes)){
     if(!selected.has(n.id))continue
@@ -130,7 +149,8 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
     }
     // Keep old command coordinates for legacy nodes. For a transformed node,
     // build in local coordinates; refit every ink/text bound into world space.
-    currentTransform=hasTransform(n)?Object.freeze(nodeMatrix(n)):undefined
+    const customMind=n.kind==='mind'&&customMindAppearance(n)
+    currentTransform=hasTransform(n)||customMind?Object.freeze(nodeMatrix(n)):undefined
     const x=currentTransform?0:n.x,y=currentTransform?0:n.y,{width:w,height:h}=n,box=frame(x,y,w,h)
     if(n.kind==='image'){add({kind:'image',assetId:n.assetId,bounds:box,...(currentTransform?{imageBounds:Object.freeze({...box})}:{})});continue}
     if(n.kind==='stroke'){
@@ -148,21 +168,38 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
     if(n.kind==='shape'){
       const d=n.shape==='ellipse'?ellipse(x,y,w,h):n.shape==='rectangle'?rect(x,y,w,h):
         'M '+(x+w/2)+' '+y+' L '+(x+w)+' '+(y+h/2)+' L '+(x+w/2)+' '+(y+h)+' L '+x+' '+(y+h/2)+' Z'
-      if(n.fill!=='transparent'||n.strokeWidth>0&&n.stroke!=='transparent')path(d,box,n.fill==='transparent'?none:n.fill,n.stroke,n.stroke==='transparent'?0:n.strokeWidth)
-    }else if(n.kind!=='text')path(rect(x,y,w,h,n.kind==='note'?6:n.parentId===null?15:12),box,n.fill)
-    if(!n.text.trim())continue
+      path(d,box,n.fill==='transparent'?none:n.fill,n.stroke,n.stroke==='transparent'?0:n.strokeWidth,false,commands,
+        {...(n.fillOpacity!==undefined?{fillOpacity:n.fillOpacity}:{}),...(n.strokeOpacity!==undefined?{strokeOpacity:n.strokeOpacity}:{})})
+    }else if(n.kind==='note')path(rect(x,y,w,h,6),box,n.fill,undefined,0,false,commands,n.fillOpacity!==undefined?{fillOpacity:n.fillOpacity}:{})
+    else if(n.kind==='text'){
+      if(n.showBackground)path(rect(x,y,w,h),box,n.backgroundColor??'#ffffff',undefined,0,false,commands,{fillOpacity:n.backgroundOpacity??1})
+      if(n.showBorder){
+        const lw=Math.min(n.borderWidth??1,w,h)
+        if(lw>0){const r=lw/2;path(rect(x+r,y+r,w-lw,h-lw),frame(x+r,y+r,w-lw,h-lw),none,n.borderColor??'#536e83',lw,false,commands,{strokeOpacity:n.borderOpacity??1})}
+      }
+    }else if(customMind){
+      const kind=n.mindShape??'rounded',d=outlinePath(kind,w,h),stroke=n.stroke??'#536e83',lw=n.strokeWidth??1
+      const style={fillOpacity:n.fillOpacity??1,strokeOpacity:n.strokeOpacity??1}
+      path(d,box,n.fillEnabled===false?none:n.fill,stroke,lw,false,commands,style)
+      path(outlineDetails(kind,w,h),box,none,stroke,lw,false,commands,style)
+    }else path(rect(x,y,w,h,n.parentId===null?15:12),box,n.fill)
+    const opacity=n.kind==='text'||n.kind==='mind'?n.textOpacity??1:1
+    if(!n.text.trim()||!opacity)continue
     chars+=n.text.length;if(chars>300_000)throw problem()
     const pad=n.kind==='note'?15:n.kind==='mind'?14:4,size=n.kind==='shape'?18:n.fontSize
     const weight=n.kind==='text'&&n.bold?700:n.kind==='mind'?(n.parentId===null?650:500):400
-    const align=n.kind==='shape'?'center':n.align,inner=Math.max(1,w-2*pad),lines=wrapText(n.text,size,weight,inner),lineH=size*1.4
-    const center=n.kind==='shape'||n.kind==='mind',start=center?y+(h-lines.length*lineH)/2:y+pad
+    const safe=customMind&&n.kind==='mind'?mindTextFrame(n):undefined
+    const clip=safe?frame(x+safe.x,y+safe.y,safe.width,safe.height):undefined
+    const tx=x+(safe?.x??pad),ty=y+(safe?.y??pad)
+    const align=n.kind==='shape'?'center':n.align,inner=Math.max(1,safe?.width??w-2*pad),lines=wrapText(n.text,size,weight,inner),lineH=size*1.4
+    const center=n.kind==='shape'||n.kind==='mind',start=safe?ty+(safe.height-lines.length*lineH)/2:center?y+(h-lines.length*lineH)/2:y+pad
     const color=n.kind==='note'?textColor(n.fill):n.kind==='shape'?(n.fill==='transparent'?'#202631':textColor(n.fill)):n.color
     for(let i=0;i<lines.length;i++){
       const value=lines[i];if(!value.trim())continue
-      const m=metrics(value,size,weight),lx=x+pad+(align==='left'?0:align==='center'?(inner-m.width)/2:inner-m.width)
+      const m=metrics(value,size,weight),lx=tx+(align==='left'?0:align==='center'?(inner-m.width)/2:inner-m.width)
       const ascent=m.fontBoundingBoxAscent,descent=m.fontBoundingBoxDescent
       const baseline=start+i*lineH+(Number.isFinite(ascent+descent)?(lineH-ascent-descent)/2+ascent:size*1.03)
-      text(value,lx,baseline,size,weight,color)
+      text(value,lx,baseline,size,weight,color,commands,opacity,clip)
     }
   }
   currentTransform=undefined

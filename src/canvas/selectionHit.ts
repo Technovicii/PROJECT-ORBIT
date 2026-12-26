@@ -3,6 +3,7 @@ import { bounds, nodeHit, outlinePoints, type WorldBounds } from './nodeGeometry
 import type { Point } from './viewport.ts'
 import {hasTransform, boxCorners, localToWorld} from './nodeTransform.ts'
 import {geometryPolyline} from './preciseGeometry.ts'
+import {customMindAppearance,outlineShape,outlinePolyline} from './outline.ts'
 import { inkIntersectsBox } from './inkGeometry.ts'
 
 export function boxesIntersect(a: WorldBounds, b: WorldBounds) {
@@ -50,6 +51,13 @@ export function nodeHitsBox(n:CanvasNode,r:WorldBounds):boolean {
   if(n.kind==='geometry'){
     const stroke=n.strokeWidth/2
     return n.opacity>0&&pathHitsBox(geometryPolyline(n,growBounds(r,stroke),.05),r,stroke)
+  }
+  if(n.kind==='mind'&&customMindAppearance(n)){
+    const stroke=(n.strokeWidth??1)/2
+    if(!boxesIntersect(growBounds(bounds(n),stroke),r))return false
+    if(corners(r).some(p=>nodeHit(n,p)))return true
+    const ps=outlinePolyline(outlineShape(n),n.width,n.height).map(p=>localToWorld(n,p))
+    return ps.some((p,i)=>segmentHitsBox(p,ps[(i+1)%ps.length],r,stroke))
   }
   if(n.kind!=='stroke' && hasTransform(n)){
     const shape=n.kind==='shape',stroke=shape&&n.stroke!=='transparent'?n.strokeWidth/2:0

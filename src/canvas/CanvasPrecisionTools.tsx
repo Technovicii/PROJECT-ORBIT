@@ -75,8 +75,8 @@ export function PrecisionHandles({editor,selected,area,view,size,rotate,disabled
   </>
 }
 export function PreciseNumber({label,value,apply,min=-10000000,max=10000000}:{label:string;value:number;apply:(n:number)=>void;min?:number;max?:number}){
-  return <label className="canvas-property-field"><span>{label}</span><input aria-label={label} type="number" step="any" min={min} max={max} defaultValue={f(value)} key={value} onBlur={e=>{const el=e.currentTarget,n=el.valueAsNumber;if(el.validity.valid&&Number.isFinite(n)&&n!==Number(f(value)))apply(n);else el.value=f(value)}}
-    onKeyDown={e=>{if(e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}if(e.key==='Escape'){e.preventDefault();e.currentTarget.value=f(value);e.currentTarget.blur()}}}/></label>
+  return <label className="canvas-property-field"><span>{label}</span><input aria-label={label} type="number" step="any" min={min} max={max} defaultValue={value} key={value} onBlur={e=>{const el=e.currentTarget,n=el.valueAsNumber;if(el.validity.valid&&Number.isFinite(n)&&n!==value)apply(n);else el.value=String(value)}}
+    onKeyDown={e=>{if(e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}if(e.key==='Escape'){e.preventDefault();e.currentTarget.value=String(value);e.currentTarget.blur()}}}/></label>
 }
 export function GeometryDimensions({node,patch}:{node:GeometryNode;patch:(n:GeometryNode)=>void}){
   const p=geometryControlPoints(node),a=p[0],b=p[1],len=distance(a,b),r=Math.atan2(b.y-a.y,b.x-a.x)

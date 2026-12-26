@@ -1,6 +1,9 @@
 import { worldBox } from './nodeTransform.ts'
+import { customMindAppearance, mindTextFrame, outlineMinimum, outlineShape, outlineTextBox } from './outline.ts'
+import { nodePorts } from './nodeGeometry.ts'
+import { wrapText } from './exportText.ts'
 import { CanvasError } from './model.ts'
-import { createNode, maxNodeCoordinate, maxNodeSize, type CanvasNode, type MindNode, type NodeChange } from './nodes.ts'
+import { createNode, checkedNode, maxNodeCoordinate, maxNodeSize, type CanvasNode, type MindNode, type NodeChange } from './nodes.ts'
 import type { CanvasView } from './model.ts'
 import type { Point, Size } from './viewport.ts'
 
@@ -76,7 +79,7 @@ export function mindTreeLines(nodes:readonly CanvasNode[]) {
   return [...index.byId.values()].flatMap(n=>{
     if(n.parentId===null||hidden.has(n.id))return []
     const p=index.byId.get(n.parentId)!
-    return [{id:'tree:'+n.id,from:{x:p.x+p.width,y:p.y+p.height/2},to:{x:n.x,y:n.y+n.height/2},
+    return [{id:'tree:'+n.id,from:nodePorts(p).right,to:nodePorts(n).left,
       stroke:n.color,width:p.parentId===null?2.5:1.6}]
   })
 }
@@ -155,7 +158,87 @@ export function mindDraft(nodes:readonly CanvasNode[],boardId:string,selectedId:
   return {...draft,...palette,parentId:parent.id,order:slot,fontSize:depth1?22:18,
     x:Math.min(maxNodeCoordinate,parent.x+parent.width+horizontalGap),y:parent.y}
 }
+/** Estimate a conservative number of visual lines in pure environments.
+ * Browser/worker measurements use the production text shaper; the fallback
+ * is intentionally conservative for CJK, mixed scripts and long words. */
+function estimatedLines(text:string,width:number,fontSize:number,weight:number):number{
+  const cols=Math.max(1,Math.floor(width/(fontSize*1.12)))
+  let lines=text.replace(/\r\n?/g,'\n').split('\n').reduce((n,s)=>n+Math.max(1,Math.ceil([...s].length/cols)),0)
+  if(typeof OffscreenCanvas!=='undefined'||typeof document!=='undefined'){
+    // Include actual font shaping. The conservative estimate leaves room for
+    // platform font fallback and CSS word breaking.
+    try{lines=Math.max(lines,wrapText(text,fontSize,weight,width).length)}catch{/* pure fallback */}
+  }
+  return Math.max(1,lines)
+}
+/** Stable intrinsic dimensions for an explicit mind shape. Width does not
+ * accumulate across repeated shape / font / brush edits. A true circle
+ * expands uniformly until the whole wrapped text fits its central safe zone. */
+export function fitMindNode(n:MindNode):MindNode{
+  const kind=outlineShape(n),stroke=customMindAppearance(n)?n.strokeWidth??1:0,min=outlineMinimum(kind,n.fontSize,stroke)
+  let width=Math.min(maxNodeSize,Math.ceil(Math.max(190,min.width)))
+  const lines=(w:number)=>estimatedLines(n.text,Math.max(1,outlineTextBox(kind,w,100).width-28-stroke),n.fontSize,n.parentId===null?650:500)
+  const requiredHeight=(w:number)=>Math.ceil((lines(w)*n.fontSize*1.4+22+stroke)/outlineTextBox(kind,100,100).height*100)
+  if(kind==='circle'){
+    const fits=(d:number)=>requiredHeight(d)<=d
+    while(!fits(width)){
+      if(width>=maxNodeSize)throw layoutError()
+      width=Math.min(maxNodeSize,width*2)
+    }
+    // Keep the smallest usable circle above the base width.
+    let lo=Math.ceil(Math.max(190,min.width)),hi=width
+    while(lo<hi){const mid=(lo+hi)>>>1;if(fits(mid))hi=mid;else lo=mid+1}
+    return {...n,width:lo,height:lo}
+  }
+  let height=Math.ceil(Math.max(64,min.height,requiredHeight(width)))
+  while(height>maxNodeSize&&width<maxNodeSize){
+    width=Math.min(maxNodeSize,width*2);height=Math.ceil(Math.max(64,min.height,requiredHeight(width)))
+  }
+  if(height>maxNodeSize)throw layoutError()
+  // The actual shared safe frame must hold even one glyph and a full line.
+  const frame=mindTextFrame({...n,width,height})
+  if(!(frame.width>=n.fontSize&&frame.height>=n.fontSize*1.4))throw layoutError()
+  return {...n,width,height}
+}
+/** Recompute a touched tree once per batch, not once per target. Pure style
+ * changes that do not alter the text safe area leave all positions untouched. */
+export function mindStyleChanges(nodes:readonly CanvasNode[],values:readonly MindNode[]):NodeChange[]{
+  const index=indexMind(nodes),next=records(nodes),roots=new Set<string>(),seen=new Set<string>()
+  for(let value of values){
+    const before=selectedMind(index,value.id)
+    if(seen.has(value.id)||value.parentId!==before.parentId||value.order!==before.order||value.boardId!==before.boardId||
+      value.revision!==before.revision||value.text!==before.text||value.collapsed!==before.collapsed)throw treeError()
+    seen.add(value.id)
+    if(value.mindShape!==before.mindShape||value.fontSize!==before.fontSize||value.strokeWidth!==before.strokeWidth)
+      value=fitMindNode(value)
+    checkedNode(value,value.boardId)
+    next.set(value.id,value)
+    if(value.width!==before.width||value.height!==before.height)roots.add(index.rootOf.get(value.id)!)
+  }
+  for(const root of roots)arrange(next,root)
+  return diff(nodes,next)
+}
+/** Restore the default automatic branch palette, without changing the
+ * relation, content, font, ordering or layout unless a new outline needs it. */
+export function defaultMindAppearances(nodes:readonly CanvasNode[],targets:readonly MindNode[]):MindNode[]{
+  const index=indexMind(nodes),paletteCache=new Map<string,{fill:string;color:string}>()
+  return targets.map(n=>{
+    let branch=selectedMind(index,n.id)
+    const trail:MindNode[]=[]
+    while(branch.parentId!==null&&!paletteCache.has(branch.id)){
+      const p=selectedMind(index,branch.parentId)
+      if(p.parentId===null)break
+      trail.push(branch);branch=p
+    }
+    const palette=paletteCache.get(branch.id)??(branch.parentId===null?{fill:'#5879b7',color:'#ffffff'}:branchPalette[branch.order%branchPalette.length])
+    paletteCache.set(branch.id,palette);for(const n of trail)paletteCache.set(n.id,palette)
+    const out={...n,...palette}
+    delete out.mindShape;delete out.fillEnabled;delete out.fillOpacity;delete out.stroke;delete out.strokeWidth;delete out.strokeOpacity;delete out.textOpacity
+    return out
+  })
+}
 export function mindInsert(nodes:readonly CanvasNode[],node:MindNode,afterSiblingId?:string):NodeChange[] {
+  if(customMindAppearance(node))node=fitMindNode(node)
   const next=records(nodes),index=indexMind(nodes)
   if(next.has(node.id))throw treeError()
   if(node.parentId===null){next.set(node.id,{...node,order:0});arrange(next,node.id);return diff(nodes,next)}
@@ -177,6 +260,8 @@ export function mindInsert(nodes:readonly CanvasNode[],node:MindNode,afterSiblin
 export function mindEdit(nodes:readonly CanvasNode[],value:MindNode):NodeChange[] {
   const index=indexMind(nodes),before=selectedMind(index,value.id)
   if(value.parentId!==before.parentId||value.order!==before.order||value.boardId!==before.boardId||value.revision!==before.revision)throw treeError()
+  if(customMindAppearance(value)&&(value.text!==before.text||value.fontSize!==before.fontSize||value.mindShape!==before.mindShape||value.strokeWidth!==before.strokeWidth||value.width!==before.width||value.height!==before.height))
+    value=fitMindNode(value)
   const next=records(nodes);next.set(value.id,value)
   arrange(next,index.rootOf.get(value.id)!)
   return diff(nodes,next)

@@ -1,3 +1,6 @@
+import { useContext } from 'react'
+import { PaletteContext } from './paletteContext'
+import { CanvasPalette } from './CanvasPalette'
 import { ChevronDown, ChevronUp, Eraser, Highlighter, PenLine, Pencil, RotateCcw, Undo2 } from 'lucide-react'
 import { defaultInkSettings, type InkSettings } from './inkSettings'
 import { inkPaths } from './inkGeometry'
@@ -18,10 +21,11 @@ function previewBrush(settings:InkSettings,kind:BrushKey){
   return inkPaths(s)
 }
 export function CanvasInkTools({tool,settings,onChange,onClose,collapsed,onToggle,onUndo,canUndo}:ToolsProps){
+  const palette=useContext(PaletteContext)
   const kind=settings.brush,b=settings.brushes[kind],current=brushTypes.find(v=>v[0]===kind)!
   const update=(patch:Partial<InkSettings>)=>onChange({...settings,...patch})
   function brush(patch:Partial<InkSettings['brushes'][BrushKey]>) {update({brushes:{...settings.brushes,[kind]:{...b,...patch}}})}
-  function color(v:string){onChange({...settings,brushes:{...settings.brushes,[kind]:{...b,color:v}},recent:[v,...settings.recent.filter(s=>s!==v)].slice(0,5)})}
+  function color(v:string){palette?.remember(v);onChange({...settings,brushes:{...settings.brushes,[kind]:{...b,color:v}},recent:[v,...settings.recent.filter(s=>s!==v)].slice(0,5)})}
   function reset(){brush(defaultInkSettings().brushes[kind])}
   function range(name:string,value:number,min:number,max:number,step:number,onValue:(v:number)=>void,suffix=''){
     return <label className="canvas-ink-slider"><span>{name}</span><input type="range" aria-label={name} min={min} max={max} step={step} value={value} onChange={e=>onValue(Number(e.target.value))}/><output>{suffix==='%'?Math.round(value*100):Math.round(value*100)/100}{suffix}</output></label>
@@ -55,6 +59,7 @@ export function CanvasInkTools({tool,settings,onChange,onClose,collapsed,onToggl
         <div className="canvas-ink-color-row"><span>颜色</span><label><input aria-label="墨色" type="color" value={b.color} onChange={e=>color(e.target.value)}/></label>
           {swatches.map(([label,v])=><button type="button" key={v} className="canvas-ink-swatch" aria-label={label} aria-pressed={b.color===v} title={label} onClick={()=>color(v)}><span style={{backgroundColor:v}}/></button>)}
         </div>
+        <CanvasPalette label="墨色" color={b.color} opacity={b.opacity} onChange={(color,opacity)=>{onChange({...settings,brushes:{...settings.brushes,[kind]:{...b,color,opacity}},recent:[color,...settings.recent.filter(s=>s!==color)].slice(0,5)})}}/>
         {!!settings.recent.length&&<div className="canvas-ink-color-row"><span>最近</span>{settings.recent.map(v=><button type="button" key={v} className="canvas-ink-swatch" aria-label={'最近色 '+v} aria-pressed={v===b.color} onClick={()=>color(v)}><span style={{backgroundColor:v}}/></button>)}</div>}
         {contrast&&<small className="canvas-ink-contrast">当前墨色在本主题背景上对比度较低，可手动更换；不会自动改变作品颜色。</small>}
         {range('透明度',b.opacity,0,1,.05,opacity=>brush({opacity}),'%')}

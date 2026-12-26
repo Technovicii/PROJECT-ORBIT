@@ -2,6 +2,7 @@ import type { CanvasNode } from './nodes.ts'
 import type { Point } from './viewport.ts'
 import { geometryControlPoints, throughArc } from './preciseGeometry.ts'
 import { localToWorld } from './nodeTransform.ts'
+import {customMindAppearance,outlineShape,outlinePolyline,outlinePorts} from './outline.ts'
 
 export type PrecisionMark={id:string;point:Point;label:string}
 type Options={origin?:Point;shift?:boolean;alt?:boolean;enabled?:boolean;previous?:string;exclude?:string;numeric?:Point}
@@ -26,6 +27,15 @@ export function snapPoints(n:CanvasNode):PrecisionMark[]{
     }else{ps.forEach((p,i)=>{add(p,k==='line'||k==='ray'&&i===1?'方向点':'端点');if(i)add(center(ps[i-1],p),'中点')})}
   }else if(n.kind==='stroke'){
     for(const part of n.paths){if(part.length){add(localToWorld(n,part[0]),'端点');if(part.length>1)add(localToWorld(n,part.at(-1)!),'端点')}}
+  }else if(n.kind==='mind'&&customMindAppearance(n)){
+    const {width:w,height:h}=n,kind=outlineShape(n)
+    const at=(p:Point,label:string)=>{const world=localToWorld(n,p);if(!marks.some(m=>Math.hypot(m.point.x-world.x,m.point.y-world.y)<1e-8))add(world,label)}
+    at({x:w/2,y:h/2},kind==='circle'?'圆心':'中心')
+    for(const p of Object.values(outlinePorts(kind,w,h)))at(p,'轮廓交点')
+    // Only actual polygon vertices are endpoints. Curve flatten samples are
+    // approximation data, not thousands of independent precision snap marks.
+    if(['rectangle','triangle','diamond','parallelogram','trapezoid','pentagon','hexagon','star'].includes(kind))
+      for(const p of outlinePolyline(kind,w,h))at(p,'端点')
   }else{
     const {width:w,height:h}=n
     const at=(x:number,y:number,label:string)=>add(localToWorld(n,{x,y}),label)

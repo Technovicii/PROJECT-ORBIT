@@ -63,7 +63,7 @@ function opPdf(op:DrawInstruction):string{
     if(op.opacity!==1||op.texture)throw Error('需要栅格化透明笔迹')
     return 'q\n'+transform+'1 0 0 1 '+num(op.x)+' '+num(op.y)+' cm\n'+rgb(op.fill)+' rg\n'+pdfPath(op.d)+'\nf\nQ\n'
   }
-  if(op.kind!=='path'||(op.opacity??1)!==1)throw Error('需要栅格化字形、图片或透明路径')
+  if(op.kind!=='path'||(op.opacity??1)!==1||(op.fillOpacity??1)!==1||(op.strokeOpacity??1)!==1||(op.batchOpacity??1)!==1)throw Error('需要栅格化字形、图片或透明路径')
   const fill=op.fill!=='none'&&op.fill!=='transparent',stroke=!!op.stroke&&op.stroke!=='none'&&op.stroke!=='transparent'&&!!op.lineWidth
   let style='1 J 1 j\n'
   if(fill)style+=rgb(op.fill)+' rg\n'
