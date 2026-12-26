@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarDays } from 'lucide-react'
 import type { TaskRevealRequest } from '../tasks/taskReveal'
 import { TasksPage } from '../tasks/TasksPage'
 import { LibraryPage } from '../library/LibraryPage'
-import { library, pageLabel, workspace, tasks, tools, type Module, type Navigate, type Page, type RegisterLeaveGuard } from '../navigation'
+import { canvas, library, pageLabel, workspace, tasks, tools, type Module, type Navigate, type Page, type RegisterLeaveGuard } from '../navigation'
+
+const CanvasPage = lazy(() => import('../canvas/CanvasPage'))
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
 const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' })
@@ -79,6 +81,13 @@ function WorkspaceArt({ id }: { id: typeof workspace[number]['id'] }) {
           <rect x="45" y="79" width="11" height="11" rx="2" fill="none" />
           <path d="M66 45h35M66 64h27M66 84h34" strokeWidth="2.5" />
         </g>
+      ) : id === 'canvas' ? (
+        <g transform="rotate(-5 80 64)">
+          <rect x="24" y="23" width="110" height="84" rx="8" fill="var(--art-back)" />
+          <rect x="32" y="15" width="110" height="84" rx="8" fill="var(--art-paper)" />
+          {Array.from({length: 24}, (_, i) => <circle key={i} cx={45 + (i % 6) * 16} cy={28 + Math.floor(i / 6) * 18} r="1.2" fill="currentColor" opacity=".58" stroke="none" />)}
+          <path d="M67 48h37m-18-18v36" strokeWidth="1.6" opacity=".9"/>
+        </g>
       ) : (
         <g transform="rotate(-8 80 64)">
           <path fill="var(--art-back)" d="M26 51 46 33h83l9 24-13 46H30Z" />
@@ -130,6 +139,7 @@ export function PageContent({ page, onNavigate, registerLeaveGuard, revealReques
   usePageTitle(page)
   if (page.id === tasks.id) return <TasksPage registerLeaveGuard={registerLeaveGuard} revealRequest={revealRequest} />
   if (page.id === library.id) return <Library />
+  if (page.id === canvas.id) return <Suspense fallback={<p className="canvas-route-loading" role="status">正在加载无限画布…</p>}><CanvasPage registerLeaveGuard={registerLeaveGuard} /></Suspense>
   if (page.id !== 'dashboard') return <Placeholder page={page} />
 
   return (

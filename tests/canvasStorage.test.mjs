@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict'
+import { before, test } from 'node:test'
+import { resolve } from 'node:path'
+import { build } from 'vite'
+import { origin, profile } from './browserProfile.mjs'
+
+let source
+before(async () => {
+  const out = await build({ configFile: false, logLevel: 'error', build: { write: false,
+    lib: { entry: resolve('src/canvas/storage.ts'), formats: ['iife'], name: 'repo' } } })
+  source = (Array.isArray(out) ? out[0] : out).output.find(c => c.type === 'chunk').code
+})
+async function load(page) {
+  await page.route(origin + '/**', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>画布持久化验收</title>' }))
+  await page.goto(origin)
+  await page.addScriptTag({ content: source })
+}
+const op = (p, method, ...args) => p.evaluate(([m, args]) => repo[m](...args), [method,args])
+const view = n => ({ cx: n, cy: -n, scale: 2 })
+const originView = { cx: 0, cy: 0, scale: 1 }
+
+test('同名板按 ID 隔离：视角不改内容时间及顺序，独立标签 CAS 只有一个成功', async t => {
+  const { page: p, tab } = await profile(t, 1100, false), q = await tab({ enterApp: false })
+  await load(p); await load(q)
+  const a = await op(p,'createBoard'), b = await op(q,'createBoard','未命名画布')
+  assert.notEqual(a.id, b.id)
+  const before = await op(p,'listBoards')
+  const first = await op(p,'interactionNow'), latest = await op(q,'interactionNow')
+  assert.ok(latest.updatedAt > first.updatedAt)
+  assert.equal(await op(q, 'persistView', a.id, view(9), latest), true)
+  assert.equal(await op(p, 'persistView', a.id, view(-100), first), false, 'late pagehide/retry cannot replace the newer gesture')
+  assert.deepEqual((await op(p,'loadBoard',a.id)).view, view(9))
+  assert.deepEqual((await op(p,'loadBoard',b.id)).view, originView)
+  assert.deepEqual(await op(p,'listBoards'), before)
+  const race = await Promise.allSettled([op(p,'renameBoard',a.id,a.revision,'第一个'), op(q,'renameBoard',a.id,a.revision,'第二个')])
+  const ok = race.filter(x => x.status === 'fulfilled').map(x=>x.value)
+  assert.equal(ok.length,1); assert.match(String(race.find(x => x.status === 'rejected').reason), /没有覆盖/)
+  assert.equal((await op(p,'loadBoard',a.id)).board.title,ok[0].title)
+  assert.deepEqual(await op(q,'loadBoard',b.id),{board:b,view:originView,viewReset:false})
+  await p.reload(); await p.addScriptTag({content:source})
+  assert.deepEqual((await op(p,'loadBoard',a.id)).view,view(9))
+  assert.deepEqual(await p.evaluate(async () => (await indexedDB.databases()).map(v => [v.name,v.version])),[['orbit.canvas',10]])
+})
+
+test('异常视角仅回正显示：读取不重写；异常内容行拒绝覆盖（包含缺少索引字段）', async t => {
+  const {page:p}=await profile(t,1100,false); await load(p)
+  const a=await op(p,'createBoard','保留此内容')
+  async function raw(store, method, value) {
+    return p.evaluate(async ([store,method,value])=>{
+      const db = await new Promise((ok,no)=>{const req=indexedDB.open('orbit.canvas');req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error)})
+      try {return await new Promise((ok,no)=>{
+        const tx = db.transaction(store, method==='get'?'readonly':'readwrite')
+        const req=tx.objectStore(store)[method](value)
+        tx.oncomplete=()=>ok(req.result);tx.onabort=()=>no(tx.error)
+      })} finally {db.close()}
+    },[store,method,value])
+  }
+  const bad={boardId:a.id,cx:99,cy:0,scale:0,updatedAt:1,writer:'test'}
+  await raw('views','put',bad)
+  assert.deepEqual(await op(p,'loadBoard',a.id),{board:a,view:originView,viewReset:true})
+  assert.deepEqual(await raw('views','get',a.id),bad)
+  await op(p,'persistView',a.id,view(7),await op(p,'interactionNow'))
+  assert.deepEqual((await op(p,'loadBoard',a.id)).view,view(7))
+  const malformed={id:a.id,title:a.title,revision:a.revision,createdAt:a.createdAt}
+  await raw('boards','put',malformed)
+  await assert.rejects(()=>op(p,'listBoards'), /记录异常/)
+  await assert.rejects(()=>op(p,'renameBoard',a.id,a.revision,'禁止覆盖'), /记录异常/)
+  assert.deepEqual(await raw('boards','get',a.id),malformed)
+})
+
+test('旧连接阻塞会立即报告且不会晚写，释放后仅显式重试执行',async t=>{
+  const {page:p,tab}=await profile(t,1100,false),q=await tab({enterApp:false});await load(p);await load(q)
+  await p.evaluate(()=>new Promise((ok,no)=>{
+    const req=indexedDB.open('orbit.canvas',1)
+    req.onsuccess=()=>{globalThis.held=req.result;ok()};req.onerror=()=>no(req.error)
+  }))
+  await assert.rejects(()=>op(q,'createBoard','不能晚写'), /旧页面阻塞/)
+  await p.evaluate(()=>held.close())
+  await assert.doesNotReject(async()=>{await q.waitForFunction(async()=>{try{return (await repo.listBoards()).length===0}catch{return false}})})
+  const b=await op(q,'createBoard','明确重试')
+  assert.deepEqual((await op(q,'listBoards')).map(v=>v.id),[b.id])
+})
+
+test('未来数据库被拒绝读写：旧客户端不修复也不删除数据',async t=>{
+  const {page:p}=await profile(t,1100,false);await load(p)
+  await p.evaluate(()=>new Promise((ok,no)=>{
+    const req=indexedDB.open('orbit.canvas',20)
+    req.onupgradeneeded=()=>req.result.createObjectStore('future').put('保留','marker')
+    req.onsuccess=()=>{req.result.close();ok()};req.onerror=()=>no(req.error)
+  }))
+  await assert.rejects(()=>op(p,'createBoard','不能实施的晚写'),/版本/)
+  await assert.rejects(()=>op(p,'listBoards'),/版本/)
+  const snapshot=await p.evaluate(()=>new Promise((ok,no)=>{
+    const req=indexedDB.open('orbit.canvas')
+    req.onsuccess=()=>{
+      const db=req.result,tx=db.transaction('future'),r=tx.objectStore('future').get('marker')
+      tx.oncomplete=()=>{ok([db.version,[...db.objectStoreNames],r.result]);db.close()}
+      tx.onabort=()=>no(tx.error)
+    };req.onerror=()=>no(req.error)
+  }))
+  assert.deepEqual(snapshot,[20,['future'],'保留'])
+})
+
+test('初始读连接故障可重试；新建第二表空间不足时整笔回滚，显式重试后才新增',async t=>{
+  const {page:p}=await profile(t,1100,false);await load(p)
+  const old=await op(p,'createBoard','原有合成画布')
+  await p.reload()
+  await p.evaluate(()=>{
+    const original=IDBDatabase.prototype.transaction, add=IDBObjectStore.prototype.add
+    globalThis.readFault=true;globalThis.quotaFault=false
+    IDBDatabase.prototype.transaction=function(stores,mode,...rest) {
+      if(this.name==='orbit.canvas' && readFault && (!mode || mode==='readonly')) throw new DOMException('Synthetic','UnknownError')
+      return original.call(this,stores,mode,...rest)
+    }
+    IDBObjectStore.prototype.add=function(...args){
+      if(this.transaction.db.name==='orbit.canvas' && this.name==='views' && quotaFault) throw new DOMException('Synthetic','QuotaExceededError')
+      return add.apply(this,args)
+    }
+  })
+  await p.addScriptTag({content:source})
+  await assert.rejects(()=>op(p,'listBoards'),/读取/)
+  await p.evaluate(()=>{globalThis.readFault=false})
+  assert.deepEqual(await op(p,'listBoards'),[old])
+  await p.evaluate(()=>{globalThis.quotaFault=true})
+  await assert.rejects(()=>op(p,'createBoard','不应留下半张画布'),/空间不足/)
+  assert.deepEqual(await op(p,'listBoards'),[old])
+  await p.evaluate(()=>{globalThis.quotaFault=false})
+  const added=await op(p,'createBoard','正常重试')
+  assert.deepEqual((await op(p,'listBoards')).map(x=>x.id).sort(),[old.id,added.id].sort())
+})

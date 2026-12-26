@@ -1,5 +1,5 @@
 import {
-  Archive, Boxes, FlaskConical, LayoutDashboard, ListChecks, Settings, Sparkles,
+  Archive, Boxes, PanelsTopLeft, FlaskConical, LayoutDashboard, ListChecks, Settings, Sparkles,
 } from 'lucide-react'
 
 export const dashboard = {
@@ -17,9 +17,15 @@ export const tasks = {
   description: '记录待办，查看截止时间',
 } as const
 
+export const canvas = {
+  id: 'canvas', name: 'Canvas', icon: PanelsTopLeft, title: '无限画布',
+  description: '在无限空间整理创意与灵感',
+} as const
+
 export const workspace = [
   tasks,
   library,
+  canvas,
 ] as const
 
 export const tools = [
@@ -38,7 +44,7 @@ export type Page = typeof dashboard | Module
 export type Navigate = (page: Page) => void
 
 export function pageLabel(page: Page) {
-  return page.id === library.id || page.id === tasks.id ? `${page.name} ${page.title}` : page.name
+  return page.id === library.id || page.id === tasks.id || page.id === canvas.id ? `${page.name} ${page.title}` : page.name
 }
 
 export type RegisterLeaveGuard = (guard: (() => boolean) | null) => void

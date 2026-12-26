@@ -52,7 +52,7 @@ export function MainLayout({ page, onNavigate, onViewTask, children }: Props) {
       <div className="workspace">
         <Header name={pageLabel(page)} onMenu={openDrawer} drawerOpen={drawerOpen}
           sidebarExpanded={sidebarExpanded} onToggleSidebar={toggleSidebar} onViewTask={onViewTask} />
-        <main key={page.id}>{children}</main>
+        <main key={page.id} className={page.id === 'canvas' ? 'canvas-main' : undefined}>{children}</main>
       </div>
     </div>
   )
