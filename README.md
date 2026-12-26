@@ -85,18 +85,18 @@ V2 流式路径的格式上限为每件 100 MiB、逻辑总量 1 GiB、实际 ZI
 
 **资料看似消失时：** IndexedDB 按网址来源（协议、主机名、端口）和浏览器配置隔离，Vite 开发服务与预览服务端口不同、端口占用时也可能自动切换；请先回到原来完整、精确的 URL 和浏览器配置核对，勿清除站点数据。如果有意迁移，请先在旧地址导出并在独立空库验证备份，再到新地址的空库恢复。
 
-Assets 继续作为独立模块保留。原件在 Library 归档一次、由 Projects 或 Assets 引用的做法仍是待确认建议。
+Assets 继续作为独立模块保留。原件在 Library 归档一次、由 Assets 引用的做法仍是待确认建议。
 
 ## 计划中的工作方式
 
-现在可通过 Dashboard 入口进入 Tasks 记录当天待办。Dashboard 自动任务汇总、Projects 项目管理、Intelligence 和 Laboratory 的业务功能仍在规划。
+现在可通过 Dashboard 入口进入 Tasks 记录当天待办。Dashboard 自动任务汇总、Intelligence 和 Laboratory 的业务功能仍在规划。原 Projects 占位板块已移除，不存储项目记录。
 
-首个可用版本仍计划串联项目、任务和控制台；现阶段独立 Tasks 已能持久化日常任务及完成状态。
+首个可用版本仍计划串联任务和控制台；现阶段独立 Tasks 已能持久化日常任务及完成状态。
 
 ## 技术规划
 
 - 使用 React 和 TypeScript 构建界面，使用 Vite 提供开发与构建环境。
-- 资料库与任务中心使用 Dexie.js 访问各自的 IndexedDB 数据库；项目持久化仍在规划中。
+- 资料库与任务中心使用 Dexie.js 访问各自的 IndexedDB 数据库。
 - 使用 Git 管理版本，通过 GitHub 托管仓库。
 
 ## 文档导航

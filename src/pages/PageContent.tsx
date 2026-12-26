@@ -79,14 +79,6 @@ function WorkspaceArt({ id }: { id: typeof workspace[number]['id'] }) {
           <rect x="45" y="79" width="11" height="11" rx="2" fill="none" />
           <path d="M66 45h35M66 64h27M66 84h34" strokeWidth="2.5" />
         </g>
-      ) : id === 'projects' ? (
-        <g transform="rotate(-10 80 64)">
-          <path fill="var(--art-back)" d="M28 94V29q0-6 6-6h31l13 13h48q6 0 6 6v52q0 6-6 6H34q-6 0-6-6Z" />
-          <rect x="39" y="39" width="83" height="52" rx="4" fill="var(--art-paper)" transform="rotate(-7 80 65)" />
-          <rect x="37" y="45" width="88" height="48" rx="4" fill="var(--art-paper)" />
-          <path fill="var(--art-front)" d="M28 94 18 58q-1-5 4-5h91q5 0 6 5l10 38q1 4 5 2-2 4-9 4H38q-8 0-10-8Z" />
-          <path d="M36 66h25m-23 6h15" strokeWidth="2.2" />
-        </g>
       ) : (
         <g transform="rotate(-8 80 64)">
           <path fill="var(--art-back)" d="M26 51 46 33h83l9 24-13 46H30Z" />

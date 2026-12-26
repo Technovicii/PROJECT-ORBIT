@@ -1,5 +1,5 @@
 import {
-  Archive, Boxes, FlaskConical, FolderKanban, LayoutDashboard, ListChecks, Settings, Sparkles,
+  Archive, Boxes, FlaskConical, LayoutDashboard, ListChecks, Settings, Sparkles,
 } from 'lucide-react'
 
 export const dashboard = {
@@ -19,7 +19,6 @@ export const tasks = {
 
 export const workspace = [
   tasks,
-  { id: 'projects', name: 'Projects', icon: FolderKanban, title: '项目管理', description: '整理项目目标与阶段进度' },
   library,
 ] as const
 
