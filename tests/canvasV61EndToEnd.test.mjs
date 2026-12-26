@@ -71,12 +71,12 @@ test('完整使用场景：从锁定底图鼠标绘制、标注和导图修订�
   return {text:a.text,tinted,ink,encoded:a.canvas.toDataURL('image/png').split(',')[1],size:[a.canvas.width,a.canvas.height]}
  },[...pdf.bytes]);assert.ok(rendered.tinted>700&&rendered.ink>90,JSON.stringify({tinted:rendered.tinted,ink:rendered.ink,size:rendered.size}))
  assert.doesNotMatch(rendered.text,/远端材料备注/);await outputFile('50-16-story-export.png',Buffer.from(rendered.encoded,'base64'));await outputFile('50-story-output.pdf',pdf.bytes)
- d=await popup(p,'保存可编辑副本');const arc=await downloaded(p,()=>button(d,'保存可编辑副本').click());assert.match(arc.filename,/\.orbitcanvas$/)
- await outputFile('50-story-project.orbitcanvas',arc.bytes);const zip=new ZipReader(new Uint8ArrayReader(arc.bytes),{useWebWorkers:false})
+ d=await popup(p,'保存可编辑副本');const arc=await downloaded(p,()=>button(d,'保存可编辑副本').click());assert.equal(arc.filename,'轴承座 · 装配校核.cvs')
+ await outputFile('50-story-project.cvs',arc.bytes);const zip=new ZipReader(new Uint8ArrayReader(arc.bytes),{useWebWorkers:false})
  try{const files=await zip.getEntries(),manifest=JSON.parse(Buffer.from(await files.find(e=>e.filename==='manifest.json').getData(new Uint8ArrayWriter())).toString())
   assert.equal(manifest.formatVersion,2);assert.equal(manifest.counts.nodes,finished.nodes.length);assert.equal(manifest.counts.groups,1);assert.equal(manifest.counts.assets,1)}finally{await zip.close()}
  await button(d,'关闭').click();await back(p);await button(p,'导入').click();d=p.getByRole('dialog',{name:'导入画布',exact:true})
- await d.getByLabel('选择 .orbitcanvas 文件').setInputFiles({name:'复核图板.orbitcanvas',mimeType:'application/zip',buffer:arc.bytes})
+ await d.getByLabel('选择 ORBIT 可编辑画布文件').setInputFiles({name:arc.filename,mimeType:'application/octet-stream',buffer:arc.bytes})
  await d.getByText(/校验通过/).waitFor();await button(d,'确认导入').click();await button(d,'打开新画布').click();await surface(p).waitFor();await idleFrame(p)
  const after=await dbRows(p),copy=after.boards.find(b=>b.id!==ids.board);assert.ok(copy)
  const rcopy=after.nodes.filter(n=>n.boardId===copy.id);assert.equal(rcopy.length,finished.nodes.length)

@@ -99,7 +99,7 @@ class EditableReader extends BoundedArchiveReader{
 export function inspectEditableArchive(file:Blob,options:ArchiveOptions={}):Promise<PreparedEditableArchive>{
   return guarded(options,async()=>{
     const l=effectiveLimits(options.limits),signal=options.signal
-    requireArchive(file instanceof Blob&&file.size>0,'请选择非空的 .orbitcanvas 文件。')
+    requireArchive(file instanceof Blob&&file.size>0,'请选择非空的 ORBIT 可编辑画布文件。')
     const maxDirectory=256*1024 // Canvas policy, independent of Library backup versions.
     const {count,start}=await directoryBounds(file,l.archiveBytes,l.assets+2,maxDirectory)
     requireArchive(count>=2&&count<=l.assets+2,'工程文件条目数量不正确或超限。')

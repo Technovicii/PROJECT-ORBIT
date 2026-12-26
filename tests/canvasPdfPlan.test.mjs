@@ -40,10 +40,30 @@ test('PDF refuses malformed, excessive dimensions and pages; fit warns when too 
 test('safe file names keep Unicode, enforce suffix, reject private path/control characters and reserved names',()=>{
   assert.equal(canvasFilename('卡车方案.pdf','pdf'),'卡车方案.pdf')
   assert.equal(canvasFilename('../a/b:c*?','png'),'_a_b_c__.png')
-  assert.equal(canvasFilename('CON','orbitcanvas'),'_CON.orbitcanvas')
+  assert.equal(canvasFilename('CON','cvs'),'_CON.cvs')
   assert.equal(canvasFilename('...','jpg'),'未命名画布.jpg')
   assert.equal([...canvasFilename('中'.repeat(150),'svg').split('.')[0]].length,120)
   assert.throws(()=>canvasFilename('测试','exe'),/未知/)
+})
+test('editable names append exactly one lowercase .cvs to a safe NFC stem, regardless of the old extension',()=>{
+  const cases=[
+    ['机械设计方案','机械设计方案.cvs'],['方案.v2.orbitcanvas','方案.v2.cvs'],
+    ['稿.v1.CvS.OrBiTcAnVaS.CVS','稿.v1.cvs'],['方案.ORBITCANVAS.cvs. ','方案.cvs'],
+    ['请保留.cvs.作为正文.v1','请保留.cvs.作为正文.v1.cvs'],['记录.csv','记录.csv.cvs'],
+    ['..','未命名画布.cvs'],['  ','未命名画布.cvs'],['.CVS.orbitcanvas','未命名画布.cvs'],
+    ['NUL.OrBitCanvas','_NUL.cvs'],['跨/目录🧭.CVS','跨_目录🧭.cvs'],
+    ['e\u0301.v3.CvS','é.v3.cvs'],['🧭'.repeat(121)+'.OrBitCanvas','🧭'.repeat(120)+'.cvs'],
+    // Truncation can expose a previously internal known suffix or trailing dot.
+    ['中'.repeat(116)+'.cVs.名称','中'.repeat(116)+'.cvs'],
+  ]
+  for(const [raw,expected] of cases){
+    for(const ext of ['cvs','.CVS','orbitcanvas']){
+      const out=canvasFilename(raw,ext);assert.equal(out,expected,raw+' / '+ext)
+      assert.equal(canvasFilename(out,ext),out,'preview, picker and download must agree')
+    }
+  }
+  for(const ext of ['png','jpg','svg','pdf'])
+    assert.equal(canvasFilename('作品.cvs',ext),'作品.cvs.'+ext)
 })
 test('native destination selected before rendering; cancellation is not a download; rejected writes abort',async()=>{
   const previous=globalThis.window
@@ -59,6 +79,21 @@ test('native destination selected before rendering; cancellation is not a downlo
     assert.equal((await chooseCanvasSave('作品.pdf','pdf')).kind,'download')
     const bad={kind:'picker',filename:'x.pdf',handle:{createWritable:async()=>({write:async()=>{throw Error('disk full')},close:async()=>{throw Error('must not close')},abort:async()=>calls.push('aborted')})}}
     await assert.rejects(saveCanvasFile(new Blob(['abc']),'x.pdf',undefined,bad),/disk full/);assert.equal(calls.at(-1),'aborted')
+  }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
+})
+
+test('manual picker name must end in one lowercase .cvs before opening a writer; never writes to legacy user files',async()=>{
+  const previous=globalThis.window
+  let opened=0
+  try{
+    for(const name of ['既有工程.orbitcanvas','现有.CVS','混合.oRbItCaNvAs.cvs','末尾.csv','报告.cvs.cvs']){
+      globalThis.window={showSaveFilePicker:async()=>({name,createWritable:async()=>{opened++;throw Error('must not open')}})}
+      await assert.rejects(chooseCanvasSave('报告.cvs','cvs'),/\.cvs/,name)
+    }
+    assert.equal(opened,0)
+    globalThis.window={showSaveFilePicker:async()=>({name:'允许用户改用此名称.v3.cvs',createWritable:async()=>{opened++}})}
+    const target=await chooseCanvasSave('默认.cvs','cvs')
+    assert.equal(target.kind,'picker');assert.equal(target.filename,'允许用户改用此名称.v3.cvs');assert.equal(opened,0)
   }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
 })
 
