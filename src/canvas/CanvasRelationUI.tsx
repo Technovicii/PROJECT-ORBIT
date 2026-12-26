@@ -5,6 +5,7 @@ import { Settings2, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Edit3, Ellips
 import type { CanvasEdge } from './edges'
 import type { CanvasNode, MindNode } from './nodes'
 import type { Point, Size } from './viewport'
+import { positionEdgeBar } from './edgeBarPosition'
 
 export type MindAction='child'|'sibling'|'up'|'down'|'fold'|'move'|'delete'|'organize'|'focus'|'edit'|'connect'
 const menuActions:{action:MindAction;label:string;icon:React.ReactNode}[]=[
@@ -66,15 +67,21 @@ const lineColors=[['青灰','#536e83'],['蓝色','#487fda'],['绿色','#168f88']
 function EdgeOption({label,value,options,onChange}:{label:string;value:string;options:string[][];onChange:(v:string)=>void}) {
   return <label className="canvas-property-field"><span>{label}</span><select aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>{(options.some(x=>x[1]===value)?options:[['当前',value],...options]).map(([name,val])=><option key={val} value={val}>{name}</option>)}</select></label>
 }
-export function EdgeControls({edge,anchor,size,enabled,onStyle,onEdit,onDelete,editing,onLabel,onSubmit,onCancel,editingBusy,editingReadOnly,brush}:{
+export function EdgeControls({edge,anchor,endpoints,size,enabled,onStyle,onEdit,onDelete,editing,onLabel,onSubmit,onCancel,editingBusy,editingReadOnly,brush}:{
   brush?:React.ReactNode;
-  edge:CanvasEdge;anchor:Point;size:Size;enabled:boolean;onStyle:(edge:CanvasEdge)=>void;onEdit:()=>void;onDelete:()=>void;
+  edge:CanvasEdge;anchor:Point;endpoints:readonly Point[];size:Size;enabled:boolean;onStyle:(edge:CanvasEdge)=>void;onEdit:()=>void;onDelete:()=>void;
   editing:string|null;onLabel:(text:string)=>void;onSubmit:()=>void;onCancel:()=>void;editingBusy:boolean;editingReadOnly:boolean
 }) {
   const palette=useContext(PaletteContext)
   const [more,setMore]=useState(false)
   const composing=useRef(false),labelBox=useRef<HTMLDivElement>(null)
   const editingOpen=editing!==null
+  const actionBar=useRef<HTMLDivElement>(null),[barSize,setBarSize]=useState<Size>({width:245,height:44})
+  useLayoutEffect(()=>{
+    const el=actionBar.current;if(!el)return
+    const measure=()=>{const width=el.offsetWidth,height=el.offsetHeight;setBarSize(old=>old.width===width&&old.height===height?old:{width,height})}
+    measure();const ro=new ResizeObserver(measure);ro.observe(el);return ()=>ro.disconnect()
+  },[])
   useLayoutEffect(()=>{
     if(!editingOpen)return
     const el=labelBox.current,root=el?.closest<HTMLElement>('.canvas-editor')
@@ -83,10 +90,10 @@ export function EdgeControls({edge,anchor,size,enabled,onStyle,onEdit,onDelete,e
     inset();window.visualViewport?.addEventListener('resize',inset);window.visualViewport?.addEventListener('scroll',inset)
     return()=>{window.visualViewport?.removeEventListener('resize',inset);window.visualViewport?.removeEventListener('scroll',inset)}
   },[editingOpen])
-  const left=Math.max(8,Math.min(size.width-245,anchor.x-100)),top=Math.max(68,Math.min(size.height-110,anchor.y-64))
+  const {left,top}=positionEdgeBar(anchor,endpoints,size,barSize)
   const patch=(p:Partial<CanvasEdge>)=>onStyle({...edge,...p})
   return <>
-    <div className="canvas-selection-bar canvas-edge-bar canvas-float" data-canvas-interactive style={{left,top}}>{brush}
+    <div ref={actionBar} className="canvas-selection-bar canvas-edge-bar canvas-float" data-canvas-interactive style={{left,top}}>{brush}
       <button aria-label="编辑连线标签" title="编辑连线标签" disabled={!enabled} onClick={onEdit}><Edit3/></button>
       <label><span className="canvas-visually-hidden">线型</span><select aria-label="线型" disabled={!enabled} value={edge.path} onChange={e=>patch({path:e.target.value as CanvasEdge['path']})}><option value="straight">直线</option><option value="elbow">折线</option><option value="curve">曲线</option></select></label>
       <button aria-label="更多连线样式" aria-expanded={more} title="更多连线样式" onClick={()=>setMore(!more)}><Ellipsis/></button>

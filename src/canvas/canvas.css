@@ -215,6 +215,8 @@
 .canvas-mind-count {position:absolute;left:100%;top:50%;transform:translate(-45%,-50%);min-width:30px!important;height:30px!important;color:var(--accent-text)!important;background:var(--surface);border:1px solid var(--accent);border-radius:99px!important;box-shadow:var(--shadow);font-size:13px}
 .canvas-mind-bar button {gap:3px;white-space:nowrap}
 .canvas-v2[data-tool="line"] .canvas-surface,.canvas-v2[data-tool="mind"] .canvas-surface {cursor:crosshair}
+/* Stable intrinsic action-bar dimensions avoid width/position feedback in ResizeObserver. */
+.canvas-v2 .canvas-edge-bar {width:max-content;max-width:calc(100% - 16px);box-sizing:border-box;flex-wrap:wrap}
 .canvas-edge-bar select {font:inherit;border:1px solid var(--edge);border-radius:6px;height:35px;color:var(--text);background:var(--surface);padding:0 5px}
 .canvas-edge-label-edit {position:absolute;left:50%;bottom:calc(var(--cs-bottom) + 55px);z-index:6;transform:translateX(-50%);width:min(330px,calc(100% - 20px));padding:8px;display:flex;flex-wrap:wrap;gap:4px}
 .canvas-edge-label-edit textarea {display:block;width:100%;resize:vertical;min-height:72px;max-height:38cqh;background:var(--input);border:1px solid var(--edge);border-radius:6px;color:var(--text);font:inherit;padding:8px;}

@@ -382,6 +382,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   }
   function activate(next:CanvasTool) {
     if(nav.temporary){setNotice('当前为导图临时展开预览，关闭板内搜索后可继续编辑。');return}
+    if(helpOpen&&next!=='select'&&next!=='hand'&&!locked())showHelp(false)
     if(strokeEditor.dirty())strokeEditor.cancel()
     if(brush.mode)brush.clear()
     if(next==='geometry'){
@@ -669,8 +670,9 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     return mindTreeLines(shifted).filter(t=>v4.index.visibleNodeIds.has(t.id.slice(5)))
   },[graphNodes,movingIds,rootMove,previewRoot,v4.move,v4.index])
   const chosenEdge=selectedEdge()
-  const edgeMiddle=chosenEdge?edgeGeometry(chosenEdge,previewNodes,viewport.view.scale)?.label:null
-  const edgeAnchor=edgeMiddle?worldToScreen(edgeMiddle,viewport.view,viewport.size):null
+  const selectedEdgeGeometry=chosenEdge?edgeGeometry(chosenEdge,previewNodes,viewport.view.scale):null
+  const edgeAnchor=selectedEdgeGeometry?worldToScreen(selectedEdgeGeometry.label,viewport.view,viewport.size):null
+  const edgeEndpoints=selectedEdgeGeometry?[selectedEdgeGeometry.from,selectedEdgeGeometry.to].flatMap(p=>{const q=worldToScreen(p,viewport.view,viewport.size);return q?[q]:[]}):[]
   const selected=!v4.composite&&v4.index.editableNodeIds.has(scene.selected??'')?previewNodes.find(n=>n.id===scene.selected):undefined
   const keep=new Set([scene.selected,scene.edit?.node.id,preview&&preview.type!=='create'?preview.id:null].filter((x):x is string=>!!x))
   const bounds=visibleBounds(viewport.view,viewport.size)
@@ -844,7 +846,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     {selected&&selected.kind!=='mind'&&!scene.edit&&isSelectedVisible&&boardTop&&<CanvasSelectionBar brush={brushButton(selected)} anchor={boardTop} bottom={boardBottom??undefined} size={viewport.size} node={selected} enabled={!uiLocked} menu={menu} setMenu={setMenu} panel={properties} setPanel={setProperties} run={nodeAction}/>}
     {selected&&selected.kind!=='mind'&&properties&&!scene.edit&&<CanvasProperties strokeEditor={strokeEditor} key={selected.id} node={selected} enabled={!uiLocked} onPatch={patch} onTransform={transform} onAction={nodeAction} onClose={()=>setProperties(false)}/>}
     {targetMode&&selected&&!scene.edit&&<CanvasTargetPanel key={targetMode+selected.id} kind={targetMode} targets={targetNodes} onClose={()=>setTargetMode(null)} onConfirm={confirmTarget} enabled={!uiLocked}/>}
-    {chosenEdge&&edgeAnchor&&!scene.edit&&<EdgeControls brush={brushButton(chosenEdge)} key={chosenEdge.id} edge={chosenEdge} anchor={edgeAnchor} size={viewport.size} enabled={!uiLocked} onStyle={v=>void patchEdge(v)} onEdit={()=>editEdge(chosenEdge.id)} onDelete={()=>void deleteEdge()} editing={edgeEdit?.text??null} onLabel={text=>setEdgeEdit(old=>old?{...old,text}:old)} onSubmit={()=>void submitEdge()} onCancel={cancelEdge} editingBusy={!!scene.state?.busy} editingReadOnly={!!scene.state?.busy||!!scene.state?.error}/>}
+    {chosenEdge&&edgeAnchor&&!scene.edit&&<EdgeControls brush={brushButton(chosenEdge)} key={chosenEdge.id} edge={chosenEdge} anchor={edgeAnchor} endpoints={edgeEndpoints} size={viewport.size} enabled={!uiLocked} onStyle={v=>void patchEdge(v)} onEdit={()=>editEdge(chosenEdge.id)} onDelete={()=>void deleteEdge()} editing={edgeEdit?.text??null} onLabel={text=>setEdgeEdit(old=>old?{...old,text}:old)} onSubmit={()=>void submitEdge()} onCancel={cancelEdge} editingBusy={!!scene.state?.busy} editingReadOnly={!!scene.state?.busy||!!scene.state?.error}/>}
     {v4.panel&&<CanvasLayerPanel nodes={scene.nodes} edges={scene.edges} groups={v4.groups} selected={v4.keys} locked={uiLocked} onClose={()=>{v4.setPanel(false);viewport.surfaceRef.current?.focus()}} onSelect={v4.layerSelect} onAction={v4.layerAction}/>}
     {v4.composite&&!scene.edit&&!v4.marquee&&!v4.move&&<BatchTransform rotation={v4.keys.length===1&&v4.keys[0].startsWith('group:')?v4.index.groupMap.get(v4.keys[0].slice(6))?.rotation??0:0} open={batchTransform} toggle={()=>setBatchTransform(!batchTransform)} run={transform} reason={v4.mindCount?'导图由自动布局管理，不能旋转或翻转。':''}/>}
     {v4.composite&&batchAnchor&&!scene.edit&&!v4.marquee&&!v4.move&&<CanvasBatchBar count={v4.keys.length} group={v4.keys.length===1} mindCount={v4.mindCount} enabled={!uiLocked} canGroup={v4.keys.length>=2&&!v4.scope&&!v4.keys.some(k=>k.startsWith('group:'))} canUngroup={v4.keys.length>0&&v4.keys.every(k=>k.startsWith('group:'))} anchor={batchAnchor} size={barSize} reasons={v4.reasons} onAction={v4.runAction}/>}
