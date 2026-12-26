@@ -78,6 +78,10 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   surface.addEventListener('pointerdown', e => {
     if ((fromControl(e) && !fromHandle(e)) || e.defaultPrevented || modal()) return
     const a=host.elements(), t=a?.getTool(), writing=!!a?.ink&&(t==='pen'||t==='eraser')
+    // Secondary pointer focus on a tab-focusable node fires before contextmenu
+    // and would collapse an existing multi-selection. Keep native menus and
+    // focus for text inputs, which have already returned above.
+    if(e.button===2&&a?.menuAt){e.preventDefault();return}
     if(points.size && e.pointerType!==activeType){
       // A pen can take control from resting fingers. While it is down, palms never join the gesture.
       if(writing && e.pointerType==='pen' && activeType==='touch')reset()
@@ -216,6 +220,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   surface.addEventListener('contextmenu', e => {
     if (e.defaultPrevented || fromControl(e) || modal()) return
     const rect=getRect(), pos=localPoint(client(e),rect)
+    const w=pos&&screenToWorld(pos,host.view(),rect),a=host.elements()
+    if(pos&&w&&a?.menuAt){if(a.menuAt(pos,w,e))e.preventDefault();return}
     if (pos && (edge.menu(e,pos,host.view(),rect)||element.contextMenu(pos,host.view(),rect))) e.preventDefault()
   }, opts)
   surface.addEventListener('wheel', e => {
@@ -232,6 +238,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (fromControl(e) || e.defaultPrevented || e.isComposing || e.keyCode === 229 || modal()) return
     const a = host.elements()
     if (e.target !== surface && !(a && e.target instanceof Element && e.target.closest('[data-canvas-node-id],[data-canvas-edge-id],[data-canvas-edge-hit-id]'))) return
+    if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key==='ContextMenu'||e.key==='Apps'||e.key==='F10'&&e.shiftKey)&&a?.keyboardMenu?.()){e.preventDefault();e.stopPropagation();return}
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey
     if (plain && e.key === 'Escape') {
       const pending=points.size>0 || element.active() || edge.active()

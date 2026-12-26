@@ -8,8 +8,8 @@ import { uniqueKey } from './model.ts'
 import type { SceneMutation } from './storage.ts'
 
 export type BatchAction='move'|'copy'|'delete'|'group'|'ungroup'
-type Options={delta?:Point;offsets?:ReadonlyMap<SelectionKey,Point>;confirmTree?:boolean}
-type Result={mutation:SceneMutation|null;selection:SelectionKey[];reason?:string;confirmTreeCount?:number}
+type Options={delta?:Point;offsets?:ReadonlyMap<SelectionKey,Point>;confirmTree?:boolean;clipboardFoldedEdges?:ReadonlySet<string>}
+type Result={mutation:SceneMutation|null;selection:SelectionKey[];reason?:string;confirmTreeCount?:number;copiedEdgeIds?:string[]}
 const pointOK=(x:number,y:number)=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x)<=maxNodeCoordinate&&Math.abs(y)<=maxNodeCoordinate
 function translated(p:Extract<Endpoint,{kind:'point'}>,d:Point):Extract<Endpoint,{kind:'point'}>{
   return {kind:'point',x:p.x+d.x,y:p.y+d.y}
@@ -124,7 +124,7 @@ export function buildSelectionCommand(idx:SelectionIndex,raw:Iterable<SelectionK
     countMember(next.groupId);changes.push({before:null,after:next})
   }
   for(const e of idx.edgeMap.values())if(e.from.kind==='node'&&e.to.kind==='node'&&nodes.has(e.from.nodeId)&&nodes.has(e.to.nodeId)&&
-    idx.visibleEdgeIds.has(e.id)&&!idx.lockedEdgeIds.has(e.id))edges.set(e.id,e)
+    (idx.visibleEdgeIds.has(e.id)||options.clipboardFoldedEdges?.has(e.id))&&!idx.lockedEdgeIds.has(e.id))edges.set(e.id,e)
   for(const e of [...edges.values()].sort(orderEdges)){
     if(!edgeNodeIds(e).every(id=>nodes.has(id)))continue // never attach to the original scene
     const endpoint=(p:Endpoint):Endpoint=>p.kind==='point'?translated(p,delta):{...p,nodeId:nodeIds.get(p.nodeId)!}
@@ -145,5 +145,7 @@ export function buildSelectionCommand(idx:SelectionIndex,raw:Iterable<SelectionK
     const copy=(type==='node'?nodeIds:type==='edge'?edgeIds:groupIds).get(id)
     if(copy)next.push(`${type}:${copy}`)
   }
-  return result(next)
+  // Clipboard-only receipts identify original copied edges so the cut
+  // confirmation can disclose relationships that would otherwise be lost.
+  return options.clipboardFoldedEdges?{...result(next),copiedEdgeIds:[...edgeIds.keys()]}:result(next)
 }

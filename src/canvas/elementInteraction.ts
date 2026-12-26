@@ -17,6 +17,8 @@ export type NodeGesture =
 export type ElementInput = {
   paint?:{active():boolean;hover?(p:Point|null,nodeId?:string,edgeId?:string):void;apply(point:Point,scale:number,touch:boolean,edgeId?:string):void}
   strokeResize?():{equal:boolean;scaleWidth:boolean}
+  menuAt?(local:Point,world:Point,event:MouseEvent):boolean
+  keyboardMenu?():boolean
   precision?:PrecisionInput
   ink?:InkInput
   selection?: SelectionInput

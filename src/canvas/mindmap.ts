@@ -266,6 +266,17 @@ export function mindEdit(nodes:readonly CanvasNode[],value:MindNode):NodeChange[
   arrange(next,index.rootOf.get(value.id)!)
   return diff(nodes,next)
 }
+/** Temporary search projection. Only derived rows, never a SceneMutation:
+ * expand requested ancestors and lay out each touched tree once. */
+export function mindPreviewReveal(nodes:readonly CanvasNode[],open:ReadonlySet<string>):CanvasNode[]{
+  const index=indexMind(nodes),next=records(nodes),roots=new Set<string>()
+  for(const id of open){
+    const row=index.byId.get(id)
+    if(row?.collapsed){next.set(id,{...row,collapsed:false});roots.add(index.rootOf.get(id)!)}
+  }
+  for(const id of roots)arrange(next,id)
+  return [...next.values()]
+}
 export function mindOrganize(nodes:readonly CanvasNode[],id:string):NodeChange[] {
   const index=indexMind(nodes),next=records(nodes),root=index.rootOf.get(id)
   if(!root)throw treeError()
