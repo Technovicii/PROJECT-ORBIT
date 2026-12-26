@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { origin,profile } from './browserProfile.mjs'
+import { start,open,back,button,card,surface,shot } from './canvasBrowserHelpers.mjs'
+import { attachService,dbSnapshot,graphBoard,op } from './canvasBoardManagementHelpers.mjs'
+
+const cards=p=>p.locator('article[data-board-id]')
+const active=p=>p.getByRole('button',{name:/^我的画布\s*\d/})
+const bin=p=>p.getByRole('button',{name:/^回收站\s*\d/})
+const search=p=>p.getByRole('searchbox',{name:'搜索画布'})
+const sort=p=>p.getByRole('combobox',{name:'画布排序'})
+const more=(p,id)=>button(card(p,id),'更多操作')
+async function action(p,id,name){
+  await more(p,id).click()
+  await p.getByRole('menuitem',{name,exact:true}).click()
+}
+const ids=p=>cards(p).evaluateAll(rows=>rows.map(r=>r.dataset.boardId))
+const count=(p,n)=>p.waitForFunction(n=>document.querySelectorAll('article[data-board-id]').length===n,n)
+async function seeded(t,narrow=false){
+  const {page:p,tab}=await profile(t,narrow?320:1400,false)
+  await p.emulateMedia({colorScheme:narrow?'dark':'light',reducedMotion:'reduce'})
+  await start(p);await attachService(p)
+  const a=await graphBoard(p,'车身方案 · Atlas'),b=await op(p,'createBoard','车身方案 · Atlas'),c=await graphBoard(p,'设计复盘 · 配色研究')
+  await count(p,3)
+  return {p,tab,a,b,c}
+}
+test('生产界面：键盘菜单、中文组合输入、同名稳定排序；回收站保留筛选，恢复后可直达',async t=>{
+  const {p,a,b,c}=await seeded(t)
+  assert.deepEqual(await ids(p),[c.id,b.id,a.id])
+  await sort(p).selectOption('name-asc')
+  await search(p).dispatchEvent('compositionstart');await search(p).fill('  车身方案 · ATLAS  ')
+  assert.equal(await cards(p).count(),3,'IME must not apply unfinished text')
+  await search(p).dispatchEvent('compositionend');await count(p,2)
+  const ordered=[a.id,b.id].sort()
+  assert.deepEqual(await ids(p),ordered)
+  await sort(p).selectOption('name-desc');assert.deepEqual(await ids(p),ordered,'ties keep the same ID order in both directions')
+  await button(p,'清除搜索').click();await count(p,3)
+  await card(p,a.id).locator('[data-thumbnail-state=ready]').waitFor()
+  await shot(p,'42-01-light-catalog')
+  await more(p,a.id).focus();await p.keyboard.press('Enter')
+  const menu=p.getByRole('menu')
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['重命名','创建副本','移入回收站'])
+  assert.equal(await surface(p).count(),0)
+  await shot(p,'42-02-card-menu')
+  await p.keyboard.press('Escape');await menu.waitFor({state:'hidden'})
+  await p.waitForFunction(id=>document.activeElement?.closest('article')?.dataset.boardId===id,a.id)
+  await action(p,a.id,'移入回收站');await count(p,2);await button(p,'撤销').waitFor()
+  await shot(p,'42-03-undo')
+  await button(p,'撤销').click();await count(p,3)
+  await action(p,a.id,'移入回收站');await count(p,2)
+  await search(p).fill('复盘');await count(p,1)
+  await bin(p).click();await card(p,a.id).waitFor()
+  assert.equal(await search(p).inputValue(),'');assert.equal(await sort(p).inputValue(),'deleted-desc')
+  assert.equal(await card(p,a.id).getByRole('button',{name:'打开'}).count(),0)
+  await search(p).fill('ATLAS');await sort(p).selectOption('name-asc')
+  await active(p).click();await count(p,1);assert.equal(await search(p).inputValue(),'复盘');assert.equal(await sort(p).inputValue(),'name-desc')
+  await bin(p).click();assert.equal(await search(p).inputValue(),'ATLAS');assert.equal(await sort(p).inputValue(),'name-asc')
+  await card(p,a.id).locator('[data-thumbnail-state=ready]').waitFor()
+  await shot(p,'42-04-trash')
+  await action(p,a.id,'永久删除')
+  const dialog=p.getByRole('dialog',{name:'永久删除画布'});await dialog.getByText(/节点 6 个.*图片 2 个/).waitFor()
+  assert.equal(await p.evaluate(()=>document.activeElement.textContent),'取消')
+  const box=await dialog.boundingBox(),viewport=p.viewportSize()
+  assert.ok(box.width<=422&&box.height<500,'confirmation must not inherit the global full-height drawer geometry')
+  assert.ok(Math.abs(box.x+box.width/2-viewport.width/2)<3&&Math.abs(box.y+box.height/2-viewport.height/2)<3)
+  await shot(p,'42-05-confirmation')
+  await p.keyboard.press('Enter');await dialog.waitFor({state:'hidden'});await card(p,a.id).waitFor()
+  await action(p,a.id,'永久删除');await p.keyboard.press('Escape');await dialog.waitFor({state:'hidden'})
+  await button(card(p,a.id),'恢复').click();await p.getByText('回收站为空',{exact:true}).waitFor()
+  await button(p,'查看画布').click();await surface(p).waitFor()
+  assert.equal(await p.evaluate(()=>sessionStorage.getItem('orbit.canvas.lastBoard')),a.id)
+  await button(p,'返回画布列表').click();await bin(p).waitFor();await active(p).click();await search(p).fill('不存在的标题');await p.getByText('没有匹配的画布',{exact:true}).waitFor()
+})
+
+test('320px 深色：删除最后一张与撤销超时、旧 lastBoard 刷新、取消及永久删除不重复',async t=>{
+  const {page:p,tab}=await profile(t,320,false)
+  await p.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});await start(p);await attachService(p)
+  const b=await graphBoard(p,'整车造型研究 · '+'长标题'.repeat(27))
+  await card(p,b.id).waitFor();await card(p,b.id).locator('[data-thumbnail-state=ready]').waitFor()
+  await shot(p,'42-06-dark-320')
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  const q=await tab({enterApp:false});await start(q);await open(q,b.id)
+  await more(p,b.id).click()
+  const menu=p.getByRole('menu'),box=await menu.boundingBox()
+  assert.ok(box.x>=0&&box.x+box.width<=321&&box.y>=0&&box.y+box.height<=801)
+  await shot(p,'42-07-dark-320-menu')
+  await p.getByRole('menuitem',{name:'移入回收站',exact:true}).click()
+  await p.getByText('还没有画布',{exact:true}).waitFor()
+  await button(p,'撤销').waitFor();await button(p,'撤销').waitFor({state:'hidden',timeout:14000})
+  assert.equal((await dbSnapshot(p)).boards.length,1,'deleting the last board must not fabricate another')
+  await q.waitForFunction(()=>!sessionStorage.getItem('orbit.canvas.lastBoard'))
+  await q.evaluate(id=>sessionStorage.setItem('orbit.canvas.lastBoard',id),b.id)
+  await q.reload();await q.getByText('还没有画布',{exact:true}).waitFor()
+  assert.equal(await q.evaluate(()=>sessionStorage.getItem('orbit.canvas.lastBoard')),null)
+  await bin(p).click();await action(p,b.id,'永久删除')
+  const dlg=p.getByRole('dialog')
+  await dlg.getByText(/节点 6 个/).waitFor()
+  await button(dlg,'永久删除').evaluate(el=>{el.click();el.click()})
+  await p.getByText('回收站为空',{exact:true}).waitFor()
+  const rows=await dbSnapshot(p);assert.ok(Object.values(rows).every(x=>x.length===0))
+})
+
+test('100 张合成画布按需做预览：离开列表释放 URL、失败占位不阻塞打开/恢复',async t=>{
+  const {page:p}=await profile(t,1100,false)
+  await p.goto(origin);await attachService(p)
+  const ref=await graphBoard(p,'合成锚点')
+  // The measurement concerns catalog reads, not import speed: create 99 V4 fixture rows
+  // in a single native transaction while the catalog is unmounted.
+  await p.evaluate(async()=>{
+    const db=await new Promise((ok,no)=>{const r=indexedDB.open('orbit.canvas');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})
+    try{await new Promise((ok,no)=>{
+      const tx=db.transaction(['boards','views','nodes'],'readwrite'),now=Date.now()
+      for(let i=0;i<99;i++){
+        const id='synthetic-'+String(i).padStart(2,'0'),time=now+i
+        tx.objectStore('boards').add({id,title:'合成样板 '+i,createdAt:time,updatedAt:time,revision:'fixture-'+i})
+        tx.objectStore('views').add({boardId:id,cx:0,cy:0,scale:1,updatedAt:0,writer:''})
+        tx.objectStore('nodes').add({...ops.createNode('shape',id,{x:-9900000+i,y:8900000-i}),fill:'#d3e6ee',text:'样板 '+i})
+      }
+      tx.oncomplete=ok;tx.onabort=()=>no(tx.error)
+    })}finally{db.close()}
+    globalThis.qaThumb={active:0,peak:0,jobs:0,urls:new Set(),dims:[],fail:false}
+    const encode=HTMLCanvasElement.prototype.toBlob,make=URL.createObjectURL,release=URL.revokeObjectURL
+    HTMLCanvasElement.prototype.toBlob=function(cb,...args){
+      const q=qaThumb;q.active++;q.peak=Math.max(q.peak,q.active);q.jobs++;q.dims.push([this.width,this.height])
+      if(q.fail){q.active--;cb(null);return}
+      return encode.call(this,blob=>{q.active--;cb(blob)},...args)
+    }
+    URL.createObjectURL=function(v){const url=make.call(this,v);qaThumb.urls.add(url);return url}
+    URL.revokeObjectURL=function(u){qaThumb.urls.delete(u);return release.call(this,u)}
+  })
+  const startAt=Date.now()
+  await p.locator('.module-card[data-module="canvas"]').click();await count(p,100)
+  await p.locator('[data-thumbnail-state=ready]').first().waitFor()
+  await p.waitForFunction(()=>!document.querySelector('[data-thumbnail-state=pending]'))
+  const sample=await p.evaluate(()=>({peak:qaThumb.peak,jobs:qaThumb.jobs,urls:qaThumb.urls.size,dims:qaThumb.dims}))
+  t.diagnostic('100 synthetic boards: first viewport '+JSON.stringify({ms:Date.now()-startAt,encodes:sample.jobs,peakEncodes:sample.peak,liveURLs:sample.urls}))
+  assert.ok(sample.jobs>0&&sample.jobs<35);assert.ok(sample.peak>0&&sample.peak<=2);assert.ok(sample.urls>0&&sample.urls<35)
+  assert.ok(sample.dims.every(([w,h])=>w===320&&h===180))
+  const scroller=p.locator('.canvas-catalog');await scroller.evaluate(el=>el.scrollTop=el.scrollHeight)
+  await card(p,ref.id).locator('[data-thumbnail-state=ready]').waitFor()
+  const saved=await scroller.evaluate(el=>el.scrollTop)
+  await bin(p).click();await active(p).click()
+  await p.waitForFunction(n=>Math.abs(document.querySelector('.canvas-catalog').scrollTop-n)<4,saved)
+  await search(p).fill('找不到这张画布');await count(p,0)
+  await p.waitForFunction(()=>qaThumb.urls.size===0)
+  await p.evaluate(()=>qaThumb.fail=true)
+  const failed=await op(p,'createBoard','找不到这张画布 · 新样本')
+  const n=await p.evaluate(id=>ops.createNode('note',id,{x:0,y:0}),failed.id)
+  await op(p,'commitScene',failed.id,failed.revision,{changes:[{before:null,after:n}]})
+  await card(p,failed.id).locator('[data-thumbnail-state=unavailable]').waitFor()
+  await open(p,failed.id);await back(p)
+  await action(p,failed.id,'移入回收站');await bin(p).click()
+  await button(card(p,failed.id),'恢复').click();await button(p,'查看画布').click();await surface(p).waitFor()
+})
+
+test('跨页移除立即封存未提交正文；恢复不复活旧编辑器，过期永久删除弹窗只可取消',async t=>{
+  const {p,tab,a}=await seeded(t),q=await tab({enterApp:false})
+  await start(q);await open(p,a.id)
+  const note=(await op(p,'loadScene',a.id)).nodes.find(n=>n.kind==='note')
+  await p.locator('[data-canvas-node-id="'+note.id+'"]').dblclick()
+  const original='尚未提交的合成文字',ed=p.getByRole('textbox',{name:'对象正文',exact:true})
+  await ed.fill(original)
+  await action(q,a.id,'移入回收站')
+  const recovery=p.locator('[data-canvas-invalid-session]')
+  await recovery.waitFor()
+  assert.equal(await recovery.getByRole('textbox',{name:'未提交的正文',exact:true}).inputValue(),original)
+  assert.equal(await p.evaluate(()=>sessionStorage.getItem('orbit.canvas.lastBoard')),null)
+  await bin(q).click();await action(q,a.id,'永久删除')
+  const dialog=q.getByRole('dialog');await dialog.getByText(/节点 6 个/).waitFor()
+  const deleted=(await op(p,'listBoards',true)).find(b=>b.id===a.id)
+  await op(p,'restoreBoard',a.id,deleted.revision)
+  await dialog.getByRole('alert').waitFor();assert.ok(await button(dialog,'永久删除').isDisabled())
+  await button(dialog,'取消').click()
+  assert.equal(await recovery.getByRole('textbox',{name:'未提交的正文',exact:true}).inputValue(),original)
+  await button(recovery,'放弃草稿并返回列表').click()
+  await button(recovery,'确认放弃并返回列表').click()
+  await card(p,a.id).waitFor();await open(p,a.id)
+  assert.equal((await op(p,'loadScene',a.id)).nodes.find(n=>n.id===note.id).text,note.text)
+  assert.equal(await ed.count(),0)
+})
+
+test('列表初次读取失败可重试；从卡片复制定位新板并独立改名，原板不变',async t=>{
+  const {page:p}=await profile(t,1200,false)
+  await p.goto(origin);await attachService(p)
+  const b=await graphBoard(p,'合成副本验收')
+  await p.evaluate(()=>{
+    const orig=IDBObjectStore.prototype.getAll
+    globalThis.releaseBoardRead=()=>{IDBObjectStore.prototype.getAll=orig}
+    IDBObjectStore.prototype.getAll=function(...args){
+      if(this.name==='boards'&&this.transaction.db.name==='orbit.canvas')throw new DOMException('Synthetic test read failure','UnknownError')
+      return orig.apply(this,args)
+    }
+  })
+  await p.locator('.module-card[data-module="canvas"]').click()
+  const alert=p.getByRole('alert').filter({hasText:'无法读取画布列表'})
+  await alert.waitFor();assert.equal(await p.getByText('还没有画布',{exact:true}).count(),0)
+  await p.evaluate(()=>releaseBoardRead());await button(alert,'重试').click();await card(p,b.id).waitFor()
+  await action(p,b.id,'创建副本');await count(p,2)
+  const copied=(await op(p,'listBoards')).find(x=>x.id!==b.id)
+  assert.ok(copied);assert.equal(copied.title,b.title+' · 副本')
+  await button(p,'重命名').click()
+  const input=card(p,copied.id).getByRole('textbox',{name:'画布名称',exact:true})
+  await input.fill('第二版');await input.press('Enter')
+  await card(p,copied.id).getByRole('button',{name:'第二版',exact:true}).waitFor()
+  const rows=await op(p,'listBoards')
+  assert.equal(rows.find(row=>row.id===b.id).title,b.title);assert.equal(rows.find(row=>row.id===copied.id).title,'第二版')
+})

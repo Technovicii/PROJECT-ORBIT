@@ -39,7 +39,7 @@ test('同名板按 ID 隔离：视角不改内容时间及顺序，独立标签 
   assert.deepEqual(await op(q,'loadBoard',b.id),{board:b,view:originView,viewReset:false})
   await p.reload(); await p.addScriptTag({content:source})
   assert.deepEqual((await op(p,'loadBoard',a.id)).view,view(9))
-  assert.deepEqual(await p.evaluate(async () => (await indexedDB.databases()).map(v => [v.name,v.version])),[['orbit.canvas',30]])
+  assert.deepEqual(await p.evaluate(async () => (await indexedDB.databases()).map(v => [v.name,v.version])),[['orbit.canvas',40]])
 })
 
 test('异常视角仅回正显示：读取不重写；异常内容行拒绝覆盖（包含缺少索引字段）', async t => {
@@ -86,7 +86,7 @@ test('旧连接阻塞会立即报告且不会晚写，释放后仅显式重试�
     req.onsuccess=()=>{const db=req.result;ok({version:db.version,names:[...db.objectStoreNames]});db.close()}
     req.onerror=()=>no(req.error)
   }))
-  assert.deepEqual(released,{version:30,names:['assets','boards','edges','nodes','views']})
+  assert.deepEqual(released,{version:40,names:['assets','boards','edges','nodes','thumbnails','views']})
   // The native DB can be ready just before the Dexie wrapper's ready event.
   // Poll only the actual repository response; no retried mutation.
   let before
@@ -103,7 +103,7 @@ test('旧连接阻塞会立即报告且不会晚写，释放后仅显式重试�
 test('未来数据库被拒绝读写：旧客户端不修复也不删除数据',async t=>{
   const {page:p}=await profile(t,1100,false);await load(p)
   await p.evaluate(()=>new Promise((ok,no)=>{
-    const req=indexedDB.open('orbit.canvas',40)
+    const req=indexedDB.open('orbit.canvas',50)
     req.onupgradeneeded=()=>req.result.createObjectStore('future').put('保留','marker')
     req.onsuccess=()=>{req.result.close();ok()};req.onerror=()=>no(req.error)
   }))
@@ -117,7 +117,7 @@ test('未来数据库被拒绝读写：旧客户端不修复也不删除数据',
       tx.onabort=()=>no(tx.error)
     };req.onerror=()=>no(req.error)
   }))
-  assert.deepEqual(snapshot,[40,['future'],'保留'])
+  assert.deepEqual(snapshot,[50,['future'],'保留'])
 })
 
 test('初始读连接故障可重试；新建第二表空间不足时整笔回滚，显式重试后才新增',async t=>{
@@ -148,7 +148,7 @@ test('初始读连接故障可重试；新建第二表空间不足时整笔回�
   assert.deepEqual((await op(p,'listBoards')).map(x=>x.id).sort(),[old.id,added.id].sort())
 })
 
-test('真实 V1 native10 直接迁移到 V3 native30 保留原板、名称、版本、视角，新增三表空，旧客户端误写被拒绝', async t=>{
+test('真实 V1 native10 直接迁移到 V4 native40 保留原板、名称、版本、视角，新增表为空，旧客户端误写被拒绝', async t=>{
   const {page:p,tab}=await profile(t,1100,false);await load(p)
   const legacyBoard={id:'legacy-board-v1',title:'升级前画板',createdAt:100,updatedAt:987654,revision:'legacy-revision-v1'}
   const legacyView={boardId:legacyBoard.id,cx:-1234.25,cy:789.5,scale:.25,updatedAt:1234567,writer:'legacy-window'}
@@ -172,7 +172,7 @@ test('真实 V1 native10 直接迁移到 V3 native30 保留原板、名称、版
       return {names,version:db.version,rows:await Promise.all(names.map(n=>req(tx.objectStore(n).getAll())))}
     }finally{db.close()}
   })
-  assert.deepEqual(rows,{names:['assets','boards','edges','nodes','views'],version:30,rows:[[],[legacyBoard],[],[],[legacyView]]})
+  assert.deepEqual(rows,{names:['assets','boards','edges','nodes','thumbnails','views'],version:40,rows:[[],[legacyBoard],[],[],[],[legacyView]]})
   const stale=await tab({enterApp:false});await load(stale)
   const error=await stale.evaluate(()=>new Promise(resolve=>{
     const q=indexedDB.open('orbit.canvas',10);q.onsuccess=()=>{q.result.close();resolve(null)};q.onerror=()=>resolve(q.error.name)
@@ -180,7 +180,7 @@ test('真实 V1 native10 直接迁移到 V3 native30 保留原板、名称、版
   assert.equal(error,'VersionError');assert.deepEqual(await op(p,'listBoards'),[legacyBoard])
 })
 
-test('精确 V2 native20 混合素材与 Blob 原样升级到 V3，旧 V2 客户端拒绝降级，没有自动创建关系',async t=>{
+test('精确 V2 native20 混合素材与 Blob 原样升级到 V4，旧 V2 客户端拒绝降级，没有自动创建关系',async t=>{
   const {page:p,tab}=await profile(t,1100,false);await load(p)
   const legacy={id:'legacy-20',title:'V2 混合灵感板',createdAt:111,updatedAt:999,revision:'board20rev'}
   const view={boardId:legacy.id,cx:-112.25,cy:33.5,scale:1.25,updatedAt:987,writer:'v2-writer'}
@@ -212,11 +212,11 @@ test('精确 V2 native20 混合素材与 Blob 原样升级到 V3，旧 V2 客户
     const req=q=>new Promise((r,j)=>{q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})
     const d=await req(indexedDB.open('orbit.canvas'))
     try{const version=d.version,names=[...d.objectStoreNames],tx=d.transaction(names)
-      const [assets,rawBoards,edges,nodes,views]=await Promise.all(names.map(n=>req(tx.objectStore(n).getAll())))
-      const a=assets[0];return {version,names,rawBoards,edges,nodes,views,asset:{...a,blob:[...new Uint8Array(await a.blob.arrayBuffer())],preview:[...new Uint8Array(await a.preview.arrayBuffer())]}}
+      const [assets,rawBoards,edges,nodes,thumbnails,views]=await Promise.all(names.map(n=>req(tx.objectStore(n).getAll())))
+      const a=assets[0];return {version,names,rawBoards,edges,nodes,thumbnails,views,asset:{...a,blob:[...new Uint8Array(await a.blob.arrayBuffer())],preview:[...new Uint8Array(await a.preview.arrayBuffer())]}}
     }finally{d.close()}
   })
-  assert.deepEqual(persisted,{version:30,names:['assets','boards','edges','nodes','views'],rawBoards:[legacy],edges:[],nodes:records,views:[view],asset:before})
+  assert.deepEqual(persisted,{version:40,names:['assets','boards','edges','nodes','thumbnails','views'],rawBoards:[legacy],edges:[],nodes:records,thumbnails:[],views:[view],asset:before})
   const stale=await tab({enterApp:false});await load(stale)
   assert.equal(await stale.evaluate(()=>new Promise(resolve=>{
     const q=indexedDB.open('orbit.canvas',20);q.onsuccess=()=>{q.result.close();resolve(null)};q.onerror=()=>resolve(q.error.name)

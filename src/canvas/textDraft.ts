@@ -2,6 +2,7 @@ import { CanvasError } from './model'
 import { checkedNode, maxTextLength, type CanvasNode } from './nodes'
 export interface TextDraft {
   boardId: string
+  lifecycle?: string
   node: CanvasNode
   baseRevision: string | null
   boardRevision?: string
@@ -10,6 +11,7 @@ export interface TextDraft {
 const keyFor = (id: string) => 'orbit.canvas.draft.' + id
 function validated(boardId: string, draft: TextDraft) {
   if (!draft || draft.boardId !== boardId || draft.node?.boardId !== boardId || draft.node.kind === 'image' ||
+      (draft.lifecycle !== undefined && (typeof draft.lifecycle !== 'string' || !draft.lifecycle)) ||
       (draft.boardRevision !== undefined && (typeof draft.boardRevision !== 'string' || !draft.boardRevision)) ||
       typeof draft.text !== 'string' || [...draft.text].length > maxTextLength ||
       (draft.baseRevision !== null && draft.baseRevision !== draft.node.revision))

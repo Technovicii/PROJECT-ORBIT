@@ -87,6 +87,7 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
       const receipt = await commitScene(board.id, plan.expected, plan.mutation, historyAssets(plan.undo, plan.redo))
       // If the browser unloads or the editor unmounts, never deliver an old
       // callback to the newly selected board.
+      if (disposed) return false
       board = receipt.board
       for (const {before,after} of receipt.changes) {
         if (after) records.set(after.id, after)
@@ -173,12 +174,12 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
       return true
     },
     adoptBoard(next: Board): boolean {
-      if (!allowed() || next.id !== board.id || typeof next.revision !== 'string' || next.updatedAt < board.updatedAt) return false
+      if (!allowed() || next.id !== board.id || next.deletedAt !== undefined || next.lifecycle !== initial.board.lifecycle || typeof next.revision !== 'string' || next.updatedAt < board.updatedAt) return false
       board = { ...next }
       notify()
       return true
     },
-    dispose() { disposed = true },
+    dispose() { disposed = true; records.clear(); connections.clear(); undoSteps = []; redoSteps = []; pending = null },
   }
 }
 export type SceneSession = ReturnType<typeof createSceneSession>

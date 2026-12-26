@@ -10,6 +10,7 @@ export function useCanvasImports(commit:(image:PreparedImage,anchor:Point,file:F
   const active=useRef<AbortController|null>(null)
   const commitRef=useRef(commit);useLayoutEffect(()=>{commitRef.current=commit})
   const errors=useRef<Item[]>([])
+  const remaining=useRef<Item[]>([])
   useEffect(()=>()=>{active.current?.abort()},[])
   async function run(items:Item[]){
     if(!items.length||active.current)return
@@ -17,6 +18,7 @@ export function useCanvasImports(commit:(image:PreparedImage,anchor:Point,file:F
     active.current=controller;setBusy(true)
     const failed:Item[]=[]
     for(let i=0;i<items.length;i++){
+      remaining.current=[...failed,...items.slice(i)]
       const item=items[i]
       if(controller.signal.aborted)return
       try {
@@ -31,7 +33,7 @@ export function useCanvasImports(commit:(image:PreparedImage,anchor:Point,file:F
       }catch(e){if(controller.signal.aborted)return;failed.push({...item,error:e instanceof Error?e.message:'图片读取失败'})}
     }
     if(!controller.signal.aborted){
-      errors.current=[...errors.current,...failed];setFailures(errors.current)
+      remaining.current=[];errors.current=[...errors.current,...failed];setFailures(errors.current)
       active.current=null;setBusy(false)
     }
   }
@@ -40,5 +42,11 @@ export function useCanvasImports(commit:(image:PreparedImage,anchor:Point,file:F
   }
   function retry() {const items=errors.current;errors.current=[];setFailures([]);void run(items)}
   function clear() {errors.current=[];setFailures([])}
-  return {busy,failures,add,retry,clear,locked:()=>!!active.current}
+  function interrupt() {
+    active.current?.abort()
+    // Decoding may not be cancellable in the browser. Its result is ignored;
+    // keep the actual File handles (including clipboard files) for local recovery.
+    return [...remaining.current,...errors.current].map(item=>item.file)
+  }
+  return {busy,failures,add,retry,clear,interrupt,locked:()=>!!active.current}
 }

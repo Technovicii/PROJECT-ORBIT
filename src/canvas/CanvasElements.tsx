@@ -22,8 +22,8 @@ function PendingImage({asset,alt}:{asset:CanvasAsset;alt:string}) {
   useLayoutEffect(()=>{const el=ref.current;if(!el)return;const local=URL.createObjectURL(asset.preview);el.src=local;return()=>{el.removeAttribute('src');URL.revokeObjectURL(local)}},[asset])
   return <img ref={ref} alt={alt} draggable={false}/>
 }
-function ImageContent({node,scale}:{node:Extract<CanvasNode,{kind:'image'}>;scale:number}) {
-  const {url,error,retry} = useCanvasImage(node.assetId, Math.max(node.width,node.height)*scale > 560 ? 'original' : 'preview', node.boardId)
+function ImageContent({node,scale,lifecycle}:{lifecycle:string|undefined;node:Extract<CanvasNode,{kind:'image'}>;scale:number}) {
+  const {url,error,retry} = useCanvasImage(node.assetId, Math.max(node.width,node.height)*scale > 560 ? 'original' : 'preview', node.boardId,lifecycle)
   return url ? <img alt={node.alt} src={url} draggable={false} /> : <div className="canvas-image-state" aria-label={error ?? '正在读取图片'}>
     {error ? <><AlertCircle/><span>{error}</span><button data-canvas-interactive aria-label="重试读取图片" title="重试读取图片" onClick={retry}><RotateCw/></button></> : '读取图片…'}
   </div>
@@ -70,8 +70,8 @@ function TextInput({edit,onChange,onCommit,onCancel,disabled}:{edit:TextEdit;onC
     }}/>
 }
 
-export const CanvasElement=memo(function CanvasElement({node,layer,selected,scale,edit,onSelect,onEdit,onTextChange,onTextCommit,onTextCancel,disabled,pendingAsset,hiddenCount=0,onFold,dropTarget=false,dropPlacement}: {
-  node:CanvasNode; layer:number; selected:boolean; scale:number; edit:TextEdit|null; onSelect:(id:string)=>void;onEdit:(id:string)=>void;
+export const CanvasElement=memo(function CanvasElement({node,lifecycle,layer,selected,scale,edit,onSelect,onEdit,onTextChange,onTextCommit,onTextCancel,disabled,pendingAsset,hiddenCount=0,onFold,dropTarget=false,dropPlacement}: {
+  node:CanvasNode; lifecycle:string|undefined; layer:number; selected:boolean; scale:number; edit:TextEdit|null; onSelect:(id:string)=>void;onEdit:(id:string)=>void;
   onTextChange:(text:string,height:number)=>void;onTextCommit:()=>void;onTextCancel:()=>void;disabled:boolean;pendingAsset?:CanvasAsset;hiddenCount?:number;onFold?:(id:string)=>void;dropTarget?:boolean;dropPlacement?:'child'|'before'|'after'
 }) {
   const editing=edit?.node.id===node.id ? edit : null
@@ -79,7 +79,7 @@ export const CanvasElement=memo(function CanvasElement({node,layer,selected,scal
     role="button" tabIndex={editing?-1:0} aria-label={nodeLabel(node)} aria-pressed={selected} onFocus={e=>{if(e.target===e.currentTarget)onSelect(node.id)}}
     onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'&&node.kind!=='mind'){e.preventDefault();onEdit(node.id)}}}
     style={{left:node.x,top:node.y,width:node.width,height:node.height,zIndex:layer,...(node.kind==='note'||node.kind==='mind'?{background:node.fill}:{})}}>
-    {node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale}/>):<>
+    {node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale} lifecycle={lifecycle}/>):<>
       {node.kind==='shape'&&shapeOutline(node)}
       {editing?<TextInput edit={editing} disabled={disabled} onChange={onTextChange} onCommit={onTextCommit} onCancel={onTextCancel}/>:
         <div className="canvas-object-text" style={nodeTextStyle(node)}>{node.text}</div>}

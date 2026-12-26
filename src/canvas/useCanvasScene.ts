@@ -5,18 +5,19 @@ import type { Board } from './model'
 import type { CanvasAsset, CanvasNode } from './nodes'
 import type { CanvasEdge, EdgeChange } from './edges'
 import { mindInsert, mindEdit } from './mindmap'
-import { loadTextDraft, saveTextDraft, clearTextDraft } from './textDraft'
+import { loadTextDraft, saveTextDraft, clearTextDraft, type TextDraft } from './textDraft'
 import type { TextEdit } from './CanvasElements'
 
 type Change={before:CanvasNode|null;after:CanvasNode|null}
-type Command={changes:Change[];assets?:CanvasAsset[];edgeChanges?:EdgeChange[]}
+type Command={changes:Change[];assets?:CanvasAsset[];sourceFile?:File;edgeChanges?:EdgeChange[]}
 function asEditable(node:CanvasNode):node is TextEdit['node'] { return node.kind!=='image' }
 function mergeChanges<T extends {id:string}>(nodes:readonly T[],changes:{before:T|null;after:T|null}[]) {
   const map=new Map(nodes.map(n=>[n.id,n]))
   for(const c of changes) {if(c.after)map.set(c.after.id,c.after);else if(c.before)map.delete(c.before.id)}
   return [...map.values()]
 }
-export function useCanvasScene(board:Board) {
+export function useCanvasScene(board:Board, onExpired: (reason: string, draft?: TextDraft) => void) {
+  const retired=useRef(false)
   const service=useRef<ReturnType<typeof createSceneSession>|null>(null)
   const [state,setState]=useState<SceneState|null>(null)
   const currentState=useRef<SceneState|null>(null)
@@ -39,8 +40,8 @@ export function useCanvasScene(board:Board) {
   function flushDraft() {
     clearTimers()
     const d=editRef.current
-    if(!d)return
-    try {saveTextDraft(board.id,{boardId:board.id,node:{...d.node,height:d.height},text:d.text,baseRevision:d.baseRevision,boardRevision:d.boardRevision});setDraftWarning('');setDraftBusy(false)}
+    if(!d||retired.current)return
+    try {saveTextDraft(board.id,{boardId:board.id,lifecycle:board.lifecycle,node:{...d.node,height:d.height},text:d.text,baseRevision:d.baseRevision,boardRevision:d.boardRevision});setDraftWarning('');setDraftBusy(false)}
     catch(e){setDraftWarning(canvasErrorMessage(e));setDraftBusy(false)}
   }
   function forgetDraft() {
@@ -52,12 +53,18 @@ export function useCanvasScene(board:Board) {
   useEffect(()=>{
     let live=true
     loadScene(board.id).then(scene=>{
-      if(!live)return
+      if(!live||retired.current)return
+      if(scene.board.deletedAt!==undefined||scene.board.lifecycle!==board.lifecycle){
+        onExpired('已移入回收站、恢复或失效，请从列表重新打开');return
+      }
       const s=createSceneSession(scene, value=>{if(live)updateState(value)})
       service.current=s;updateState(s.snapshot());setReadError('')
       try{
         const d=loadTextDraft(board.id)
         if(d&&asEditable(d.node)){
+          if(d.lifecycle!==board.lifecycle){
+            onExpired('在旧正文草稿产生后已被移除或恢复，不能自动提交旧草稿', d);return
+          }
           const actual=scene.nodes.find(n=>n.id===d.node.id)
           if((d.baseRevision===null&&!actual)||(actual&&actual.revision===d.baseRevision&&asEditable(actual))){
             putEdit({node:d.node,text:d.text,height:d.node.height,isNew:d.baseRevision===null,baseRevision:d.baseRevision,boardRevision:d.boardRevision});setSelected(d.node.id)
@@ -76,7 +83,7 @@ export function useCanvasScene(board:Board) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[board.id,attempt])
   function snapshot(){return currentState.current}
-  function locked(){const s=snapshot();return !s||s.busy||!!s.error}
+  function locked(){const s=snapshot();return retired.current||!s||s.busy||!!s.error}
   function begin(node:CanvasNode,isNew=false) {
     if(!asEditable(node)||locked()||editRef.current)return
     const d={node,text:node.text,height:node.height,isNew,baseRevision:isNew?null:node.revision,boardRevision:snapshot()?.board.revision}
@@ -84,7 +91,7 @@ export function useCanvasScene(board:Board) {
   }
   function changeText(text:string,height:number) {
     const old=editRef.current
-    if(!old)return
+    if(!old||retired.current)return
     // Notes grow without clipping; plain text may shrink as text is shortened.
     const h=old.node.kind==='shape'?old.node.height:Math.min(100000,Math.max(old.node.kind==='note'?old.node.height:30,height))
     putEdit({...old,text,height:h});setDraftBusy(true)
@@ -95,12 +102,16 @@ export function useCanvasScene(board:Board) {
   async function execute(cmd:Command,fromEdit=false) {
     if(locked())return false
     pendingRef.current=cmd;setPending(cmd);committedEdit.current=fromEdit
-    const ok=await service.current!.execute(cmd)
+    const active=service.current!
+    const ok=await active.execute(cmd)
+    if(retired.current||service.current!==active)return false
     if(ok){pendingRef.current=null;setPending(null);if(fromEdit)finishEdit()}
     return ok
   }
   async function retry() {
-    const ok=await service.current?.retry()
+    const active=service.current
+    const ok=await active?.retry()
+    if(retired.current||service.current!==active)return false
     if(ok){pendingRef.current=null;setPending(null);if(committedEdit.current)finishEdit()}
     return !!ok
   }
@@ -139,10 +150,17 @@ export function useCanvasScene(board:Board) {
     service.current?.discard();pendingRef.current=null;setPending(null);committedEdit.current=false
   }
   function reload(){
-    if(snapshot()?.busy||editRef.current)return
+    if(retired.current||snapshot()?.busy||editRef.current)return
     discard();setSelected(null);setSelectedEdge(null);updateState(null);retryLoad(x=>x+1)
   }
   function adoptBoard(next:Board){service.current?.adoptBoard(next)}
+  function interrupt() {
+    // Snapshot the freshest input, not the last React render. Do not leave a
+    // pending timer, history service or completion callback able to write.
+    flushDraft()
+    retired.current=true;clearTimers();service.current?.dispose();service.current=null
+    return {edit:editRef.current,pending:pendingRef.current,unfinished:!!currentState.current?.busy||!!currentState.current?.error}
+  }
   const nodes=useMemo(()=>{
     const result=state?mergeChanges(state.nodes,pending?.changes??[]):[]
     if(edit){
@@ -165,7 +183,7 @@ export function useCanvasScene(board:Board) {
     return all.filter(e=>(e.from.kind==='point'||ids.has(e.from.nodeId))&&(e.to.kind==='point'||ids.has(e.to.nodeId)))
   },[state,pending,nodes])
   return {state,nodes,edges,selectedEdge,setSelectedEdge,pendingAssets:pending?.assets,selected,setSelected,edit,draftWarning,draftBusy,readError,reload,discard,execute,retry,
-    undo:()=>service.current?.undo(),redo:()=>service.current?.redo(),adoptBoard,locked,begin,changeText,cancelEdit,commitEdit,flushDraft,
+    interrupt,undo:()=>service.current?.undo(),redo:()=>service.current?.redo(),adoptBoard,locked,begin,changeText,cancelEdit,commitEdit,flushDraft,
     hasUnsaved:()=>!!editRef.current||!!pendingRef.current||!!snapshot()?.busy||!!snapshot()?.error}
 }
 export type CanvasSceneController=ReturnType<typeof useCanvasScene>

@@ -1,14 +1,14 @@
-import Dexie, { type Table } from 'dexie'
+import Dexie, { liveQuery, type Table } from 'dexie'
 import {
-  CanvasError, CanvasConflictError, checkedBoard, defaultView, normalizedTitle, uniqueKey, validView,
+  CanvasError, CanvasConflictError, CanvasUnavailableError, checkedBoard, defaultView, normalizedTitle, uniqueKey, validView,
   type Board, type CanvasView,
 } from './model'
 import { checkedAsset, checkedChanges, checkedNode, nodeEqual, orderNodes, type CanvasAsset, type CanvasNode, type NodeChange } from './nodes'
 import { checkedEdge, checkedEdgeChanges, edgeEqual, edgeNodeIds, orderEdges, validateGraph, type CanvasEdge, type EdgeChange } from './edges'
-export { CanvasConflictError }
+export { CanvasConflictError, CanvasUnavailableError }
 
 const name = 'orbit.canvas'
-const nativeVersion = 30 // Dexie v3
+const nativeVersion = 40 // Dexie v4
 const futureError = () => new CanvasError('画布数据库版本已变化，本页已停止读写。请使用最新页面，不要清除站点数据。')
 const blockedError = () => new CanvasError('画布数据库升级被旧页面阻塞。请关闭同站点的旧页面后重试，不要清除站点数据。')
 let stale = false, blocked = false, reconnectOnRetry = false, generation = 0
@@ -28,7 +28,13 @@ db.version(1).stores(v1)
 const v2 = { ...v1, nodes: 'id,boardId,assetId', assets: 'id,boardId' }
 db.version(2).stores(v2)
 // Only a sparse derived adjacency index is added. No legacy row rewrite.
-db.version(3).stores({ ...v2, edges: 'id,boardId,*nodeIds' })
+const v3 = { ...v2, edges: 'id,boardId,*nodeIds' }
+db.version(3).stores(v3)
+// Only add sparse indexes and a disposable cache. Never rewrite a legacy board,
+// view, node, edge or Blob. Active records may not have a deletedAt index entry.
+db.version(4).stores({ ...v3, boards: 'id,updatedAt,deletedAt', nodes: 'id,boardId,assetId,parentId', thumbnails: 'boardId' })
+interface ThumbnailRow { boardId: string; contentRevision: string; blob: Blob }
+const thumbnails: Table<ThumbnailRow, string> = db.table('thumbnails')
 
 export interface Interaction { updatedAt: number; writer: string }
 interface ViewRow extends CanvasView, Interaction { boardId: string }
@@ -48,9 +54,13 @@ function publicEdge(row:EdgeRow,boardId:string):CanvasEdge {
   return edge
 }
 const waiters = new Set<(e: Error) => void>()
+const watchers = new Set<(e: Error) => void>()
 db.on('blocked', () => { blocked = true; for (const reject of waiters) reject(blockedError()) })
 db.on('ready', () => { blocked = false }, true)
-db.on('close', () => { generation++; blocked = false })
+db.on('close', () => {
+  generation++; blocked = false
+  for (const fail of watchers) fail(stale ? futureError() : new CanvasError('画布连接已中断，请重试。'))
+})
 db.on('versionchange', () => {
   stale = true
   db.close()
@@ -109,12 +119,55 @@ async function transaction<T>(mode: 'r' | 'rw', tables: Table[], body: () => Pro
   }
 }
 
-export async function listBoards(): Promise<Board[]> {
-  return transaction('r', [boards], async () => {
-    // An index-only scan would silently omit a malformed row without updatedAt.
-    const all = (await boards.toArray()).map(checkedBoard)
-    return all.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
-  })
+function activeBoard(row: Board | undefined): Board {
+  const board = checkedBoard(row)
+  if (board.deletedAt !== undefined) throw new CanvasUnavailableError('画布已移入回收站。请先恢复，再重新打开。')
+  return board
+}
+function expectedBoard(row: Board | undefined, revision: string, deleted: boolean): Board {
+  const board = checkedBoard(row)
+  if (board.revision !== revision || (board.deletedAt !== undefined) !== deleted) throw new CanvasConflictError()
+  return board
+}
+async function readBoards(includeDeleted: boolean): Promise<Board[]> {
+  // An index-only scan would omit legacy active boards without a deletedAt key.
+  const all = (await boards.toArray()).map(checkedBoard)
+  return all.filter(b => includeDeleted || b.deletedAt === undefined).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+}
+export function listBoards(includeDeleted = false): Promise<Board[]> {
+  return transaction('r', [boards], () => readBoards(includeDeleted))
+}
+// Open outside liveQuery: opening a database can await native Promises. Inside
+// the observer read the Dexie table directly so the exact observed keys remain
+// tracked even on a cold start; do not put an unrelated await before that read.
+function watchBoards<T>(read: () => Promise<T>, next: (v:T) => void, error: (e: unknown) => void): () => void {
+  let active = true
+  let subscription: { unsubscribe(): void } | undefined
+  const stop = () => { active = false; watchers.delete(fail); subscription?.unsubscribe() }
+  const fail = (reason: unknown) => {
+    if (!active) return
+    stop()
+    if (!stale && !blocked && !(reason instanceof CanvasError)) reconnectOnRetry = true
+    error(mapped(reason,true))
+  }
+  void ensureOpen().then(token => {
+    if (!active) return
+    watchers.add(fail)
+    subscription = liveQuery(async () => {
+      if (stale || token !== generation || !db.isOpen() || db.backendDB().version !== nativeVersion) throw futureError()
+      return await read()
+    }).subscribe({ next: v => { if (active) next(v) }, error: fail })
+  }).catch(fail)
+  return stop
+}
+export function subscribeBoards(next: (rows: Board[]) => void, error: (e: unknown) => void): () => void {
+  return watchBoards(() => readBoards(true), next, error)
+}
+export function subscribeBoard(id: string, next: (row: Board | undefined) => void, error: (e: unknown) => void): () => void {
+  return watchBoards(async () => {
+    const row = await boards.get(id)
+    return row === undefined ? undefined : checkedBoard(row)
+  }, next, error)
 }
 export async function createBoard(title = '未命名画布'): Promise<Board> {
   const clean = normalizedTitle(title)
@@ -128,10 +181,9 @@ export async function createBoard(title = '未命名画布'): Promise<Board> {
 }
 export function renameBoard(id: string, expectedRevision: string, title: string): Promise<Board> {
   return transaction('rw', [boards], async () => {
-    const clean = normalizedTitle(title), previous = checkedBoard(await boards.get(id))
-    if (previous.revision !== expectedRevision) throw new CanvasConflictError()
+    const clean = normalizedTitle(title), previous = expectedBoard(await boards.get(id), expectedRevision, false)
     if (previous.title === clean) return previous
-    const board = { ...previous, title: clean, updatedAt: Math.max(Date.now(), previous.updatedAt + 1), revision: uniqueKey() }
+    const board = { ...previous, contentRevision: previous.contentRevision ?? previous.revision, title: clean, updatedAt: Math.max(Date.now(), previous.updatedAt + 1), revision: uniqueKey() }
     await boards.put(board)
     return board
   })
@@ -142,7 +194,7 @@ function validStoredView(row: ViewRow | undefined, boardId: string): row is View
 }
 export function loadBoard(id: string) {
   return transaction('r', [boards, views], async () => {
-    const board = checkedBoard(await boards.get(id)), row = await views.get(id)
+    const board = activeBoard(await boards.get(id)), row = await views.get(id)
     const valid = validStoredView(row, id)
     if (valid) observe(row.updatedAt)
     // Reading never repairs or overwrites a malformed record.
@@ -162,9 +214,10 @@ export function interactionNow(): Interaction {
   lastTime = Math.max(now, lastTime + Math.max(0.001, lastTime * Number.EPSILON))
   return { updatedAt: lastTime, writer: writer ??= uniqueKey() }
 }
-export function persistView(boardId: string, view: CanvasView, stamp: Interaction): Promise<boolean> {
+export function persistView(boardId: string, view: CanvasView, stamp: Interaction, expectedLifecycle?: string): Promise<boolean> {
   return transaction('rw', [boards, views], async () => {
-    checkedBoard(await boards.get(boardId))
+    const board = activeBoard(await boards.get(boardId))
+    if (board.lifecycle !== expectedLifecycle) throw new CanvasConflictError()
     if (!validView(view) || !Number.isFinite(stamp.updatedAt) || stamp.updatedAt <= 0 ||
         !stamp.writer) throw new CanvasError('画布视角无效，未修改已保存的位置。')
     const previous = await views.get(boardId)
@@ -174,7 +227,7 @@ export function persistView(boardId: string, view: CanvasView, stamp: Interactio
         return false // A genuinely newer view is durable; do not overwrite it.
       }
     }
-    await views.put({ boardId, cx: view.cx, cy: view.cy, scale: view.scale, ...stamp })
+    await views.put({ boardId, cx: view.cx, cy: view.cy, scale: view.scale, updatedAt: stamp.updatedAt, writer: stamp.writer })
     return true
   })
 }
@@ -183,14 +236,19 @@ export function persistView(boardId: string, view: CanvasView, stamp: Interactio
 export interface CanvasScene { board: Board; nodes: CanvasNode[]; edges: CanvasEdge[] }
 export function loadScene(boardId: string): Promise<CanvasScene> {
   return transaction('r', [boards, nodes, assets, edges], async () => {
-    const board = checkedBoard(await boards.get(boardId))
+    const board = activeBoard(await boards.get(boardId))
+    return readScene(board)
+  })
+}
+// Called inside a transaction on nodes/assets/edges. Never opens another DB.
+async function readScene(board: Board): Promise<CanvasScene> {
+    const boardId = board.id
     const rows = await nodes.where('boardId').equals(boardId).toArray()
     const known = new Set(await assets.where('boardId').equals(boardId).primaryKeys())
     const ordered=rows.map(row=>checkReference(row,boardId,known)).sort(orderNodes)
     const graph=(await edges.where('boardId').equals(boardId).toArray()).map(row=>publicEdge(row,boardId)).sort(orderEdges)
     validateGraph(new Map(ordered.map(n=>[n.id,n])),graph,boardId)
     return { board, nodes:ordered, edges:graph }
-  })
 }
 function checkReference(node: CanvasNode, boardId: string, known: Set<string>): CanvasNode {
   const checked = checkedNode(node, boardId)
@@ -198,11 +256,15 @@ function checkReference(node: CanvasNode, boardId: string, known: Set<string>): 
     throw new CanvasError('图片资源已缺失或归属异常，请重新加载画布，不要清除数据。')
   return checked
 }
-export function loadAsset(id: string, boardId?: string): Promise<CanvasAsset> {
-  return transaction('r', [assets], async () => {
+/** An editor passes its opening lifecycle even for a legacy (undefined)
+ * generation. Omission is reserved for explicit, fresh non-session reads. */
+export function loadAsset(id: string, boardId?: string, ...expectedLifecycle: [string?]): Promise<CanvasAsset> {
+  return transaction('r', [boards, assets], async () => {
     const asset = await assets.get(id)
     if (!asset) throw new CanvasError('找不到图片资源，请重新加载画布。')
-    return checkedAsset(asset, boardId ?? asset.boardId)
+    const board = activeBoard(await boards.get(boardId ?? asset.boardId))
+    if (expectedLifecycle.length && board.lifecycle !== expectedLifecycle[0]) throw new CanvasConflictError()
+    return checkedAsset(asset, board.id)
   })
 }
 export interface SceneMutation {
@@ -223,8 +285,7 @@ export function commitScene(boardId: string, expectedRevision: string, mutation:
   if (!changes.length && !edgeChanges.length) throw new CanvasError('没有可保存的对象或连线变更。')
   const inserts = mutation.assets ?? []
   return transaction('rw', [boards, nodes, assets, edges], async () => {
-    const previous = checkedBoard(await boards.get(boardId))
-    if (previous.revision !== expectedRevision) throw new CanvasConflictError()
+    const previous = expectedBoard(await boards.get(boardId), expectedRevision, false)
 
     const known = new Set(await assets.where('boardId').equals(boardId).primaryKeys())
     const current = new Map((await nodes.where('boardId').equals(boardId).toArray()).map(row => [row.id, checkReference(row, boardId, known)]))
@@ -287,9 +348,176 @@ export function commitScene(boardId: string, expectedRevision: string, mutation:
       if(after){if(before)await edges.put(edgeRow(after));else await edges.add(edgeRow(after))}
       else if(before)await edges.delete(before.id)
     }
-    for (const id of known) if (!keep.has(id)) await assets.delete(id)
-    const board = { ...previous, updatedAt: Math.max(Date.now(), previous.updatedAt + 1), revision: uniqueKey() }
+    const obsolete = [...known].filter(id => !keep.has(id))
+    if (obsolete.length) {
+      await assertOwnedAssetReferences(boardId, obsolete)
+      await assets.bulkDelete(obsolete)
+    }
+    const revision = uniqueKey()
+    const board = { ...previous, updatedAt: Math.max(Date.now(), previous.updatedAt + 1), revision, contentRevision: revision }
     await boards.put(board)
     return { board, changes: applied, edgeChanges:appliedEdges }
+  })
+}
+
+
+export function trashBoard(id: string, expectedRevision: string): Promise<Board> {
+  return transaction('rw', [boards], async () => {
+    const previous = expectedBoard(await boards.get(id), expectedRevision, false)
+    const revision = uniqueKey()
+    const board = { ...previous, deletedAt: Date.now(), lifecycle: revision, revision, contentRevision: previous.contentRevision ?? previous.revision }
+    await boards.put(board)
+    return board
+  })
+}
+
+export function restoreBoard(id: string, expectedRevision: string): Promise<Board> {
+  return transaction('rw', [boards], async () => {
+    const previous = expectedBoard(await boards.get(id), expectedRevision, true)
+    const revision = uniqueKey()
+    const board = { ...previous, lifecycle: revision, revision, contentRevision: previous.contentRevision ?? previous.revision }
+    delete board.deletedAt
+    await boards.put(board)
+    return board
+  })
+}
+
+export function boardDeleteInfo(id: string, expectedRevision: string) {
+  return transaction('r', [boards, nodes], async () => {
+    expectedBoard(await boards.get(id), expectedRevision, true)
+    const owned = nodes.where('boardId').equals(id)
+    return { nodeCount: await owned.count(), imageCount: await owned.filter(n => n.kind === 'image').count() }
+  })
+}
+
+async function assertOwnedAssetReferences(boardId: string, owned: string[]) {
+  if (owned.length && await nodes.where('assetId').anyOf(owned).filter(n => n.boardId !== boardId).first()) {
+    throw new CanvasError('其他画布仍引用本画布的图片。为保护资料，本次操作已取消，未删除任何数据。')
+  }
+}
+
+export function purgeBoard(id: string, expectedRevision: string): Promise<void> {
+  return transaction('rw', [boards, views, nodes, assets, edges, thumbnails], async () => {
+    const board = expectedBoard(await boards.get(id), expectedRevision, true)
+    // Validate references in both directions before removing anything. Never
+    // follow a reference into a different board to clean it up.
+    const scene = await readScene(board)
+    await assertOwnedAssetReferences(id, await assets.where('boardId').equals(id).primaryKeys())
+    const ids = scene.nodes.map(n => n.id)
+    const ownedIds = new Set(ids)
+    // The sparse adjacency index is derived metadata. An invalid out-of-board
+    // edge could omit the index entry while still binding an owned node as an
+    // endpoint. A deliberate purge therefore also checks actual endpoint data.
+    // This scans edge metadata only; never inspect another board's image blobs.
+    if (ids.length && (await nodes.where('parentId').anyOf(ids).filter(n => n.boardId !== id).first()
+      || await edges.where('nodeIds').anyOf(ids).filter(e => e.boardId !== id).first()
+      || await edges.filter(e => e?.boardId !== id && (
+        (e?.from?.kind === 'node' && ownedIds.has(e.from.nodeId)) ||
+        (e?.to?.kind === 'node' && ownedIds.has(e.to.nodeId))
+      )).first())) {
+      throw new CanvasError('其他画布引用了这张画布的节点，已停止删除，未修改任何画布。')
+    }
+    await edges.where('boardId').equals(id).delete()
+    await nodes.where('boardId').equals(id).delete()
+    await assets.where('boardId').equals(id).delete()
+    await views.delete(id)
+    await thumbnails.delete(id)
+    await boards.delete(id)
+  })
+}
+
+/** Remap tie-breaking IDs in sort order so copies preserve paint order even
+ * when several nodes have the same z or edges share the same layer. */
+function independentIds(ids: string[]) {
+  const fresh = ids.map(() => uniqueKey()).sort((a,b) => a.localeCompare(b))
+  return new Map(ids.slice().sort((a,b) => a.localeCompare(b)).map((id, i) => [id, fresh[i]]))
+}
+function remapped(map: ReadonlyMap<string,string>, id: string) {
+  const result = map.get(id)
+  if (result === undefined) throw new CanvasError('画布引用异常，未创建不完整的副本。')
+  return result
+}
+export function copyBoard(id: string, expectedRevision: string): Promise<Board> {
+  return transaction('rw', [boards, views, nodes, edges, assets], async () => {
+    const source = expectedBoard(await boards.get(id), expectedRevision, false)
+    const {nodes: originals, edges: relations} = await readScene(source)
+    const sourceView = await views.get(id)
+    if (!validStoredView(sourceView, id)) throw new CanvasError('原画布视角异常，未创建副本。请先重新保存视角。')
+    const suffix = ' · 副本'
+    const now = Date.now()
+    const board = { id: uniqueKey(), revision: uniqueKey(), createdAt: now, updatedAt: now,
+      title: normalizedTitle([...source.title].slice(0, 120 - [...suffix].length).join('') + suffix) }
+    const nodeIds = independentIds(originals.map(n => n.id))
+    const edgeIds = independentIds(relations.map(e => e.id))
+    const imageIds = new Map<string,string>()
+    await boards.add(board)
+    // Only copy assets reachable from the saved scene, once per distinct ID;
+    // unreferenced blobs retained solely by the original's undo stack stay there.
+    for (const n of originals) if (n.kind === 'image' && !imageIds.has(n.assetId)) {
+      const original = await assets.get(n.assetId)
+      if (!original) throw new CanvasError('原画布图片缺失，未创建副本。')
+      checkedAsset(original, id)
+      const newId = uniqueKey()
+      await assets.add({ ...original, boardId: board.id, id: newId })
+      imageIds.set(n.assetId, newId)
+    }
+    const copied = originals.map(n => {
+      const base = { ...n, id: remapped(nodeIds, n.id), boardId: board.id, revision: uniqueKey() }
+      if (base.kind === 'image') base.assetId = remapped(imageIds, base.assetId)
+      if (base.kind === 'mind' && base.parentId !== null) base.parentId = remapped(nodeIds, base.parentId)
+      return base
+    })
+    const endpoint = (e: CanvasEdge['from']) => e.kind === 'node' ? { ...e, nodeId: remapped(nodeIds, e.nodeId) } : { ...e }
+    const connections = relations.map(e => edgeRow({ ...e, id: remapped(edgeIds,e.id), boardId: board.id,
+      revision: uniqueKey(), from: endpoint(e.from), to: endpoint(e.to) }))
+    await nodes.bulkAdd(copied)
+    await edges.bulkAdd(connections)
+    await views.add({ boardId: board.id, cx: sourceView.cx, cy: sourceView.cy, scale: sourceView.scale, updatedAt: 0, writer: '' })
+    return board
+  })
+}
+
+// Preview-only APIs can read a matching trash snapshot. They never create
+// boards, repair content, open the editor or commit a stale render.
+const contentToken = (b: Board) => b.contentRevision ?? b.revision
+function matchesSnapshot(row: Board | undefined, expected: Board): row is Board {
+  return !!row && checkedBoard(row).revision === expected.revision &&
+    row.lifecycle === expected.lifecycle && row.deletedAt === expected.deletedAt && contentToken(row) === contentToken(expected)
+}
+async function previewBoard(expected: Board) {
+  const row = await boards.get(expected.id)
+  if (!matchesSnapshot(row, expected)) throw new CanvasConflictError()
+  return row
+}
+function validThumbnail(blob: unknown): blob is Blob {
+  return blob instanceof Blob && ['image/png','image/jpeg','image/webp'].includes(blob.type) &&
+    blob.size > 0 && blob.size <= 256 * 1024
+}
+export function readThumbnail(expected: Board): Promise<Blob | undefined> {
+  return transaction('r', [boards, thumbnails], async () => {
+    const board = await previewBoard(expected)
+    const record = await thumbnails.get(board.id)
+    return record && record.contentRevision === contentToken(board) && validThumbnail(record.blob) ? record.blob : undefined
+  })
+}
+export function loadThumbnailScene(expected: Board): Promise<CanvasScene> {
+  return transaction('r', [boards, nodes, edges, assets], async () => readScene(await previewBoard(expected)))
+}
+export function loadThumbnailAssetPreview(expected: Board, id: string): Promise<Blob> {
+  return transaction('r', [boards, assets], async () => {
+    const board = await previewBoard(expected)
+    const asset = await assets.get(id)
+    if (!asset) throw new CanvasError('画布预览图片缺失。')
+    // IndexedDB materializes Blob handles, not decoded pixel arrays. Return only
+    // the stored preview; never use the original as a thumbnail fallback.
+    return checkedAsset(asset, board.id).preview
+  })
+}
+export function writeThumbnail(expected: Board, blob: Blob): Promise<boolean> {
+  return transaction('rw', [boards, thumbnails], async () => {
+    const board = await boards.get(expected.id)
+    if (!matchesSnapshot(board,expected) || !validThumbnail(blob)) return false
+    await thumbnails.put({ boardId: board.id, contentRevision: contentToken(board), blob })
+    return true
   })
 }

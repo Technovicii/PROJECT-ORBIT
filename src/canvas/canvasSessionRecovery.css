@@ -1,0 +1,8 @@
+.canvas-load.canvas-session-recovery {
+  display: grid; align-content: start; justify-items: start; gap: .8rem;
+  overflow: auto; max-height: 100%; text-align: start;
+}
+.canvas-session-recovery h2, .canvas-session-recovery p { margin: 0; }
+.canvas-session-recovery label { display: grid; gap: .35rem; width: min(100%, 42rem); }
+.canvas-session-recovery textarea { min-height: 4rem; max-width: 100%; padding: .6rem; color: var(--text); background: var(--surface); }
+.canvas-session-recovery button { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }

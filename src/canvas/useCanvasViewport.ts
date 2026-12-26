@@ -91,6 +91,7 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
   return {
     ...frame, gestureActive:frame.gestureActive||frame.edgeGestureActive, surfaceRef,
     getView: () => latest.current.view,
+    getGesture: () => latest.current.preview ?? latest.current.edgePreview,
     worldFromClient: (point: Point) => {
       const rect=surfaceRef.current?.getBoundingClientRect()
       const local=rect && localPoint(point,rect)

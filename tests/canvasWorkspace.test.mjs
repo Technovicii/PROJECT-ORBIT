@@ -17,7 +17,7 @@ test('画布工作台：同名分板、视角不扰乱排序、任务往返、�
   await p.reload();await surface(p).waitFor({timeout:45000});samePose(await pose(p),original);await back(p)
   assert.deepEqual(await ids(),[b.id,a.id])
   assert.equal((await readRows(p)).boards.find(x=>x.id===a.id).updatedAt,a.updatedAt)
-  await button(card(p,b.id),'重命名').click();const field=nameField(p);await field.fill('车身比例备选');await field.press('Enter')
+  await button(card(p,b.id),'更多操作').click();await p.getByRole('menuitem',{name:'重命名',exact:true}).click();const field=nameField(p);await field.fill('车身比例备选');await field.press('Enter')
   await card(p,b.id).getByText('车身比例备选',{exact:true}).first().waitFor();await shot(p,'33-home-boards')
   await open(p,b.id);samePose(await pose(p),{cx:0,cy:0,scale:1});await back(p)
   // A fresh tab has no active-board preference; persisted data survives closing all app pages.
