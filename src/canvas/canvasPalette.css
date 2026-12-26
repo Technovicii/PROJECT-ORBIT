@@ -1,0 +1,22 @@
+.canvas-palette {border:1px solid var(--edge);border-radius:9px;padding:6px;min-width:0;width:100%;box-sizing:border-box}
+.canvas-palette summary {cursor:pointer;display:flex;align-items:center;gap:7px;min-height:34px;color:var(--text);font-size:12px}
+.canvas-palette summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.canvas-palette summary small {margin-left:auto;color:var(--muted)}
+.canvas-palette-preview {width:20px;height:20px;border:1px solid var(--edge);border-radius:4px;flex:none}
+.canvas-palette fieldset {display:grid;gap:6px;margin:5px 0 0;min-width:0;border:0;padding:0}
+.canvas-palette-swatches {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
+.canvas-editor .canvas-palette-swatches button {height:36px;width:100%;min-width:0;position:relative;border:1px solid var(--edge);padding:3px}
+.canvas-palette-swatches button:after {content:'';width:100%;height:100%;background:var(--swatch);border-radius:4px;border:1px solid color-mix(in srgb,var(--edge) 55%,transparent)}
+.canvas-palette-swatches button[aria-pressed=true] {outline:2px solid var(--accent)}
+.canvas-palette-fields {display:grid;gap:6px}
+.canvas-palette-fields label {display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px}
+.canvas-palette-fields input {min-width:0;flex:1;width:100%;padding:6px;color:var(--text);background:var(--input);border:1px solid var(--edge);border-radius:6px;font:inherit}
+.canvas-palette-rgb {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.canvas-palette-actions {display:flex;flex-wrap:wrap;gap:4px}
+.canvas-editor .canvas-palette-actions button {border:1px solid var(--edge);background:var(--input);font-size:12px;padding:0 7px}
+.canvas-palette-actions button[aria-pressed=true] {color:var(--accent-text);background:var(--selected)}
+.canvas-palette [role=alert] {color:var(--danger,#a43f44)}
+.canvas-surface.canvas-color-picking {isolation:isolate}
+.canvas-color-picker-overlay {position:absolute;inset:0;z-index:100;cursor:crosshair;touch-action:none;outline:none}
+.canvas-picker-message {position:absolute;left:50%;bottom:80px;transform:translateX(-50%);max-width:calc(100% - 20px);display:flex;align-items:center;gap:7px;padding:6px 9px;color:var(--text);font-size:12px;cursor:default}
+@container (max-width:560px) {.canvas-editor .canvas-palette-swatches button{height:44px}.canvas-palette-swatches{grid-template-columns:repeat(5,minmax(0,1fr))}.canvas-palette summary{min-height:44px}.canvas-editor .canvas-palette-actions button{min-height:44px}}

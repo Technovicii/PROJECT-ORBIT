@@ -50,7 +50,7 @@ export function CanvasEdges(props:Props){
   const area=visibleBounds(view,size)
   const markerURL='url(#'+marker+')'
   function path(edge:CanvasEdge,g:EdgeGeometry){
-    return <g key={edge.id}><path data-edge-id={edge.id} data-canvas-edge-id={edge.id} d={g.d} fill="none" stroke={edge.stroke}
+    return <g key={edge.id}><path data-edge-id={edge.id} data-canvas-edge-id={edge.id} d={g.d} fill="none" opacity={edge.opacity??1} stroke={edge.stroke}
       strokeWidth={edge.strokeWidth} strokeDasharray={edge.dash?`${edge.strokeWidth*3} ${edge.strokeWidth*2}`:undefined}
       markerStart={edge.arrow==='start'||edge.arrow==='both'?markerURL:undefined}
       markerEnd={edge.arrow==='end'||edge.arrow==='both'?markerURL:undefined}
@@ -88,7 +88,7 @@ export function CanvasEdgeControls(props:ControlsProps){
       if(!p||!inside(p))return null
       return <span key={edge.id} className="canvas-edge-label" data-canvas-edge-label="" data-canvas-edge-id={edge.id}
         role="button" tabIndex={0} aria-label={'连线：'+(edge.label||'未命名')} title={edge.label||'连线（双击编辑标签）'}
-        onFocus={()=>onSelectEdge?.(edge.id)} style={{left:p.x,top:p.y}}>{edge.label}</span>
+        onFocus={()=>onSelectEdge?.(edge.id)} style={{left:p.x,top:p.y,opacity:edge.opacity??1}}>{edge.label}</span>
     })}
     {active&&Array.from(nodeIds).flatMap(id=>{
       const n=map.get(id);if(!n||n.kind==='stroke')return []

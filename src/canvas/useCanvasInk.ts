@@ -2,8 +2,8 @@ import { useLayoutEffect,useRef,useState } from 'react'
 import { createNode,maxInkPoints,type InkBrush,type StrokeNode, type NodeChange } from './nodes'
 import { createEdge } from './edges'
 import { uniqueKey } from './model'
-import { finalizeInk,frameInk } from './inkGeometry'
-import { eraseInk,makeInkSweep } from './inkErase'
+import { finalizeInk } from './inkGeometry'
+import { eraseInk,makeInkSweep,joinErasedInk } from './inkErase'
 import { recognizeInk,type InkCandidate } from './inkRecognition'
 import { loadInkSettings,saveInkSettings,type InkSettings } from './inkSettings'
 import { createInkPainter,type InkFrame,type InkGesture } from './inkPreview'
@@ -83,7 +83,7 @@ export function useCanvasInk(props:Props){
       if(!parts)continue
       if(!parts.length){changes.push({before:n,after:null});continue}
       // Keep original ID, style, group and layer; no false segment across the cut.
-      const g=parts.length===1?parts[0]:frameInk(parts.flatMap(part=>part.paths.map(path=>path.map(p=>({x:p.x+part.x,y:p.y+part.y,p:p.p})))),n.brush)
+      const g=joinErasedInk(n,parts)
       if(!g)throw Error('擦除后的片段超出单笔容量，请缩小本次擦除范围。')
       changes.push({before:n,after:{...n,...g}})
     }

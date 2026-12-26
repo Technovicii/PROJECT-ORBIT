@@ -5,6 +5,7 @@ import type { WorldBounds } from './nodeGeometry.ts'
 import { boxesIntersect } from './selectionHit.ts'
 import { maxCanvasImageBytes,maxCanvasImagePixels,inspectCanvasImage } from './imageHeader.ts'
 import { fontSpec } from './exportText.ts'
+import { paintBatches,type PaintBatch } from './exportBatches.ts'
 
 export type AssetReader=(id:string)=>Promise<Pick<CanvasAsset,'id'|'blob'>|null|undefined>
 export interface RenderOptions {width:number;height:number;bounds?:WorldBounds;background?:string|null;grid?:boolean;allowEmpty?:boolean;quality?:number;signal?:AbortSignal;onProgress?:(fraction:number)=>void}
@@ -64,37 +65,58 @@ async function withOriginal(id:string,read:AssetReader,signal:AbortSignal|undefi
 }
 // Smooth antialiased composition needs isolation for translucent pencil with
 // white texture. Allocate only the on-page pixel intersection, not the world box.
-function ink(ctx:Ctx,op:Extract<DrawInstruction,{kind:'ink'}>,clip:WorldBounds){
+function ink(ctx:Ctx,op:Extract<DrawInstruction,{kind:'ink'}>,clip:WorldBounds,camera:DOMMatrix){
   const layer=(c:Ctx)=>{c.translate(op.x,op.y);c.fillStyle=op.fill;c.fill(new Path2D(op.d))
     if(op.texture){c.fillStyle='rgba(255,255,255,.32)';c.fill(new Path2D(op.texture))}}
   if(!op.texture||op.opacity===1){ctx.globalAlpha=op.opacity;layer(ctx);return}
-  const m=ctx.getTransform(),b=intersection(clip,op.bounds)
+  const m=camera,composed=ctx.getTransform(),b=intersection(clip,op.bounds)
   const x=Math.max(0,Math.floor(b.left*m.a+m.e)),y=Math.max(0,Math.floor(b.top*m.d+m.f))
   const w=Math.min(ctx.canvas.width,Math.ceil(b.right*m.a+m.e))-x,h=Math.min(ctx.canvas.height,Math.ceil(b.bottom*m.d+m.f))-y
   if(w<1||h<1)return
   const c=surface(w,h)
-  try{const sub=context(c);sub.setTransform(m.a,0,0,m.d,m.e-x,m.f-y);layer(sub)
+  try{const sub=context(c);sub.setTransform(composed.a,composed.b,composed.c,composed.d,composed.e-x,composed.f-y);layer(sub)
     ctx.resetTransform();ctx.globalAlpha=op.opacity;ctx.drawImage(c,x,y)
   } finally {c.width=c.height=1}
 }
 async function draw(ctx:Ctx,op:DrawInstruction,read:AssetReader,signal:AbortSignal|undefined,clip:WorldBounds){
   ctx.save()
   try{
+    const camera=ctx.getTransform()
+    if(op.transform)ctx.transform(...op.transform)
     if(op.kind==='image'){
       await withOriginal(op.assetId,read,signal,(im,w,h)=>{
-        const b=op.bounds,bw=b.right-b.left,bh=b.bottom-b.top,s=Math.min(bw/w,bh/h),dw=w*s,dh=h*s
+        const b=op.imageBounds??op.bounds,bw=b.right-b.left,bh=b.bottom-b.top,s=Math.min(bw/w,bh/h),dw=w*s,dh=h*s
         ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(im,b.left+(bw-dw)/2,b.top+(bh-dh)/2,dw,dh)
       })
     }else if(op.kind==='text'){
+      ctx.globalAlpha=op.opacity??1
+      if(op.clip){const b=op.clip;ctx.beginPath();ctx.rect(b.left,b.top,b.right-b.left,b.bottom-b.top);ctx.clip()}
       ctx.fillStyle=op.fill;ctx.font=fontSpec(op.size,op.weight);ctx.fillText(op.value,op.x,op.y)
-    }else if(op.kind==='ink'){ink(ctx,op,clip)}
+    }else if(op.kind==='ink'){ink(ctx,op,clip,camera)}
     else {
       const p=new Path2D(op.d)
-      if(op.fill!=='none'){ctx.fillStyle=op.fill;ctx.fill(p)}
-      if(op.stroke&&op.lineWidth){ctx.lineWidth=op.lineWidth;ctx.strokeStyle=op.stroke;ctx.lineJoin='round';ctx.lineCap='round'
+      if(op.fill!=='none'){ctx.globalAlpha=(op.opacity??1)*(op.fillOpacity??1);ctx.fillStyle=op.fill;ctx.fill(p)}
+      if(op.stroke&&op.lineWidth){ctx.globalAlpha=(op.opacity??1)*(op.strokeOpacity??1);ctx.lineWidth=op.lineWidth;ctx.strokeStyle=op.stroke;ctx.lineJoin='round';ctx.lineCap='round'
         if(op.dash)ctx.setLineDash([op.lineWidth*3,op.lineWidth*2]);ctx.stroke(p)}
     }
   }finally{ctx.restore()}
+}
+async function drawBatch(ctx:Ctx,batch:PaintBatch,read:AssetReader,signal:AbortSignal|undefined,clip:WorldBounds){
+  const {ops,box,opacity}=batch
+  if(opacity===1){for(const op of ops)if(boxesIntersect(op.bounds,clip))await draw(ctx,op,read,signal,clip);return}
+  const b=intersection(clip,box),m=ctx.getTransform()
+  if(!validExportBounds(b))return
+  const x=Math.max(0,Math.floor(b.left*m.a+m.e)),y=Math.max(0,Math.floor(b.top*m.d+m.f))
+  const w=Math.min(ctx.canvas.width,Math.ceil(b.right*m.a+m.e))-x,h=Math.min(ctx.canvas.height,Math.ceil(b.bottom*m.d+m.f))-y
+  if(w<1||h<1)return
+  // Limit isolated compositing to the on-page pixel intersection.
+  const c=surface(w,h)
+  try{
+    const sub=context(c);sub.setTransform(m.a,m.b,m.c,m.d,m.e-x,m.f-y)
+    for(const op of ops)if(boxesIntersect(op.bounds,clip)){abort(signal);await draw(sub,op,read,signal,clip)}
+    ctx.save()
+    try{ctx.resetTransform();ctx.globalAlpha=opacity;ctx.drawImage(c,x,y)}finally{ctx.restore()}
+  }finally{c.width=c.height=1}
 }
 function background(ctx:Ctx,o:RenderOptions,area:WorldBounds,jpg:boolean){
   ctx.save()
@@ -117,7 +139,7 @@ export function initialize(scene:ExportScene,o:RenderOptions){
   if(!validExportBounds(area))throw new Error('输出区域无效。')
   if(o.background&&!safeColor(o.background))throw new Error('请选择有效的实色底色。')
   if(o.quality!==undefined&&(!Number.isFinite(o.quality)||o.quality<0||o.quality>1))throw new Error('JPEG 质量应在 0 到 1 之间。')
-  return {area,clip:scene.region?intersection(area,scene.bounds):area}
+  return {area,clip:scene.region||scene.extensionClip?intersection(area,scene.bounds):area}
 }
 async function hasPixels(ctx:Ctx,w:number,h:number,signal?:AbortSignal){
   // Strip checks avoid allocating a second full-frame readback buffer.
@@ -137,10 +159,10 @@ export async function raster(scene:ExportScene,read:AssetReader,o:RenderOptions,
       if(validExportBounds(clip)){
         ctx.beginPath();ctx.rect(clip.left,clip.top,clip.right-clip.left,clip.bottom-clip.top);ctx.clip()
         let last=performance.now(),i=0;const n=scene.commands.length
-        for(const op of scene.commands){
+        for(const batch of paintBatches(scene.commands)){
           abort(o.signal)
-          if(boxesIntersect(op.bounds,clip))await draw(ctx,op,read,o.signal,clip)
-          i++
+          if(boxesIntersect(batch.box,clip))await drawBatch(ctx,batch,read,o.signal,clip)
+          i+=batch.ops.length
           if(performance.now()-last>10||i===n){o.onProgress?.(i/n*.90);await yieldTurn();last=performance.now()}
         }
       }

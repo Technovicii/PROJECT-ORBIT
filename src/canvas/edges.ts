@@ -19,6 +19,7 @@ export interface CanvasEdge extends LayerMember {
   dash: boolean
   stroke: string
   strokeWidth: number
+  opacity?:number
   label: string
 }
 export interface EdgeChange { before: CanvasEdge | null; after: CanvasEdge | null }
@@ -43,6 +44,7 @@ export function checkedEdge(edge: CanvasEdge, boardId: string): CanvasEdge {
       !['straight','elbow','curve'].includes(edge.path) || !['none','start','end','both'].includes(edge.arrow) ||
       typeof edge.dash !== 'boolean' || typeof edge.stroke !== 'string' || !/^#[\da-f]{6}$/i.test(edge.stroke) ||
       !Number.isFinite(edge.strokeWidth) || edge.strokeWidth < 0.5 || edge.strokeWidth > 32 ||
+      edge.opacity!==undefined&&(!Number.isFinite(edge.opacity)||edge.opacity<0||edge.opacity>1)||
       typeof edge.label !== 'string' || [...edge.label].length > 2000)
     throw new CanvasError('连线记录异常或超出允许范围，未修改原数据。')
   if ((edge.from.kind === 'node' && edge.to.kind === 'node' && edge.from.nodeId === edge.to.nodeId) ||
@@ -55,7 +57,7 @@ export function edgeEqual(a: CanvasEdge, b: CanvasEdge): boolean {
   return a.id===b.id&&a.boardId===b.boardId&&a.revision===b.revision&&
     endpointKey(a.from)===endpointKey(b.from)&&endpointKey(a.to)===endpointKey(b.to)&&
     a.z===b.z&&a.groupId===b.groupId&&a.displayName===b.displayName&&a.hidden===b.hidden&&a.locked===b.locked&&
-    a.path===b.path&&a.arrow===b.arrow&&a.dash===b.dash&&a.stroke===b.stroke&&a.strokeWidth===b.strokeWidth&&a.label===b.label
+    a.path===b.path&&a.arrow===b.arrow&&a.dash===b.dash&&a.stroke===b.stroke&&a.strokeWidth===b.strokeWidth&&a.opacity===b.opacity&&a.label===b.label
 }
 export function checkedEdgeChanges(boardId: string, changes: EdgeChange[]): EdgeChange[] {
   const ids = new Set<string>()
@@ -73,7 +75,7 @@ export function edgeKey(edge: CanvasEdge): string {
   let a=endpointKey(edge.from), b=endpointKey(edge.to), arrow=edge.arrow
   // Reverse orientation when canonicalizing endpoints, preserving arrow meaning.
   if(a>b){[a,b]=[b,a];arrow=arrow==='start'?'end':arrow==='end'?'start':arrow}
-  return JSON.stringify([a,b,edge.path,arrow,edge.dash,edge.stroke.toLowerCase(),edge.strokeWidth])
+  return JSON.stringify([a,b,edge.path,arrow,edge.dash,edge.stroke.toLowerCase(),edge.strokeWidth,edge.opacity??1])
 }
 const graphError = () => new CanvasError('导图层级异常（循环、缺失父项或同级顺序冲突），未修改原数据。')
 // Iterative path visitation: deeply nested valid/invalid persisted trees cannot

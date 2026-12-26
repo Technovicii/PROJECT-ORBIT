@@ -1,11 +1,14 @@
 import { CanvasError, uniqueKey } from './model.ts'
 import type { CanvasNode } from './nodes.ts'
+import type { Orientation } from './nodeTransform.ts'
 import type { CanvasEdge } from './edges.ts'
 
 /** World coordinates stay on objects; group identity is independent of the mind-map forest. */
 export interface LayerFlags { hidden?: boolean; locked?: boolean }
 export interface LayerMember extends LayerFlags { displayName?: string; groupId?: string }
-export interface CanvasGroup extends LayerFlags {
+export interface CanvasGroup extends LayerFlags, Orientation {
+  /** Offset of the transform pivot from the member centroid, invariant under translations. */
+  pivotX?:number; pivotY?:number
   id: string; boardId: string; revision: string; name: string
 }
 export interface GroupChange { before: CanvasGroup | null; after: CanvasGroup | null }
@@ -20,7 +23,10 @@ export function validMember(v:LayerMember) {
 }
 export function checkedGroup(g:CanvasGroup, boardId:string) {
   if(!g || !validId(g.id) || g.boardId !== boardId || !validId(g.revision) || !validName(g.name) ||
-     !validFlags(g) || 'groupId' in g || 'parentId' in g)
+     !validFlags(g) || g.rotation!==undefined&&(!Number.isFinite(g.rotation)||Math.abs(g.rotation)>180) ||
+     g.flipX!==undefined&&typeof g.flipX!=='boolean' || g.flipY!==undefined&&typeof g.flipY!=='boolean' ||
+     (g.pivotX===undefined)!==(g.pivotY===undefined) || [g.pivotX,g.pivotY].some(v=>v!==undefined&&(!Number.isFinite(v)||Math.abs(v)>2.1e7)) ||
+     'groupId' in g || 'parentId' in g)
     throw new CanvasError('编组名称、版本或层级无效，未修改画布。')
   return g
 }
@@ -29,7 +35,7 @@ export function createGroup(boardId:string,name='编组'):CanvasGroup {
 }
 export function groupEqual(a:CanvasGroup,b:CanvasGroup) {
   return a.id===b.id && a.boardId===b.boardId && a.revision===b.revision && a.name===b.name &&
-    a.hidden===b.hidden && a.locked===b.locked
+    a.hidden===b.hidden && a.locked===b.locked && a.rotation===b.rotation && a.flipX===b.flipX && a.flipY===b.flipY && a.pivotX===b.pivotX && a.pivotY===b.pivotY
 }
 export function checkedGroupChanges(boardId:string,changes:GroupChange[]) {
   const ids=new Set<string>()

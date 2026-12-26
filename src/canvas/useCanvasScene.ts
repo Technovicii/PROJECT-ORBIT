@@ -5,13 +5,14 @@ import type { Board } from './model'
 import type { CanvasAsset, CanvasNode } from './nodes'
 import type { CanvasEdge, EdgeChange } from './edges'
 import type { CanvasGroup, GroupChange } from './groups'
-import { mindInsert, mindEdit } from './mindmap'
+import { customMindAppearance } from './outline'
+import { fitMindNode, mindInsert, mindEdit } from './mindmap'
 import { loadTextDraft, saveTextDraft, clearTextDraft, type TextDraft } from './textDraft'
 import type { TextEdit } from './CanvasElements'
 
 type Change={before:CanvasNode|null;after:CanvasNode|null}
 type Command={changes:Change[];assets?:CanvasAsset[];sourceFile?:File;edgeChanges?:EdgeChange[];groupChanges?:GroupChange[]}
-function asEditable(node:CanvasNode):node is TextEdit['node'] { return node.kind!=='image' && node.kind!=='stroke' }
+function asEditable(node:CanvasNode):node is TextEdit['node'] { return 'text' in node }
 function mergeChanges<T extends {id:string}>(nodes:readonly T[],changes:{before:T|null;after:T|null}[]) {
   const map=new Map(nodes.map(n=>[n.id,n]))
   for(const c of changes) {if(c.after)map.set(c.after.id,c.after);else if(c.before)map.delete(c.before.id)}
@@ -95,7 +96,17 @@ export function useCanvasScene(board:Board, onExpired: (reason: string, draft?: 
     if(!old||retired.current)return
     // Notes grow without clipping; plain text may shrink as text is shortened.
     const h=old.node.kind==='shape'?old.node.height:Math.min(100000,Math.max(old.node.kind==='note'?old.node.height:30,height))
-    putEdit({...old,text,height:h});setDraftBusy(true)
+    if(old.node.kind==='mind'&&customMindAppearance(old.node)){
+      try{
+        const fitted=fitMindNode({...old.node,text})
+        putEdit({...old,node:fitted,text,height:fitted.height})
+      }catch(e){
+        // Keep every typed character available for copying/correction. Do not
+        // replace the previous valid geometry with a failed layout preview.
+        putEdit({...old,text});setDraftWarning(canvasErrorMessage(e)+' 正文草稿仍保留。')
+      }
+    }else putEdit({...old,text,height:h})
+    setDraftBusy(true)
     window.clearTimeout(draftTimer.current);draftTimer.current=window.setTimeout(flushDraft,300)
     draftDeadline.current??=window.setTimeout(flushDraft,1500)
   }

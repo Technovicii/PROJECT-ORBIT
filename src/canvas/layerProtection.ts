@@ -1,3 +1,4 @@
+import {nodePorts} from './nodeGeometry.ts'
 import { CanvasError } from './model.ts'
 import { nodeEqual, type CanvasNode, type NodeChange } from './nodes.ts'
 import { edgeEqual, edgeNodeIds, type CanvasEdge, type EdgeChange } from './edges.ts'
@@ -45,7 +46,8 @@ export function checkLayerLocks(
       nodeEqual(noLock(before),noLock({...after,revision:before.revision}))
     if(before && (groupLocked(before.groupId) || guardedBefore(before) || before.locked && !unlock)) blocked()
     if(after && (groupLocked(after.groupId) || guardedAfter(after))) blocked()
-    if(before && (!after || before.x!==after.x || before.y!==after.y || before.width!==after.width || before.height!==after.height))moved.add(before.id)
+    if(before && (!after || before.x!==after.x || before.y!==after.y || before.width!==after.width || before.height!==after.height ||
+      (before.rotation??0)!==(after.rotation??0)||!!before.flipX!==!!after.flipX||!!before.flipY!==!!after.flipY||portsChanged(before,after)))moved.add(before.id)
   }
   for(const {before,after} of ec) {
     const unlock=before && after && before.locked && !after.locked && edgeEqual(noLock(before),noLock({...after,revision:before.revision}))
@@ -58,3 +60,11 @@ export function checkLayerLocks(
 }
 
 function noLock<T extends {locked?:boolean}>(r:T):T {const v={...r};delete v.locked;return v}
+
+// A contour replacement can move the real anchor even when x/y/width/height
+// are unchanged; an attached locked edge must not move indirectly via styling.
+function portsChanged(a:CanvasNode,b:CanvasNode){
+  if(a.kind!=='mind'||b.kind!=='mind')return false
+  const ap=nodePorts(a),bp=nodePorts(b)
+  return (['top','right','bottom','left'] as const).some(k=>Math.hypot(ap[k].x-bp[k].x,ap[k].y-bp[k].y)>1e-8)
+}

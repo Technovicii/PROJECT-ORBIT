@@ -1,5 +1,6 @@
 import type { Point } from './viewport.ts'
 import type { InkPoint } from './nodes.ts'
+import {hasTransform,localToWorld,worldToLocal,worldBox,reframeLocal} from './nodeTransform.ts'
 import { contactInterval, type Interval } from './inkContact.ts'
 import { frameInk, inkRadius, linePoint, type InkShape, type InkGeometry } from './inkGeometry.ts'
 
@@ -41,7 +42,7 @@ const union=(ranges:Interval[]):Interval[]=>{
   for(const [l,h] of ranges){const last=out.at(-1);if(last&&l<=last[1]+1e-12)last[1]=Math.max(last[1],h);else out.push([l,h])}
   return out
 }
-const asWorld=(s:InkShape,q:InkPoint):InkPoint=>({x:q.x+s.x,y:q.y+s.y,p:q.p})
+const asWorld=(s:InkShape,q:InkPoint):InkPoint=>({...localToWorld(s,q),p:q.p})
 
 // null = untouched; [] = remove; otherwise one geometry per surviving island.
 // Caller retains source layer/group/style and commits ONE command for all
@@ -49,15 +50,42 @@ const asWorld=(s:InkShape,q:InkPoint):InkPoint=>({x:q.x+s.x,y:q.y+s.y,p:q.p})
 // the broad-phase across thousands of candidate strokes.
 export function eraseInk(s:InkShape,points:readonly Point[]|ReturnType<typeof makeInkSweep>,radius:number,mode:'whole'|'partial'):InkGeometry[]|null{
   const sweep=Array.isArray(points)?makeInkSweep(points):points as Index|null
-  if(!sweep||s.brush.opacity<=0||!Number.isFinite(radius)||radius<0||!overlap(sweep,{left:s.x-radius,top:s.y-radius,right:s.x+s.width+radius,bottom:s.y+s.height+radius}))return null
-  const survivors:InkPoint[][]=[]
-  let hit=false
-  for(const path of s.paths){
-    let current:InkPoint[]=[]
-    const flush=()=>{if(current.length)survivors.push(current);current=[]}
-    const append=(q:InkPoint)=>{const p=current.at(-1);if(!p||Math.abs(q.x-p.x)>1e-9||Math.abs(q.y-p.y)>1e-9||q.p!==p.p)current.push(q)}
+  const bounds=worldBox(s)
+  if(!sweep||s.brush.opacity<=0||!Number.isFinite(radius)||radius<0||!overlap(sweep,{left:bounds.left-radius,top:bounds.top-radius,right:bounds.right+radius,bottom:bounds.bottom+radius}))return null
+  const survivors:InkPoint[][]=[],baseline:InkPoint[][]=[]
+  const keepBase=s.basePaths!==undefined
+  let hit=false,total=0
+  const exceeds=()=>{throw new Error('擦除后的片段超出画布坐标或容量限制；未删除原笔迹。')}
+  if(keepBase&&s.basePaths!.length!==s.paths.length)return exceeds()
+  for(let pi=0;pi<s.paths.length;pi++){
+    const path=s.paths[pi],base=s.basePaths?.[pi]
+    if(base&&base.length!==path.length)return exceeds()
+    let current:InkPoint[]=[],raw:InkPoint[]=[]
+    const flush=()=>{
+      if(current.length){
+        total+=current.length
+        if(total>65536||survivors.length>=4096)exceeds()
+        survivors.push(current)
+        if(keepBase){
+          // A new island starts/ends at the exact rendered cut, not at a
+          // potentially displaced historical sample. Future smoothing pins
+          // these endpoints and cannot join another island.
+          raw[0]={...current[0]};raw[raw.length-1]={...current.at(-1)!}
+          baseline.push(raw)
+        }
+      }
+      current=[];raw=[]
+    }
+    const append=(q:InkPoint,r?:InkPoint)=>{
+      const p=current.at(-1)
+      if(!p||Math.abs(q.x-p.x)>1e-9||Math.abs(q.y-p.y)>1e-9||q.p!==p.p){
+        if(total+current.length>=65536)exceeds()
+        current.push(q);if(keepBase)raw.push({...r??q,p:q.p})
+      }
+    }
     for(let i=0;i<Math.max(1,path.length-1);i++){
-      const a=asWorld(s,path[i]),b=asWorld(s,path[Math.min(i+1,path.length-1)])
+      const j=Math.min(i+1,path.length-1)
+      const a=asWorld(s,path[i]),b=asWorld(s,path[j]),u=base?asWorld(s,base[i]):a,v=base?asWorld(s,base[j]):b
       const ra=inkRadius(s.brush,a.p)+radius,rb=inkRadius(s.brush,b.p)+radius
       const cuts:Interval[]=[]
       const match=visit(sweep,box(a,b,Math.max(ra,rb)),seg=>{
@@ -66,25 +94,49 @@ export function eraseInk(s:InkShape,points:readonly Point[]|ReturnType<typeof ma
       })
       if(match)return []
       if(!cuts.length){
-        if(mode==='partial'){append(a);append(b)}
+        if(mode==='partial'){append(a,u);append(b,v)}
         continue
       }
       hit=true
       if(path.length===1){flush();continue}
       let t=0
       for(const [lo,hi] of union(cuts)){
-        if(lo>t+1e-12){append(linePoint(a,b,t));append(linePoint(a,b,lo))}
+        if(lo>t+1e-12){append(linePoint(a,b,t),linePoint(u,v,t));append(linePoint(a,b,lo),linePoint(u,v,lo))}
         flush();t=hi
       }
-      if(t<1-1e-12){append(linePoint(a,b,t));append(b)}
+      if(t<1-1e-12){append(linePoint(a,b,t),linePoint(u,v,t));append(b,v)}
     }
     flush()
   }
   if(!hit)return null
   // Slice frames only; never re-smooth or reclassify leftover pressure.
-  return survivors.map(p=>{
-    const frame=frameInk([p],s.brush)
-    if(!frame)throw new Error('擦除后的片段超出画布坐标或容量限制；未删除原笔迹。')
-    return frame
+  const rotated=hasTransform(s),material=(p:InkPoint[])=>rotated?p.map(q=>({...worldToLocal(s,q),p:q.p})):p
+  return survivors.map((p,i)=>{
+    const frame=frameInk([material(p)],s.brush,keepBase?[material(baseline[i])]:undefined)
+    if(!frame)return exceeds()
+    const result=rotated?{...frame,...reframeLocal(s,frame)}:frame
+    if(Math.abs(result.x)>1e7||Math.abs(result.y)>1e7)return exceeds()
+    return result
   })
+}
+
+/** Publish fragments as one selectable stroke with disconnected subpaths.
+ * Re-express their world points in the original material coordinate system;
+ * adding rotated fragment x/y directly would skew multi-island cuts. */
+export function joinErasedInk(s:InkShape,parts:InkGeometry[]):InkGeometry|null{
+  if(!parts.length)return null
+  const keepBase=s.basePaths!==undefined||parts.some(part=>part.basePaths!==undefined)
+  if(keepBase&&parts.some(part=>part.basePaths===undefined))return null
+  if(parts.length===1)return parts[0]
+  const transformed=hasTransform(s)
+  const material=(part:InkGeometry,paths:InkPoint[][])=>paths.map(path=>path.map(q=>{
+    if(!transformed)return {x:q.x+part.x,y:q.y+part.y,p:q.p}
+    const world=localToWorld({...part,rotation:s.rotation,flipX:s.flipX,flipY:s.flipY},q)
+    return {...worldToLocal(s,world),p:q.p}
+  }))
+  const paths=parts.flatMap(part=>material(part,part.paths)),base=keepBase?parts.flatMap(part=>material(part,part.basePaths!)):undefined
+  const frame=frameInk(paths,s.brush,base)
+  if(!frame)return null
+  const result=transformed?{...frame,...reframeLocal(s,frame)}:frame
+  return Math.abs(result.x)>1e7||Math.abs(result.y)>1e7?null:result
 }

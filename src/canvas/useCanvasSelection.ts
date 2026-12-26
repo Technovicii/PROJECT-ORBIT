@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import type { CanvasSceneController } from './useCanvasScene'
+import { hasTransform } from './nodeTransform'
+import { rotatedResizeSnap } from './rotatedResizeSnap'
 import { hitNode, bounds, resizeBox, type NodeBox, type ResizeHandle, type WorldBounds } from './nodeGeometry'
 import { hitEdge } from './edgeGeometry'
 import { edgeNodeIds, type CanvasEdge, type Endpoint } from './edges'
@@ -139,6 +141,10 @@ export function useCanvasSelection({scene,sourceNodes,scale,getView,notice,busy,
     },previewBox:setMarquee,clear:()=>{setMarquee(null);setGuides([]);setMove(null);resizeMemory.current=undefined},
     snapResize:(n:CanvasNode,box:NodeBox,handle:ResizeHandle,alt,square)=>{
       const refs=snapReferences(index,keys)
+      if(hasTransform(n)||n.kind==='stroke'){
+        const result=rotatedResizeSnap(n,box,handle,square,refs,getView().scale,{alt,grid,smart,previous:resizeMemory.current})
+        resizeMemory.current=result.memory;setGuides(result.guides);return result.box
+      }
       const hit=snapSelection(bounds(box),refs,getView().scale,{alt,grid,smart,previous:resizeMemory.current,handle})
       resizeMemory.current=hit.memory;setGuides(hit.guides)
       if(!hit.dx&&!hit.dy)return box

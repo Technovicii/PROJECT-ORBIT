@@ -4,7 +4,12 @@ import { treeCurve } from './edgeGeometry'
 import { inspectCanvasImage } from './imageHeader'
 import { loadThumbnailAssetPreview, loadThumbnailScene, readThumbnail, writeThumbnail } from './storage'
 import type { Point } from './viewport'
+import { geometryPath } from './preciseGeometry'
+import { growBounds } from './selectionHit'
+import { hasTransform,nodeMatrix } from './nodeTransform'
+import type { WorldBounds } from './nodeGeometry'
 import { inkPaths } from './inkGeometry'
+import { customMindAppearance,mindTextFrame,outlinePath,outlineDetails } from './outline'
 
 import { thumbnailPlan, thumbnailWidth, thumbnailHeight } from './thumbnailPlan'
 const maxPreviewBytes = 2 * 1024 ** 2
@@ -22,21 +27,26 @@ function textInk(fill: string) {
   const [r,g,b] = [0,2,4].map(i => { const x=parseInt(h.slice(i,i+2),16)/255; return x<=.04045?x/12.92:((x+.055)/1.055)**2.4 })
   return .2126*r + .7152*g + .0722*b > .179 ? '#182431' : '#ffffff'
 }
-function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'|'stroke'}>, scale: number) {
+function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'|'stroke'|'geometry'}>, scale: number) {
   const fontSize = node.kind === 'shape' ? 18 : node.fontSize
+  const opacity=node.kind==='text'||node.kind==='mind'?node.textOpacity??1:1
+  if(!opacity)return
   if (!node.text || fontSize * scale < 2 || node.width * scale < 5 || node.height * scale < 4) return
   const align = node.kind === 'shape' ? 'center' : node.align
   const ink = node.kind === 'shape' ? (node.fill === 'transparent' ? '#334155' : textInk(node.fill)) :
     node.kind === 'note' ? textInk(node.fill) : node.color
   ctx.save()
-  ctx.beginPath(); ctx.rect(node.x, node.y, node.width, node.height); ctx.clip()
+  const safe=node.kind==='mind'&&customMindAppearance(node)?mindTextFrame(node):null
+  const rect=safe?{x:node.x+safe.x,y:node.y+safe.y,width:safe.width,height:safe.height}:node
+  ctx.beginPath(); ctx.rect(rect.x,rect.y,rect.width,rect.height); ctx.clip()
+  ctx.globalAlpha=opacity
   ctx.fillStyle = ink
   ctx.font = `${node.kind === 'text' && node.bold || node.kind === 'mind' ? '600' : '400'} ${fontSize}px system-ui, sans-serif`
   ctx.textAlign = align; ctx.textBaseline = 'top'
-  const inset = Math.min(node.width/8, node.height/5, node.kind === 'note' ? 12 : 5)
-  const maxWidth = Math.max(1, node.width - inset * 2)
-  const lineHeight = fontSize * 1.25
-  const maxLines = Math.max(1, Math.min(6, Math.floor((node.height - inset * 2) / lineHeight)))
+  const inset = safe?0:Math.min(node.width/8, node.height/5, node.kind === 'note' ? 12 : 5)
+  const maxWidth = Math.max(1, rect.width - inset * 2)
+  const lineHeight = fontSize * (safe?1.4:1.25)
+  const maxLines = Math.max(1, Math.min(6, Math.floor((rect.height - inset * 2) / lineHeight)))
   const lines: string[] = []
   // Small preview text is intentionally bounded; never shape a huge note at once.
   const paragraphs = node.text.slice(0, 240).split('\n')
@@ -52,13 +62,23 @@ function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{k
     lines.push(row)
     if (lines.length >= maxLines) break
   }
-  const x = align === 'center' ? node.x + node.width/2 : align === 'right' ? node.x+node.width-inset : node.x+inset
-  const y = node.kind === 'shape' || node.kind === 'mind' ? node.y+Math.max(inset,(node.height-lines.length*lineHeight)/2) : node.y+inset
+  const x = align === 'center' ? rect.x + rect.width/2 : align === 'right' ? rect.x+rect.width-inset : rect.x+inset
+  const y = node.kind === 'shape' || node.kind === 'mind' ? rect.y+Math.max(inset,(rect.height-lines.length*lineHeight)/2) : rect.y+inset
   lines.forEach((s,i) => ctx.fillText(s,x,y+i*lineHeight,maxWidth))
   ctx.restore()
 }
 const inkScratch=new WeakMap<CanvasRenderingContext2D,CanvasRenderingContext2D>()
-function drawNode(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'}>, scale: number) {
+function scratchLayer(ctx:CanvasRenderingContext2D){
+  let sc=inkScratch.get(ctx)
+  if(!sc){const c=document.createElement('canvas');c.width=thumbnailWidth;c.height=thumbnailHeight;sc=c.getContext('2d')??undefined;if(sc)inkScratch.set(ctx,sc)}
+  if(sc){sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,thumbnailWidth,thumbnailHeight);sc.setTransform(ctx.getTransform());sc.globalAlpha=1}
+  return sc
+}
+function drawNode(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'}>, scale: number, clip:WorldBounds) {
+  if(node.kind==='geometry'){
+    if(node.opacity>0){ctx.globalAlpha=node.opacity;ctx.strokeStyle=node.stroke;ctx.lineWidth=Math.max(.6/scale,node.strokeWidth);ctx.stroke(new Path2D(geometryPath(node,growBounds(clip,Math.max(.6/scale,node.strokeWidth)/2))))}
+    return
+  }
   if(node.kind==='stroke'){
     const {outline,texture}=inkPaths(node)
     ctx.save();ctx.translate(node.x,node.y)
@@ -66,10 +86,9 @@ function drawNode(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:
     // not darken. For pencil texture use a bounded, reusable thumbnail-sized
     // scratch buffer so opacity is applied to both paths as one SVG group.
     if(texture&&node.brush.opacity<1){
-      let sc=inkScratch.get(ctx)
-      if(!sc){const c=document.createElement('canvas');c.width=thumbnailWidth;c.height=thumbnailHeight;sc=c.getContext('2d')??undefined;if(sc)inkScratch.set(ctx,sc)}
+      const sc=scratchLayer(ctx)
       if(sc){
-        sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,thumbnailWidth,thumbnailHeight);sc.setTransform(ctx.getTransform());sc.globalAlpha=1;sc.fillStyle=node.brush.color
+        sc.fillStyle=node.brush.color
         sc.fill(new Path2D(outline),'nonzero');sc.globalAlpha=.32;sc.fillStyle='#ffffff';sc.fill(new Path2D(texture),'nonzero')
         ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=node.brush.opacity;ctx.drawImage(sc.canvas,0,0);ctx.restore();return
       }
@@ -79,16 +98,34 @@ function drawNode(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:
     ctx.restore();return
   }
   const { x,y,width:w,height:h }=node
-  if (node.kind !== 'text') {
+  if(node.kind==='text'){
+    if(node.showBackground){ctx.globalAlpha=node.backgroundOpacity??1;ctx.fillStyle=node.backgroundColor??'#ffffff';ctx.fillRect(x,y,w,h)}
+    if(node.showBorder){
+      const lw=Math.min(node.borderWidth??1,w,h)
+      if(lw>0){ctx.globalAlpha=node.borderOpacity??1;ctx.strokeStyle=node.borderColor??'#536e83';ctx.lineWidth=lw;ctx.strokeRect(x+lw/2,y+lw/2,w-lw,h-lw)}
+    }
+  }else if(node.kind==='mind'&&customMindAppearance(node)){
+    ctx.save();ctx.translate(x,y)
+    const kind=node.mindShape??'rounded',p=new Path2D(outlinePath(kind,w,h))
+    ctx.globalAlpha=node.fillOpacity??1
+    if(node.fillEnabled!==false){ctx.fillStyle=node.fill;ctx.fill(p)}
+    const lw=node.strokeWidth??1
+    ctx.globalAlpha=node.strokeOpacity??1
+    if(lw>0){
+      ctx.strokeStyle=node.stroke??'#536e83';ctx.lineWidth=lw;ctx.lineJoin='round';ctx.stroke(p)
+      const details=outlineDetails(kind,w,h);if(details)ctx.stroke(new Path2D(details))
+    }
+    ctx.restore()
+  }else{
     ctx.beginPath()
     if (node.kind === 'shape' && node.shape === 'ellipse') ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2)
     else if (node.kind === 'shape' && node.shape === 'diamond') {
       ctx.moveTo(x+w/2,y);ctx.lineTo(x+w,y+h/2);ctx.lineTo(x+w/2,y+h);ctx.lineTo(x,y+h/2);ctx.closePath()
     } else if (typeof ctx.roundRect === 'function') ctx.roundRect(x,y,w,h,Math.min(w/4,h/4,node.kind==='shape'?0:6))
     else ctx.rect(x,y,w,h)
-    if (node.fill !== 'transparent') {ctx.fillStyle=node.fill;ctx.fill()}
+    if (node.fill !== 'transparent') {ctx.globalAlpha=node.fillOpacity??1;ctx.fillStyle=node.fill;ctx.fill()}
     if (node.kind === 'shape' && node.stroke !== 'transparent' && node.strokeWidth > 0) {
-      ctx.strokeStyle=node.stroke;ctx.lineWidth=Math.max(.6/scale,node.strokeWidth);ctx.lineJoin='round';ctx.stroke()
+      ctx.globalAlpha=node.strokeOpacity??1;ctx.strokeStyle=node.stroke;ctx.lineWidth=Math.max(.6/scale,node.strokeWidth);ctx.lineJoin='round';ctx.stroke()
     }
   }
   drawNodeText(ctx,node,scale)
@@ -162,19 +199,29 @@ export async function renderBoardThumbnail(board: Board, signal: AbortSignal): P
         if (++i%64===0) await yieldWork(signal)
       }
       for (const {edge,geometry:g} of plan.ordinary) {
-        check(signal);ctx.strokeStyle=edge.stroke;ctx.fillStyle=edge.stroke
-        ctx.lineWidth=Math.max(.65/s,edge.strokeWidth)
-        ctx.setLineDash(edge.dash?[ctx.lineWidth*3,ctx.lineWidth*2]:[])
-        ctx.stroke(new Path2D(g.d));ctx.setLineDash([])
+        check(signal)
+        if(edge.opacity===0)continue
+        const alpha=edge.opacity??1
+        const layer=alpha===1?undefined:scratchLayer(ctx),target=layer??ctx
+        target.save();target.globalAlpha=layer?1:alpha;target.strokeStyle=edge.stroke;target.fillStyle=edge.stroke
+        target.lineJoin='round';target.lineCap='round';target.lineWidth=Math.max(.65/s,edge.strokeWidth)
+        target.setLineDash(edge.dash?[target.lineWidth*3,target.lineWidth*2]:[])
+        target.stroke(new Path2D(g.d));target.setLineDash([])
         const size=Math.max(3/s,Math.min(6/s,edge.strokeWidth*4))
-        if(edge.arrow==='start'||edge.arrow==='both')arrow(ctx,g.from,g.startTangent,size,true)
-        if(edge.arrow==='end'||edge.arrow==='both')arrow(ctx,g.to,g.endTangent,size)
-        if(edge.label && s*12>=3) {ctx.font='12px system-ui';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText(edge.label.slice(0,28),g.label.x,g.label.y-2)}
+        if(edge.arrow==='start'||edge.arrow==='both')arrow(target,g.from,g.startTangent,size,true)
+        if(edge.arrow==='end'||edge.arrow==='both')arrow(target,g.to,g.endTangent,size)
+        if(edge.label && s*12>=3) {target.font='12px system-ui';target.textAlign='center';target.textBaseline='bottom';target.fillText(edge.label.slice(0,28),g.label.x,g.label.y-2)}
+        target.restore()
+        if(layer){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=alpha;ctx.drawImage(layer.canvas,0,0);ctx.restore()}
         if (++i%64===0) await yieldWork(signal)
       }
+      const clip={left:-plan.tx/s,top:-plan.ty/s,right:(c.width-plan.tx)/s,bottom:(c.height-plan.ty)/s}
       for (const node of plan.visible) {
         check(signal)
-        if (node.kind !== 'image') drawNode(ctx,node,s)
+        ctx.save()
+        try {
+        if(node.kind!=='geometry'&&hasTransform(node)){ctx.transform(...nodeMatrix(node));ctx.translate(-node.x,-node.y)}
+        if (node.kind !== 'image') drawNode(ctx,node,s,clip)
         else {
           // An image too small to occupy a whole preview pixel is represented by
           // its box, not decoded. Actual visible images use only saved previews.
@@ -198,6 +245,7 @@ export async function renderBoardThumbnail(board: Board, signal: AbortSignal): P
             ctx.drawImage(bitmap.image,node.x+(node.width-w)/2,node.y+(node.height-h)/2,w,h)
           }
         }
+        } finally {ctx.restore()}
         if (++i%48===0) await yieldWork(signal)
       }
     }

@@ -11,7 +11,7 @@ import { checkLayerLocks } from './layerProtection'
 export { CanvasConflictError, CanvasUnavailableError }
 
 const name = 'orbit.canvas'
-const nativeVersion = 60 // Dexie v6: old clients must not write boards with editable strokes.
+const nativeVersion = 70 // V6.1 geometry/style fence: pre-v7 editors must never rewrite extended rows.
 const futureError = () => new CanvasError('画布数据库版本已变化，本页已停止读写。请使用最新页面，不要清除站点数据。')
 const blockedError = () => new CanvasError('画布数据库升级被旧页面阻塞。请关闭同站点的旧页面后重试，不要清除站点数据。')
 let stale = false, blocked = false, reconnectOnRetry = false, generation = 0
@@ -42,6 +42,7 @@ const v5 = { ...v4, nodes: v4.nodes+',groupId', edges: v4.edges+',groupId', grou
 db.version(5).stores(v5)
 // A format fence only: the seven tables, indexes, and legacy rows remain intact.
 db.version(6).stores(v5)
+db.version(7).stores(v5)
 const groups: Table<CanvasGroup, string> = db.table('groups')
 interface ThumbnailRow { boardId: string; contentRevision: string; blob: Blob }
 const thumbnails: Table<ThumbnailRow, string> = db.table('thumbnails')
@@ -523,20 +524,37 @@ export function loadArchiveSnapshot(expected:Board,budget:{objects:number;assets
     let text=0,points=0
     // Cursor reads, not a whole-table toArray(): an oversized board with many
     // individually valid large strokes/texts stops before retaining them all.
-    await byBoard(nodes).each(n=>{
+    // Dexie's each callback is wrapped by its cursor; throwing there can
+    // finish the iteration as a partial successful read in some browsers.
+    // Stop deliberately with until(), retain the error, and rethrow outside
+    // the cursor. No incomplete archive may be returned as a success.
+    async function visit<T>(table:Table<T,string>,accept:(row:T)=>void){
+      let failure:{error:unknown}|undefined
+      await byBoard(table).until(row=>{
+        try{accept(row);return false}catch(error){failure={error};return true}
+      }).each(()=>{})
+      if(failure)throw failure.error
+    }
+    await visit(nodes,n=>{
       signal?.throwIfAborted()
       checkedNode(n,id)
-      if(n.kind==='stroke')for(const part of n.paths)points+=part.length
+      if(n.kind==='stroke'){
+        for(const part of n.paths)points+=part.length
+        for(const part of n.basePaths??[])points+=part.length
+      }
+      if(n.kind==='geometry')points+=n.points.length
       text+=('text' in n?n.text.length:n.kind==='image'?n.alt.length:0)+(n.displayName?.length??0)
-      if(points>budget.points||text>budget.sceneBytes)throw new CanvasError('工程笔迹点数或场景文本超过限额。')
+      if(points>budget.points||text>budget.sceneBytes)throw new CanvasError('工程几何及笔迹点数或场景文本超过限额。')
       rows.nodes.push(n)
     })
-    await byBoard(edges).each(e=>{
+    await visit(edges,e=>{
       signal?.throwIfAborted();const edge=publicEdge(e,id);text+=edge.label.length+(edge.displayName?.length??0)
       if(text>budget.sceneBytes)throw new CanvasError('工程场景文本超过大小限额。')
       rows.edges.push(edge)
     })
-    await byBoard(groups).each(g=>{signal?.throwIfAborted();rows.groups.push(checkedGroup(g,id))})
+    await visit(groups,g=>{signal?.throwIfAborted();rows.groups.push(checkedGroup(g,id))})
+    if(rows.nodes.length!==counts[0]||rows.edges.length!==counts[1]||rows.groups.length!==counts[2])
+      throw new CanvasError('工程场景未完整读取，未生成不完整的副本。')
     rows.nodes.sort(orderNodes);rows.edges.sort(orderEdges)
     validateGraph(new Map(rows.nodes.map(n=>[n.id,n])),rows.edges,id)
     validateMembership(rows.nodes,rows.edges,new Map(rows.groups.map(g=>[g.id,g])))

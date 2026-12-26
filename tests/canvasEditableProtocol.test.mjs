@@ -19,7 +19,7 @@ test('v1 最小场景与可选旧字段跨版本兼容；不读数据库版本',
 })
 test('未知工程版本、越权字段、非有限视角和不一致对象数量拒绝',()=>{
   const s=scene(),m=manifest(s)
-  assert.throws(()=>checkManifest({...m,formatVersion:2},l),/版本/)
+  assert.throws(()=>checkManifest({...m,formatVersion:3},l),/版本/)
   assert.throws(()=>checkManifest({...m,dbVersion:1},l),/清单/)
   assert.throws(()=>checkScene({...s,view:{...s.view,cx:Infinity}},m,l),/视角/)
   assert.throws(()=>checkScene({...s,undo:[]},m,l),/场景/)

@@ -1,0 +1,7 @@
+.cx-menu-dismiss{position:absolute;inset:0;z-index:13;touch-action:none}
+.cx-context{position:absolute;z-index:14;width:176px;max-width:calc(100% - 10px);max-height:calc(100% - 10px);display:flex;flex-direction:column;gap:1px;overflow-y:auto;overscroll-behavior:contain;padding:5px;box-shadow:var(--panel-shadow);color:var(--text)}
+.canvas-editor .cx-context button{width:100%;height:33px;min-height:33px;display:flex;justify-content:flex-start;gap:8px;padding:0 8px;font-size:12px;text-align:left}
+.cx-context button svg{width:15px;height:15px}.cx-context button:focus-visible{outline-offset:-2px}.cx-context-kind,.cx-context-foot{padding:3px 6px;line-height:1.4;color:var(--muted);font-size:10px}.cx-context-kind{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--edge)}.cx-context-foot{border-top:1px solid var(--edge)}.cx-context .cx-menu-danger{color:var(--rose)}
+@media(pointer:coarse){.canvas-editor .cx-context button{height:44px;min-height:44px}}
+
+.cx-context-reason{display:block;color:var(--amber);margin-bottom:3px}

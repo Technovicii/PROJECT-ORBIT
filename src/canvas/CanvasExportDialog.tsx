@@ -42,23 +42,25 @@ export function CanvasExportDialog({board,keys,surface,view,close}:{
     return()=>{live=false;stop()}
   },[board.id,board.lifecycle,reload])
   const stale=!!snapshot&&!!current&&(current.deletedAt!==undefined||current.lifecycle!==snapshot.board.lifecycle||token(current)!==token(snapshot.board))
-  const sceneInput=useMemo(()=>({snapshot,scope,keys,crop}),[snapshot,scope,keys,crop])
+  const hasExtensions=useMemo(()=>snapshot?.nodes.some(n=>n.kind==='geometry'&&(n.geometryKind==='line'||n.geometryKind==='ray')),[snapshot])
+  const extensionMargin=hasExtensions&&scope!=='region'&&Number.isFinite(+margin)&&+margin>=0&&+margin<=1000?+margin:0
+  const sceneInput=useMemo(()=>({snapshot,scope,keys,crop,extensionMargin}),[snapshot,scope,keys,crop,extensionMargin])
   const [built,setBuilt]=useState<{input:typeof sceneInput;ok:true;value:ExportScene}|{input:typeof sceneInput;ok:false;error:string}|null>(null)
   useEffect(()=>{
     if(!snapshot)return
     const controller=new AbortController()
-    const choice:ExportScope=scope==='whole'?{kind:'whole'}:scope==='selection'?{kind:'selection',keys}:{kind:'region',bounds:crop!}
+    const choice:ExportScope=scope==='whole'?{kind:'whole',extensionMargin}:scope==='selection'?{kind:'selection',keys,extensionMargin}:{kind:'region',bounds:crop!}
     buildExportSceneAsync(snapshot,choice,controller.signal).then(value=>{if(!controller.signal.aborted)setBuilt({input:sceneInput,ok:true,value})},
       e=>{if(!controller.signal.aborted)setBuilt({input:sceneInput,ok:false,error:fileError(e)})})
     return()=>controller.abort()
-  },[snapshot,scope,keys,crop,sceneInput])
+  },[snapshot,scope,keys,crop,sceneInput,extensionMargin])
   const scene=built?.input===sceneInput?built:null
   const background=(format==='jpg'||format==='pdf'||solid)&&validColor.test(color)?color:null
   const layout=useMemo(()=>{
     if(!scene?.ok)return null
     return readResult(()=>{
       if(scope!=='region'&&(!margin.trim()||!Number.isFinite(+margin)||+margin<0||+margin>1000))throw new Error('留白须在 0 至 1000 之间。')
-      const p=scope==='region'?0:+margin,b=scene.value.bounds
+      const p=scope==='region'||scene.value.extensionClip?0:+margin,b=scene.value.bounds
       const bounds={left:b.left-p,top:b.top-p,right:b.right+p,bottom:b.bottom+p}
       const w=bounds.right-bounds.left,h=bounds.bottom-bounds.top
       const thumbScale=Math.min(1,760/w,510/h)
@@ -135,6 +137,7 @@ export function CanvasExportDialog({board,keys,surface,view,close}:{
     </section><section className="cx-settings" aria-label="导出设置"><fieldset disabled={!!progress}>
       <label className="cx-field">导出范围<select aria-label="导出范围" value={scope} onChange={e=>{const v=e.target.value as Scope;if(v==='region')setCropping(true);else setScope(v);setSuccess('')}}>
         <option value="whole">全部可见内容</option><option value="selection" disabled={!keys.length}>当前选中</option><option value="region">框选区域</option></select></label>
+       {scene?.ok&&scene.value.extensionClip&&<p className="cx-tip">直线／射线在以下世界坐标范围截取：{(['left','top','right','bottom'] as const).map(k=>+scene.value.extensionClip![k].toFixed(2)).join('，')}（左、上、右、下）。可改用框选区域。</p>}
       {scope==='region'&&<button type="button" onClick={()=>setCropping(true)}><Scan/>调整框选区域</button>}
       <label className="cx-field">文件格式<select aria-label="文件格式" value={format} onChange={e=>{setFormat(e.target.value as Format);setSuccess('')}}>{(['png','jpg','svg','pdf'] as const).map(f=><option value={f} key={f}>{f.toUpperCase()}</option>)}</select></label>
       {scope!=='region'&&<label className="cx-field">边缘留白（画布单位）<input aria-label="边缘留白" type="number" min="0" max="1000" value={margin} onChange={e=>setMargin(e.target.value)}/></label>}

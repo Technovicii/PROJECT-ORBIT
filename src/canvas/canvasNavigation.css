@@ -1,0 +1,41 @@
+.cn-minimap,.cn-search{position:absolute;z-index:7;padding:8px;color:var(--text);box-shadow:var(--panel-shadow);width:min(258px,calc(100% - 20px))}
+.cn-minimap{right:var(--cs-right);bottom:calc(var(--cs-bottom) + 47px)}
+.cn-minimap header,.cn-search header{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
+.cn-minimap strong,.cn-search strong{display:flex;align-items:center;gap:6px;font-size:13px}
+.cn-map{display:block;width:100%;aspect-ratio:240/148;background:var(--input);border:1px solid var(--edge);border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none}
+.cn-map[data-dragging=true]{cursor:grabbing}
+.cn-map:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cn-view-rect{fill:color-mix(in srgb,var(--accent) 17%,transparent);stroke:var(--accent);stroke-width:1.2;pointer-events:none}
+.cn-offscreen{fill:var(--accent);stroke:var(--surface);stroke-width:1.1;pointer-events:none}
+.cn-minimap footer,.cn-search-nav{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:5px}
+.cn-minimap footer button{display:flex;align-items:center;gap:4px;font-size:12px}
+.cn-minimap small,.cn-search small{font-size:11px;color:var(--muted)}
+.cn-search{right:var(--cs-right);top:calc(var(--cs-top) + 60px);width:min(306px,calc(100% - 20px));max-height:min(430px,calc(100% - 131px));display:flex;flex-direction:column}
+.cn-query input{width:100%;min-width:0;border:1px solid var(--edge);border-radius:7px;padding:8px;background:var(--input);color:var(--text);font:inherit;font-size:13px}
+.cn-query input:focus-visible{outline:2px solid var(--accent)}
+.cn-search-nav>span{margin-right:auto;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+.cn-search-nav>button{min-width:31px}
+.cn-results{overflow:auto;overscroll-behavior:contain;min-height:44px;max-height:285px;margin-top:4px}
+.cn-results p{margin:10px 4px;color:var(--muted);font-size:12px}
+.cn-results [role=listitem]>button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;width:100%;height:auto;min-height:40px;padding:6px;border-bottom:1px solid var(--edge);border-radius:5px;color:var(--text)}
+.cn-results [role=listitem]>button[aria-current=true]{background:var(--selected);outline:1px solid var(--accent);outline-offset:-1px}
+.cn-results button>span:first-child{display:flex;gap:7px;align-items:center;font-size:11px}
+.cn-results button>span:last-child{font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.cn-results button b{font-size:11px;color:var(--accent-text)}
+.cn-status-slot{height:28px;min-height:28px;flex:none;overflow:hidden;margin-top:3px}
+.cn-reveal-status{font-size:11px;color:var(--accent-text);background:var(--selected);padding:5px;border-radius:5px}
+.cn-search-help{margin-top:6px}
+.cn-highlight{position:absolute;pointer-events:none;z-index:3;border:2px solid var(--accent);border-radius:7px;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 24%,transparent)}
+.canvas-editor[data-navigation-preview=true] .canvas-surface{cursor:grab}
+.canvas-editor[data-navigation-preview=true] .canvas-surface[data-panning=true]{cursor:grabbing}
+@container (max-width:560px){.cn-minimap{bottom:calc(var(--cs-bottom) + 98px);width:min(235px,calc(100% - 18px))}.cn-search{top:calc(var(--cs-top) + 96px);max-height:min(360px,44cqh);right:var(--cs-right);width:calc(100% - var(--cs-left) - var(--cs-right))}}
+@media(pointer:coarse){.cn-minimap button,.cn-search button{min-height:44px;min-width:44px}.cn-results [role=listitem]>button{min-height:44px}}
+
+.canvas-editor .cn-reopen-results,.cn-current-result{display:none}
+@container (max-width:560px){
+  .canvas-editor .cn-reopen-results{display:inline-flex;font-size:11px;white-space:nowrap}
+  .cn-search[data-results-collapsed=true] .cn-results{display:none}
+  .cn-search[data-results-collapsed=true] .cn-search-help{display:none}
+  .cn-search[data-results-collapsed=true] .cn-current-result{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+  .cn-search[data-results-collapsed=true] .cn-status-slot:empty{display:none}
+}

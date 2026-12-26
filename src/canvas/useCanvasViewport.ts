@@ -13,7 +13,7 @@ type Options = {
   elements?: ElementInput
 }
 type Frame = { view: CanvasView; size: Size; interacting: boolean; spaceHeld: boolean; gestureActive: boolean; edgeGestureActive:boolean; preview: NodeGesture | null; edgePreview:EdgePreview|null; hoverNodeId:string|null }
-type Commands = { zoomBy(factor: number): void; resetScale(): void; resetOrigin(): void; flush(): void; cancelGesture(): void; centerOn(point: Point): void; fitView(view:CanvasView):void; fitWorldRect(bounds:WorldBounds,padding?:number):void }
+type Commands = { zoomBy(factor: number): void; resetScale(): void; resetOrigin(): void; flush(): void; cancelGesture(): void; centerOn(point: Point): void; previewCenterOn(point:Point):void; fitView(view:CanvasView):void; fitWorldRect(bounds:WorldBounds,padding?:number):void }
 
 // Mount a fresh hook per board ID; updates to callback identity never detach active pointers.
 export function useCanvasViewport({ initialView, onChange, onCommit, elements }: Options) {
@@ -59,6 +59,7 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
         change({cx:(bounds.left+bounds.right)/2,cy:(bounds.top+bounds.bottom)/2,scale});flush()
       },
       centerOn(point) { change({ ...latest.current.view, cx: point.x, cy: point.y }); flush() },
+      previewCenterOn(point){change({...latest.current.view,cx:point.x,cy:point.y})},
       resetScale() { change({ ...latest.current.view, scale: 1 }); flush() },
       resetOrigin() { change({ ...INITIAL_VIEW }); flush() },
       flush,
@@ -105,6 +106,7 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
     fitView:(view:CanvasView)=>commands.current?.fitView(view),
     fitWorldRect:(bounds:WorldBounds,padding?:number)=>commands.current?.fitWorldRect(bounds,padding),
     centerOn: (point: Point) => commands.current?.centerOn(point),
+    previewCenterOn:(point:Point)=>commands.current?.previewCenterOn(point),
     gridStyle: grid ? {
       backgroundSize: `${grid.spacing}px ${grid.spacing}px`,
       backgroundPosition: `${grid.x - grid.spacing / 2}px ${grid.y - grid.spacing / 2}px`,

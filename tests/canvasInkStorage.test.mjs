@@ -9,7 +9,7 @@ async function setup(t) {
   return {p:page,tab}
 }
 
-test('真实 V5/native50 → V6/native60 不改表/旧行，保留编组和排序；旧打开请求拒绝',async t=>{
+test('真实 V5/native50 → V7/native70 不改表/旧行，保留编组和排序；旧打开请求拒绝',async t=>{
   const {p}=await setup(t)
   await p.evaluate(async()=>{
     const q=indexedDB.open('orbit.canvas',50)
@@ -37,7 +37,7 @@ test('真实 V5/native50 → V6/native60 不改表/旧行，保留编组和排�
     const old=await new Promise(r=>{const q=indexedDB.open('orbit.canvas',50);q.onerror=()=>r(q.error.name);q.onsuccess=()=>{q.result.close();r('opened')}})
     return [old,(await indexedDB.databases()).find(db=>db.name==='orbit.canvas').version]
   })
-  assert.deepEqual(version,['VersionError',60])
+  assert.deepEqual(version,['VersionError',70])
 })
 
 test('可编辑笔迹：独占调用者输入，点列内容 CAS；分段、压感、种子、组跨复制/彻底删除保留',async t=>{

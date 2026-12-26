@@ -58,16 +58,17 @@ const within=(a:WorldBounds,b:WorldBounds)=>a.left>=b.left&&a.top>=b.top&&a.righ
 const intersects=(a:WorldBounds,b:WorldBounds)=>a.left<=b.right&&a.top<=b.bottom&&a.right>=b.left&&a.bottom>=b.top
 const rgb=(c:string)=>{if(!/^#[\da-f]{6}$/i.test(c))throw Error('无效绘制颜色');return [1,3,5].map(i=>num(parseInt(c.slice(i,i+2),16)/255)).join(' ')}
 function opPdf(op:DrawInstruction):string{
+  const transform=op.transform?op.transform.map(num).join(' ')+' cm\n':''
   if(op.kind==='ink'){
     if(op.opacity!==1||op.texture)throw Error('需要栅格化透明笔迹')
-    return 'q\n1 0 0 1 '+num(op.x)+' '+num(op.y)+' cm\n'+rgb(op.fill)+' rg\n'+pdfPath(op.d)+'\nf\nQ\n'
+    return 'q\n'+transform+'1 0 0 1 '+num(op.x)+' '+num(op.y)+' cm\n'+rgb(op.fill)+' rg\n'+pdfPath(op.d)+'\nf\nQ\n'
   }
-  if(op.kind!=='path')throw Error('需要栅格化字形或图片')
+  if(op.kind!=='path'||(op.opacity??1)!==1||(op.fillOpacity??1)!==1||(op.strokeOpacity??1)!==1||(op.batchOpacity??1)!==1)throw Error('需要栅格化字形、图片或透明路径')
   const fill=op.fill!=='none'&&op.fill!=='transparent',stroke=!!op.stroke&&op.stroke!=='none'&&op.stroke!=='transparent'&&!!op.lineWidth
   let style='1 J 1 j\n'
   if(fill)style+=rgb(op.fill)+' rg\n'
   if(stroke){style+=rgb(op.stroke!)+' RG\n'+num(op.lineWidth!)+' w\n';if(op.dash)style+='['+num(3*op.lineWidth!)+' '+num(2*op.lineWidth!)+'] 0 d\n'}
-  return 'q\n'+style+pdfPath(op.d)+'\n'+(fill&&stroke?'B':fill?'f':stroke?'S':'n')+'\nQ\n'
+  return 'q\n'+transform+style+pdfPath(op.d)+'\n'+(fill&&stroke?'B':fill?'f':stroke?'S':'n')+'\nQ\n'
 }
 /** Privacy-sensitive fallback: a vector path is serialized ONLY if its entire
  * ink bounds are inside the original scope and this particular PDF page.

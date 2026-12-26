@@ -48,12 +48,12 @@ const hash=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)
 const id=(v:unknown,prefix:string)=>typeof v==='string'&&v.length===7&&v[0]===prefix&&/^[0-9]{6}$/.test(v.slice(1))
 export interface AssetDescriptor {id:string;path:string;bytes:number;sha256:string;mime:CanvasImageMime;width:number;height:number}
 export interface FileManifest {
-  format:typeof archiveFormat;formatVersion:1;title:string;counts:{nodes:number;edges:number;groups:number;assets:number};
+  format:typeof archiveFormat;formatVersion:1|2;title:string;counts:{nodes:number;edges:number;groups:number;assets:number};
   scene:{path:'scene.json';bytes:number;sha256:string};assets:AssetDescriptor[]
 }
 export function checkManifest(value:unknown,l:ArchiveLimits):FileManifest{
   requireArchive(fields(value,['format','formatVersion','title','counts','scene','assets'])&&value.format===archiveFormat,'不是支持的 ORBIT 画布工程清单。')
-  requireArchive(value.formatVersion===1,'不支持此工程文件版本，请使用兼容的应用版本。')
+  requireArchive(value.formatVersion===1||value.formatVersion===2,'不支持此工程文件版本，请使用兼容的应用版本。')
   requireArchive(typeof value.title==='string'&&normalizedTitle(value.title)===value.title,'工程画布名称无效。')
   const c=value.counts,s=value.scene
   requireArchive(fields(c,['nodes','edges','groups','assets'])&&integer(c.nodes,l.objects)&&integer(c.edges,l.objects)&&integer(c.groups,l.objects)
@@ -74,19 +74,40 @@ export function checkManifest(value:unknown,l:ArchiveLimits):FileManifest{
 const spec:Record<NodeKind,string[]>={
   text:['text','fontSize','bold','color','align'],note:['text','fontSize','fill','align'],
   shape:['shape','fill','stroke','strokeWidth','text'],image:['assetId','alt'],
-  mind:['parentId','order','collapsed','text','fontSize','color','fill','align'],stroke:['brush','paths']
+  mind:['parentId','order','collapsed','text','fontSize','color','fill','align'],stroke:['brush','paths'],
+  geometry:['geometryKind','points','stroke','strokeWidth','opacity']
 }
 const member=['groupId','hidden','locked','displayName']
+const v2GroupFields=['rotation','flipX','flipY','pivotX','pivotY']
+const v2Fields:Partial<Record<NodeKind,string[]>>={
+  text:['showBorder','showBackground','borderColor','borderWidth','borderOpacity','backgroundColor','backgroundOpacity','textOpacity'],
+  note:['fillOpacity'],shape:['fillOpacity','strokeOpacity'],stroke:['basePaths'],
+  mind:['mindShape','fillEnabled','fillOpacity','stroke','strokeWidth','strokeOpacity','textOpacity'],
+}
+const v2EdgeFields=['opacity']
+const v2NodeFields=(kind:NodeKind)=>['rotation','flipX','flipY',...(v2Fields[kind]??[])]
+// Do not silently emit a lossy v1 archive when a node carries a v2 feature.
+export function sceneVersion(rows:SceneRows):1|2{
+  return rows.nodes.some(n=>n.kind==='geometry'||v2NodeFields(n.kind).some(k=>Object.hasOwn(n,k)))||
+    rows.groups.some(g=>v2GroupFields.some(k=>Object.hasOwn(g,k)))||rows.edges.some(e=>v2EdgeFields.some(k=>Object.hasOwn(e,k)))?2:1
+}
 const common=['id','kind','x','y','width','height','z']
 const wireFields=(row:object,keys:string[])=>Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,(row as Record<string,unknown>)[k]]))
 const edgeFields=['id','from','to','path','arrow','dash','stroke','strokeWidth','label']
 const groupFields=['id','name']
 const endFields=(p:CanvasEdge['from'])=>p.kind==='node'?['kind','nodeId','anchor']:['kind','x','y']
 export function encodeScene(rows:SceneRows,view:CanvasView){
+  const version=sceneVersion(rows)
+  // Never downgrade an unrecognized local record by projecting away fields.
+  // Only internal identity/revision are excluded from the portable form.
+  for(const n of rows.nodes)requireArchive(Object.hasOwn(spec,n.kind)&&fields(n,[...common,...spec[n.kind], 'boardId','revision'],[...member,...v2NodeFields(n.kind)]),'工程节点包含未知对象或属性，无法无损保存。')
+  for(const e of rows.edges)requireArchive(fields(e,[...edgeFields,'boardId','revision'],[...member,'z',...v2EdgeFields])&&
+    fields(e.from,endFields(e.from))&&fields(e.to,endFields(e.to)),'连线包含未知属性，无法无损保存。')
+  for(const g of rows.groups)requireArchive(fields(g,[...groupFields,'boardId','revision'],['locked','hidden',...v2GroupFields]),'组包含未知属性，无法无损保存。')
   return {view:{cx:view.cx,cy:view.cy,scale:view.scale},
-    nodes:rows.nodes.map(n=>wireFields(n,[...common,...spec[n.kind],...member])),
-    edges:rows.edges.map(e=>({...wireFields(e,[...edgeFields,...member,'z']),from:wireFields(e.from,endFields(e.from)),to:wireFields(e.to,endFields(e.to))})),
-    groups:rows.groups.map(g=>wireFields(g,[...groupFields,'locked','hidden']))}
+    nodes:rows.nodes.map(n=>wireFields(n,[...common,...spec[n.kind],...member,...(version===2?v2NodeFields(n.kind):[])])),
+    edges:rows.edges.map(e=>({...wireFields(e,[...edgeFields,...member,'z',...(version===2?v2EdgeFields:[])]),from:wireFields(e.from,endFields(e.from)),to:wireFields(e.to,endFields(e.to))})),
+    groups:rows.groups.map(g=>wireFields(g,[...groupFields,'locked','hidden',...(version===2?v2GroupFields:[])]))}
 }
 function endpoint(v:unknown){
   return fields(v,['kind','nodeId','anchor'])?v.kind==='node'&&id(v.nodeId,'n'):fields(v,['kind','x','y'])&&v.kind==='point'
@@ -99,18 +120,23 @@ export function checkScene(value:unknown,m:FileManifest,l:ArchiveLimits){
   const own=(v:unknown,p:string)=>{requireArchive(id(v,p)&&!seen.has(v),'场景对象编号无效或重复。');seen.add(v)}
   let points=0
   const nodes=value.nodes.map(n=>{
-    requireArchive(n&&typeof n==='object'&&typeof n.kind==='string'&&Object.hasOwn(spec,n.kind)&&fields(n,[...common,...spec[n.kind as NodeKind]],member),'工程节点包含缺少或不支持的数据字段。')
+    requireArchive(n&&typeof n==='object'&&typeof n.kind==='string'&&Object.hasOwn(spec,n.kind)&&(m.formatVersion===2||n.kind!=='geometry')&&fields(n,[...common,...spec[n.kind as NodeKind]],m.formatVersion===2?[...member,...v2NodeFields(n.kind as NodeKind)]:member),'工程节点包含缺少或不支持的数据字段。')
     own(n.id,'n')
     const row=checkedNode({...n,...base} as CanvasNode,sceneBoard)
-    if(row.kind==='stroke'){for(const part of row.paths)points+=part.length;requireArchive(points<=l.points,'工程笔迹总点数超过限额。')}
+    if(row.kind==='stroke'){
+      for(const part of row.paths)points+=part.length
+      for(const part of row.basePaths??[])points+=part.length
+    }
+    if(row.kind==='geometry')points+=row.points.length
+    requireArchive(points<=l.points,'工程几何与笔迹总点数超过限额。')
     return row
   })
   const edges=value.edges.map(e=>{
-    requireArchive(fields(e,edgeFields,[...member,'z'])&&endpoint(e.from)&&endpoint(e.to),'工程连线或端点字段无效。')
+    requireArchive(fields(e,edgeFields,[...member,'z',...(m.formatVersion===2?v2EdgeFields:[])])&&endpoint(e.from)&&endpoint(e.to),'工程连线或端点字段无效。')
     own(e.id,'e');return checkedEdge({...e,...base} as CanvasEdge,sceneBoard)
   })
   const groups=value.groups.map(g=>{
-    requireArchive(fields(g,groupFields,['hidden','locked']),'工程编组字段无效。')
+    requireArchive(fields(g,groupFields,['hidden','locked',...(m.formatVersion===2?v2GroupFields:[])]),'工程编组字段无效。')
     own(g.id,'g');return checkedGroup({...g,...base} as CanvasGroup,sceneBoard)
   })
   const all=new Map(nodes.map(n=>[n.id,n]))
