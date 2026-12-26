@@ -3,14 +3,14 @@ import {
   CanvasError, CanvasConflictError, CanvasUnavailableError, checkedBoard, defaultView, normalizedTitle, uniqueKey, validView,
   type Board, type CanvasView,
 } from './model'
-import { checkedAsset, checkedChanges, checkedNode, nodeEqual, orderNodes, type CanvasAsset, type CanvasNode, type NodeChange } from './nodes'
+import { checkedAsset, checkedChanges, checkedNode, cloneCanvasNode, nodeEqual, orderNodes, type CanvasAsset, type CanvasNode, type NodeChange } from './nodes'
 import { checkedEdge, checkedEdgeChanges, edgeEqual, edgeNodeIds, orderEdges, validateGraph, type CanvasEdge, type EdgeChange } from './edges'
 import { checkedGroup, checkedGroupChanges, countMembers, groupEqual, validateMembership, type CanvasGroup, type GroupChange } from './groups'
 import { checkLayerLocks } from './layerProtection'
 export { CanvasConflictError, CanvasUnavailableError }
 
 const name = 'orbit.canvas'
-const nativeVersion = 50 // Dexie v5 (Canvas product V4)
+const nativeVersion = 60 // Dexie v6: old clients must not write boards with editable strokes.
 const futureError = () => new CanvasError('画布数据库版本已变化，本页已停止读写。请使用最新页面，不要清除站点数据。')
 const blockedError = () => new CanvasError('画布数据库升级被旧页面阻塞。请关闭同站点的旧页面后重试，不要清除站点数据。')
 let stale = false, blocked = false, reconnectOnRetry = false, generation = 0
@@ -37,7 +37,10 @@ db.version(3).stores(v3)
 const v4 = { ...v3, boards: 'id,updatedAt,deletedAt', nodes: 'id,boardId,assetId,parentId', thumbnails: 'boardId' }
 db.version(4).stores(v4)
 // Sparse group membership indexes preserve ungrouped legacy rows unchanged.
-db.version(5).stores({ ...v4, nodes: v4.nodes+',groupId', edges: v4.edges+',groupId', groups: 'id,boardId' })
+const v5 = { ...v4, nodes: v4.nodes+',groupId', edges: v4.edges+',groupId', groups: 'id,boardId' }
+db.version(5).stores(v5)
+// A format fence only: the seven tables, indexes, and legacy rows remain intact.
+db.version(6).stores(v5)
 const groups: Table<CanvasGroup, string> = db.table('groups')
 interface ThumbnailRow { boardId: string; contentRevision: string; blob: Blob }
 const thumbnails: Table<ThumbnailRow, string> = db.table('thumbnails')
@@ -284,15 +287,19 @@ export interface SceneMutation {
   groupChanges?: GroupChange[]
   assets?: CanvasAsset[]
 }
-export interface SceneReceipt { board: Board; changes: NodeChange[]; edgeChanges: EdgeChange[]; groupChanges: GroupChange[] }
+export interface SceneDelta { changes: NodeChange[]; edgeChanges: EdgeChange[]; groupChanges: GroupChange[] }
+export interface SceneReceipt extends SceneDelta { board:Board }
+type RetainedAssets = string[] | ((delta:SceneDelta)=>string[])
 
 /** Apply only validated deltas against a board revision. Board token + individual
  * node tokens guard both concurrent content edits and stale undo receipts.
  * Unreferenced assets may be pruned only after a successful CAS, and only if
  * excluded from that live writer's prospective undo/redo history.
  */
-export function commitScene(boardId: string, expectedRevision: string, mutation: SceneMutation, retain: string[] = []): Promise<SceneReceipt> {
-  const changes = mutation.changes.length ? checkedChanges(boardId, mutation.changes) : []
+export function commitScene(boardId: string, expectedRevision: string, mutation: SceneMutation, retain: RetainedAssets = []): Promise<SceneReceipt> {
+  const changes = mutation.changes.length ? checkedChanges(boardId, mutation.changes).map(({before,after})=>({
+    before:before && cloneCanvasNode(before), after:after && cloneCanvasNode(after),
+  })) : []
   const edgeChanges = checkedEdgeChanges(boardId, mutation.edgeChanges ?? [])
   const groupChanges = checkedGroupChanges(boardId, mutation.groupChanges ?? [])
   if (!changes.length && !edgeChanges.length && !groupChanges.length) throw new CanvasError('没有可保存的对象或连线变更。')
@@ -397,7 +404,10 @@ export function commitScene(boardId: string, expectedRevision: string, mutation:
     checkLayerLocks(priorNodes,priorEdges,priorGroups,applied,appliedEdges,appliedGroups)
     const removedGroups=appliedGroups.flatMap(c=>c.before&&!c.after?[c.before.id]:[])
     await assertOwnedGroupReferences(boardId,removedGroups)
-    const keep=new Set(retain)
+    // Account for actual generated deltas (including auto-dissolved groups)
+    // before any durable change. A history budget failure rolls back all stores.
+    const delta={changes:applied,edgeChanges:appliedEdges,groupChanges:appliedGroups}
+    const keep=new Set(typeof retain==='function'?retain(delta):retain)
     for(const node of current.values()){
       const checked = checkReference(node,boardId,known)
       if(checked.kind==='image')keep.add(checked.assetId)
@@ -419,7 +429,7 @@ export function commitScene(boardId: string, expectedRevision: string, mutation:
     const revision = uniqueKey()
     const board = { ...previous, updatedAt: Math.max(Date.now(), previous.updatedAt + 1), revision, contentRevision: revision }
     await boards.put(board)
-    return { board, changes: applied, edgeChanges:appliedEdges, groupChanges:appliedGroups }
+    return { board,...delta }
   })
 }
 

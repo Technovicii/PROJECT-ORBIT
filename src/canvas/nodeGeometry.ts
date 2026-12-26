@@ -1,9 +1,10 @@
 import { maxNodeCoordinate, maxNodeSize, minNodeSize, orderNodes } from './nodes.ts'
 import type { CanvasNode, NodeKind, NodeBox } from './nodes.ts'
 import type { Point, Size } from './viewport.ts'
+import { inkHit } from './inkGeometry.ts'
 
-export type CanvasTool = 'select' | 'hand' | 'text' | 'note' | 'rectangle' | 'ellipse' | 'diamond' | 'image' | 'line' | 'mind'
-export type CreateTool = Exclude<CanvasTool, 'select' | 'hand' | 'image' | 'line'>
+export type CanvasTool = 'select' | 'hand' | 'text' | 'note' | 'rectangle' | 'ellipse' | 'diamond' | 'image' | 'line' | 'mind' | 'pen' | 'eraser'
+export type CreateTool = Exclude<CanvasTool, 'select' | 'hand' | 'image' | 'line' | 'pen' | 'eraser'>
 export type { NodeBox } from './nodes.ts'
 export type ResizeHandle = 'tl' | 'tr' | 'bl' | 'br' | 'ml' | 'mr' | 'tm' | 'bm'
 export type WorldBounds = { left: number; top: number; right: number; bottom: number }
@@ -14,7 +15,7 @@ const dim = (v: number) => clamp(v, minNodeSize, maxNodeSize)
 export const bounds = (node: NodeBox): WorldBounds => ({ left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height })
 export const boxOf = (node: NodeBox): NodeBox => ({ x: node.x, y: node.y, width: node.width, height: node.height })
 export const isResizeHandle = (v: string | undefined): v is ResizeHandle => !!v && ['tl','tr','bl','br','ml','mr','tm','bm'].includes(v)
-export const createTool = (v: CanvasTool): v is CreateTool => v !== 'select' && v !== 'hand' && v !== 'image' && v !== 'line'
+export const createTool = (v: CanvasTool): v is CreateTool => v !== 'select' && v !== 'hand' && v !== 'image' && v !== 'line' && v !== 'pen' && v !== 'eraser'
 
 export function defaultNodeSize(tool: CreateTool | NodeKind): Size {
   if (tool === 'text') return { width: 260, height: 48 }
@@ -38,6 +39,7 @@ export function moveBox(node: NodeBox, delta: Point): NodeBox {
 }
 
 export function resizeBox(node: CanvasNode, handle: ResizeHandle, delta: Point, square = false): NodeBox {
+  if(node.kind==='stroke')return boxOf(node)
   const left = handle.endsWith('l'), right = handle.endsWith('r'), top = handle.startsWith('t'), bottom = handle.startsWith('b')
   let width = dim(node.width + (left ? -delta.x : right ? delta.x : 0))
   let height = node.kind === 'text' ? node.height : dim(node.height + (top ? -delta.y : bottom ? delta.y : 0))
@@ -90,6 +92,7 @@ function distanceToSegment(p: Point, a: Point, b: Point) {
 export function nodeHit(node: CanvasNode, p: Point, tolerance = 0): boolean {
   const growth = tolerance + (node.kind === 'shape' ? node.strokeWidth / 2 : 0)
   if (p.x < node.x-growth || p.y < node.y-growth || p.x > node.x+node.width+growth || p.y > node.y+node.height+growth) return false
+  if (node.kind==='stroke')return inkHit(node,p,tolerance)
   if (node.kind !== 'shape') return true
   if (node.fill !== 'transparent' && contains(node,p)) return true
   if (node.stroke === 'transparent' || node.strokeWidth <= 0) return false

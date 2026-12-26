@@ -1,3 +1,4 @@
+import { inkPoint,inkSamples } from './inkInput'
 import { selectionController } from './selectionInteraction'
 import { localPoint, panBy, pinchView, screenToWorld, usableSize, wheelMotion, zoomAt } from './viewport'
 import type { CanvasView, Point, Size } from './viewport'
@@ -30,7 +31,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const element = elementController(host.elements, host.gesture)
   const edge = edgeController(host.elements,host.edgeGesture)
   const selection = selectionController(surface,()=>host.elements()?.selection,host.view,host.change,v=>host.gesture(v,null))
-  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' | 'edge' | 'selectedEdge' | 'selection' = 'pan'
+  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' | 'edge' | 'selectedEdge' | 'selection' | 'ink' = 'pan'
+  let inkBasis:{rect:DOMRect;view:CanvasView}|null=null
   let lastObjectDrag = -Infinity
   const indicate = () => host.indicate(points.size > 0 && mode === 'pan', space)
   const getRect = () => {
@@ -42,6 +44,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const fromControl = (e: Event) => e.target instanceof Element && !!e.target.closest(controls)
   const fromHandle = (e: Event) => e.target instanceof Element && !!e.target.closest('[data-canvas-resize]')
   function cancelElement() {
+    if(mode==='ink'){inkBasis=null;host.elements()?.ink?.cancel();host.gesture(false,null)}
     if(selection.active()){lastObjectDrag=performance.now();selection.cancel()}
     if (element.active()) { lastObjectDrag = performance.now(); element.cancel() }
     if (edge.active()) { lastObjectDrag=performance.now(); edge.cancel() }
@@ -54,7 +57,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     indicate()
   }
   function reset(commit = true) {
-    cancelElement();edge.leave()
+    cancelElement();edge.leave();host.elements()?.ink?.hover(null)
     const ids = Array.from(points.keys())
     points.clear()
     for (const id of ids) if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id)
@@ -65,7 +68,13 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   }
 
   surface.addEventListener('pointerdown', e => {
-    if ((fromControl(e) && !fromHandle(e)) || e.defaultPrevented || modal() || (points.size && e.pointerType !== activeType)) return
+    if ((fromControl(e) && !fromHandle(e)) || e.defaultPrevented || modal()) return
+    const a=host.elements(), t=a?.getTool(), writing=!!a?.ink&&(t==='pen'||t==='eraser')
+    if(points.size && e.pointerType!==activeType){
+      // A pen can take control from resting fingers. While it is down, palms never join the gesture.
+      if(writing && e.pointerType==='pen' && activeType==='touch')reset()
+      else return
+    }
     if (e.pointerType !== 'touch' && (points.size > 0 || (e.button !== 0 && e.button !== 1))) return
     const rect = getRect(), pos = localPoint(client(e),rect)
     if (!pos || !usableSize(rect)) return
@@ -73,12 +82,18 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     try { surface.setPointerCapture(e.pointerId) } catch { return }
     if (!points.size) {
       const forceHand=e.button===1 || space
-      const a=host.elements()
+      if(writing){
+        const point=inkPoint(e,host.view(),rect)
+        if(forceHand||e.pointerType==='touch'&&!a!.ink!.finger()){mode='pan';a!.ink!.hover(null)}
+        else if(point&&a!.ink!.start(point,e.pointerType)){mode='ink';inkBasis={rect,view:{...host.view()}};host.gesture(true,null)}
+        else {surface.releasePointerCapture(e.pointerId);return}
+      } else {
       const isSelection=a?.getTool()==='select'&&a.canStart?.()!==false&&!edge.active()&&selection.start(e,pos,host.view(),rect,forceHand)
       const edgeIntent=isSelection?'selection':edge.start(e,pos,host.view(),rect,forceHand)
       const intent=edgeIntent==='none'?element.start(e,pos,host.view(),rect,forceHand):edgeIntent
       if (intent === 'ignore') { surface.releasePointerCapture(e.pointerId); return }
       mode = intent
+      }
     } else if (mode !== 'pan') {
       // Rebase immediately on the latest positions, discarding only the uncommitted object preview.
       cancelElement(); mode = 'pan'
@@ -93,12 +108,30 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (!prior) {
       if (e.type==='pointermove'&&!modal()&&!fromControl(e)){
         const rect=getRect(),pos=localPoint(client(e),rect)
-        if(pos&&usableSize(rect))edge.move(e,pos,host.view(),rect)
+        const a=host.elements(), t=a?.getTool()
+        if((t==='pen'||t==='eraser')&&a?.ink){
+          if(!points.size&&e.pointerType!=='touch')a.ink.hover(pos?screenToWorld(pos,host.view(),rect):null)
+        }else if(pos&&usableSize(rect))edge.move(e,pos,host.view(),rect)
       }
       return
     }
+    // The capture flag alone is not a lifecycle event: some mouse stacks clear
+    // it between moves without a lost notification. Explicit lost/cancel/blur
+    // handlers below retire the tracked ID and ignore every later move/up.
     if (modal() || activeType !== 'touch' && !(e.buttons & mouseMask) && e.type === 'pointermove') { reset(); return }
     const next = client(e)
+    if(mode==='ink'){
+      const rect=getRect(),basis=inkBasis,view=host.view()
+      // A sidebar transition/zoom can move the coordinate frame mid-stroke.
+      // Abort this draft rather than joining samples from two incompatible frames.
+      if(!usableSize(rect)||!basis||Math.abs(rect.left-basis.rect.left)>.75||Math.abs(rect.top-basis.rect.top)>.75||
+          rect.width!==basis.rect.width||rect.height!==basis.rect.height||view.cx!==basis.view.cx||view.cy!==basis.view.cy||view.scale!==basis.view.scale){reset();return}
+      points.set(e.pointerId,next)
+      const a=host.elements()?.ink, end=e.type==='pointerup'
+      a?.sample(inkSamples(e,host.view(),rect),end)
+      if(end){inkBasis=null;host.gesture(false,null);lastObjectDrag=performance.now();if(e.pointerType==='touch')a?.hover(null)}
+      return
+    }
     if(mode==='selection'){points.set(e.pointerId,next);if(e.type==='pointerup'){if(selection.finish(e))lastObjectDrag=performance.now()}else selection.move(e);return}
     if (mode==='selectedEdge')return
     if (mode==='edge'){
@@ -132,7 +165,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     }
   }
   surface.addEventListener('pointermove', motion, opts)
-  surface.addEventListener('pointerleave',()=>edge.leave(),opts)
+  surface.addEventListener('pointerleave',()=>{edge.leave();if(!points.size)host.elements()?.ink?.hover(null)},opts)
   surface.addEventListener('pointerup', e => { motion(e); finishPointer(e.pointerId) }, opts)
   function interrupted(e: PointerEvent) {
     if (!points.has(e.pointerId)) return
@@ -158,7 +191,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (e.defaultPrevented || fromControl(e) || modal() || e.metaKey || e.altKey) return
     const rect = getRect(), anchor = localPoint(client(e), rect), action = wheelMotion(e, rect)
     if (!anchor || !action) return
-    if (element.active()||edge.active()||selection.active()) reset()
+    if (mode==='ink'||element.active()||edge.active()||selection.active()) reset()
     e.preventDefault()
     host.change('pan' in action ? panBy(host.view(), action.pan) : zoomAt(host.view(), rect, anchor, action.factor))
     window.clearTimeout(wheelEnd)
@@ -176,11 +209,11 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       e.preventDefault(); e.stopPropagation(); return
     }
     if (plain && (e.code === 'Space' || e.key === ' ')) {
-      if (element.active()||edge.active()||selection.active()) reset()
+      if (mode==='ink'||element.active()||edge.active()||selection.active()) reset()
       space = true; indicate(); e.preventDefault(); return
     }
     // The UI owns content commands and history. Don't invoke them during an uncommitted gesture.
-    if (element.active()||edge.active()||selection.active()) {
+    if (mode==='ink'||element.active()||edge.active()||selection.active()) {
       // Camera/command shortcuts must not perturb the transform used by a live object gesture.
       if (plain && (e.key.startsWith('Arrow') || ['+','=','-','0','Home','Delete','Backspace'].includes(e.key)) ||
         (e.ctrlKey || e.metaKey) && ['a','d','g','z','y'].includes(e.key.toLowerCase())) e.preventDefault()
@@ -216,7 +249,12 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   }, opts)
   window.addEventListener('blur', () => reset(), opts)
   document.addEventListener('visibilitychange', () => { if (document.hidden) reset() }, opts)
-  const observer = new ResizeObserver(() => { getRect() })
+  let lastSize=surface.getBoundingClientRect()
+  const observer = new ResizeObserver(() => {
+    const rect=getRect()
+    if(mode==='ink'&&(rect.width!==lastSize.width||rect.height!==lastSize.height))reset()
+    lastSize=rect
+  })
   observer.observe(surface)
   getRect()
   return {

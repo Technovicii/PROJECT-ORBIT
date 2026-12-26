@@ -1,6 +1,7 @@
 import type { CanvasNode } from './nodes.ts'
 import { bounds, nodeHit, outlinePoints, type WorldBounds } from './nodeGeometry.ts'
 import type { Point } from './viewport.ts'
+import { inkIntersectsBox } from './inkGeometry.ts'
 
 export function boxesIntersect(a: WorldBounds, b: WorldBounds) {
   return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
@@ -44,6 +45,7 @@ export function segmentHitsBox(a:Point,b:Point,r:WorldBounds,radius=0) {
     corners(r).some(p=>pointSegmentDistance(p,a,b)<=radius)
 }
 export function nodeHitsBox(n:CanvasNode,r:WorldBounds):boolean {
+  if(n.kind==='stroke')return boxesIntersect(bounds(n),r)&&inkIntersectsBox(n,r)
   if(n.kind!=='shape')return boxesIntersect(bounds(n),r)
   const solid=n.fill!=='transparent', stroke=n.stroke!=='transparent'?n.strokeWidth/2:0
   if(!solid&&!stroke||!boxesIntersect(growBounds(bounds(n),stroke),r))return false

@@ -1,10 +1,13 @@
-import { CanvasConflictError, type Board } from './model'
-import { checkedChanges, nodeEqual, orderNodes, type CanvasNode, type NodeChange } from './nodes'
+import { CanvasConflictError, CanvasError, type Board } from './model'
+import { checkedChanges, cloneCanvasNode, nodeEqual, orderNodes, type CanvasNode, type NodeChange } from './nodes'
 import { checkedEdgeChanges, edgeEqual, edgeNodeIds, orderEdges, type CanvasEdge, type EdgeChange } from './edges'
 import { checkedGroupChanges, groupEqual, type CanvasGroup, type GroupChange } from './groups'
 import { commitScene, type CanvasScene, type SceneMutation } from './storage'
 
 export const maxHistory = 100
+// Budget the exact encoded deltas, not an assumed size per object or stroke.
+// JS heap, IndexedDB overhead and currently displayed artwork are distinct.
+export const maxHistoryBytes = 16 * 1024 * 1024
 export interface SceneState extends CanvasScene {
   canUndo: boolean
   canRedo: boolean
@@ -19,7 +22,35 @@ interface Plan {
   expected: string
   fresh?: boolean
 }
-const cloneNode = (node: CanvasNode | null) => node ? { ...node } : null
+const encoder = new TextEncoder()
+const measured = new WeakMap<Step,number>()
+const emptyDeltaBytes=encoder.encode('{"changes":[],"edgeChanges":[],"groupChanges":[]}').byteLength
+const budgetError=()=>new CanvasError('此操作超出单步撤销容量，请取消本次操作并分批处理；未修改画布。')
+function byteSize(step:Step,limit=maxHistoryBytes):number {
+  const known=measured.get(step)
+  if(known!==undefined)return known
+  // Encode one delta row at a time. Never construct a giant JSON string for a
+  // batch that already exceeds the cap; brackets, field names and commas count.
+  let bytes=emptyDeltaBytes
+  for(const rows of [step.changes,step.edgeChanges,step.groupChanges]){
+    for(let i=0;i<rows.length;i++){
+      bytes+=encoder.encode(JSON.stringify(rows[i])).byteLength+(i?1:0)
+      if(bytes>limit)throw budgetError()
+    }
+  }
+  measured.set(step,bytes)
+  return bytes
+}
+function appendBounded(history:Step[],next:Step,budget:number) {
+  let bytes=byteSize(next,budget)
+  if(bytes>budget)throw budgetError()
+  let first=history.length
+  while(first>0 && history.length-first+1<maxHistory && bytes+byteSize(history[first-1])<=budget) {
+    bytes+=byteSize(history[--first])
+  }
+  return [...history.slice(first),next]
+}
+const cloneNode = (node: CanvasNode | null) => node ? cloneCanvasNode(node) : null
 const cloneEdge = (edge:CanvasEdge|null) => edge?{...edge,from:{...edge.from},to:{...edge.to}}:null
 function cloneChanges(changes: NodeChange[]): NodeChange[] {
   return changes.map(({before,after}) => ({ before: cloneNode(before), after: cloneNode(after) }))
@@ -42,9 +73,11 @@ function matches<T>(a:T|null,b:T|null,equal:(a:T,b:T)=>boolean){return a&&b?equa
 /** One session per open board, with atomic object and edge history. Failed
  * commits preserve the same board revision, the original command and history.
  */
-export function createSceneSession(initial: CanvasScene, onState?: (state: SceneState) => void) {
+export function createSceneSession(initial: CanvasScene, onState?: (state: SceneState) => void, historyBudget=maxHistoryBytes) {
+  if(!Number.isSafeInteger(historyBudget) || historyBudget<1 || historyBudget>maxHistoryBytes)
+    throw new CanvasError('撤销容量设置无效。')
   let board = { ...initial.board }
-  const records = new Map(initial.nodes.map(node => [node.id, { ...node }]))
+  const records = new Map(initial.nodes.map(node => [node.id, cloneCanvasNode(node)]))
   const connections = new Map(initial.edges.map(edge=>[edge.id,cloneEdge(edge)!]))
   const groups = new Map((initial.groups??[]).map(g=>[g.id,{...g}]))
   let undoSteps: Step[] = [], redoSteps: Step[] = []
@@ -95,13 +128,23 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
   async function perform(plan: Plan): Promise<boolean> {
     pending = plan; error = null; busy = true; notify()
     try {
-      const receipt = await commitScene(board.id, plan.expected, plan.mutation, historyAssets(plan.undo, plan.redo))
+      let prospectiveUndo=plan.undo
+      const receipt=await commitScene(board.id,plan.expected,plan.mutation,delta=>{
+        // Storage may emit additional valid deltas, e.g. a remaining member and
+        // group on erase. Charge this authoritative step and retain only assets
+        // reachable from the final history. Rollback leaves history untouched.
+        if(plan.fresh){
+          const step={...delta,changes:cloneChanges(delta.changes)}
+          prospectiveUndo=appendBounded(plan.undo,step,historyBudget)
+        }
+        return historyAssets(prospectiveUndo,plan.redo)
+      })
       // If the browser unloads or the editor unmounts, never deliver an old
       // callback to the newly selected board.
       if (disposed) return false
       board = receipt.board
       for (const {before,after} of receipt.changes) {
-        if (after) records.set(after.id, after)
+        if (after) records.set(after.id, cloneCanvasNode(after))
         else if (before) records.delete(before.id)
       }
       for(const {before,after} of receipt.edgeChanges){
@@ -115,7 +158,7 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
       // For a new action, the durable receipt is the history source, including
       // incidental deletions generated by storage. Undo/redo retain the original
       // before/after values and obtain fresh revisions on each replay.
-      undoSteps=plan.fresh?[...plan.undo.slice(0,-1),{changes:receipt.changes,edgeChanges:receipt.edgeChanges,groupChanges:receipt.groupChanges}]:plan.undo
+      undoSteps=prospectiveUndo
       redoSteps = plan.redo
       pending = null; error = null
       return true
@@ -127,6 +170,10 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
 
   return {
     snapshot,
+    historyUsage:()=>({
+      bytes:[...undoSteps,...redoSteps].reduce((sum,s)=>sum+byteSize(s),0),
+      budget:historyBudget,undo:undoSteps.length,redo:redoSteps.length,
+    }),
     busy: () => busy,
     dirty: () => !!pending || busy,
     async execute(mutation: SceneMutation): Promise<boolean> {
@@ -162,7 +209,7 @@ export function createSceneSession(initial: CanvasScene, onState?: (state: Scene
         return await perform({
           expected: board.revision,
           mutation: { ...step, assets: mutation.assets?.map(a => ({ ...a })) },
-          undo: [...undoSteps, step].slice(-maxHistory), redo: [], fresh:true,
+          undo: undoSteps, redo: [], fresh:true,
         })
       } catch (reason) { return fail(reason) }
     },

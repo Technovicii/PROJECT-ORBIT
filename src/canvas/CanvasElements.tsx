@@ -2,8 +2,11 @@ import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { AlertCircle, Check, RotateCw, X } from 'lucide-react'
 import type { CanvasNode, CanvasAsset } from './nodes'
 import { useCanvasImage } from './useCanvasImage'
+import { inkPaths } from './inkGeometry'
+import './canvasInk.css'
 
 function nodeLabel(node: CanvasNode) {
+  if(node.kind==='stroke')return '笔迹：'+(node.displayName??({pen:'钢笔',pencil:'铅笔',highlighter:'荧光笔'}[node.brush.kind]))
   const name = node.kind === 'text' ? '文字' : node.kind === 'note' ? '便签' : node.kind === 'shape' ? '图形' : node.kind === 'mind' ? '导图节点' : '图片'
   const text = node.kind === 'image' ? node.alt : node.text
   return name + (text ? '：' + text.slice(0, 100) : '')
@@ -15,7 +18,7 @@ function readableInk(fill: string) {
   return .2126*r+.7152*g+.0722*b > .179 ? '#182431' : '#ffffff'
 }
 
-export type TextEdit = { node: Exclude<CanvasNode, {kind:'image'}>; isNew: boolean; text: string; height: number; baseRevision: string | null; boardRevision?:string }
+export type TextEdit = { node: Exclude<CanvasNode, {kind:'image'|'stroke'}>; isNew: boolean; text: string; height: number; baseRevision: string | null; boardRevision?:string }
 
 function PendingImage({asset,alt}:{asset:CanvasAsset;alt:string}) {
   const ref=useRef<HTMLImageElement>(null)
@@ -38,7 +41,16 @@ function shapeOutline(node:Extract<CanvasNode,{kind:'shape'}>) {
   </svg>
 }
 
-function nodeTextStyle(node:Exclude<CanvasNode,{kind:'image'}>):CSSProperties {
+function InkContent({node}:{node:Extract<CanvasNode,{kind:'stroke'}>}) {
+  const paths=inkPaths(node)
+  return <svg className="canvas-ink-stroke" width={node.width} height={node.height} viewBox={`0 0 ${node.width} ${node.height}`} aria-hidden="true" focusable="false">
+    <g opacity={node.brush.opacity}>
+      <path data-ink-outline="" d={paths.outline} fill={node.brush.color} fillRule="nonzero"/>
+      {paths.texture&&<path data-ink-texture="" d={paths.texture} fill="#ffffff" fillOpacity=".32" fillRule="nonzero"/>}
+    </g>
+  </svg>
+}
+function nodeTextStyle(node:Exclude<CanvasNode,{kind:'image'|'stroke'}>):CSSProperties {
   switch(node.kind) {
     case 'text': return {fontSize:node.fontSize,fontWeight:node.bold?700:400,color:node.color,textAlign:node.align}
     case 'note': return {fontSize:node.fontSize,color:readableInk(node.fill),textAlign:node.align}
@@ -77,9 +89,9 @@ export const CanvasElement=memo(function CanvasElement({node,lifecycle,layer,sel
   const editing=edit?.node.id===node.id ? edit : null
   return <div data-canvas-node-id={node.id} data-kind={node.kind} data-drop-target={dropTarget||undefined} data-drop-placement={dropPlacement} data-mind-collapsed={node.kind==='mind'?node.collapsed:undefined} data-mind-parent={node.kind==='mind'?node.parentId??'':undefined} className={'canvas-node canvas-node-'+node.kind}
     role="button" tabIndex={editing?-1:0} aria-label={nodeLabel(node)} aria-pressed={selected} onFocus={e=>{if(e.target===e.currentTarget)onSelect(node.id)}}
-    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'&&node.kind!=='mind'){e.preventDefault();onEdit(node.id)}}}
+    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'&&node.kind!=='mind'&&node.kind!=='stroke'){e.preventDefault();onEdit(node.id)}}}
     style={{left:node.x,top:node.y,width:node.width,height:node.height,zIndex:layer,...(node.kind==='note'||node.kind==='mind'?{background:node.fill}:{})}}>
-    {node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale} lifecycle={lifecycle}/>):<>
+    {node.kind==='stroke'?<InkContent node={node}/>:node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale} lifecycle={lifecycle}/>):<>
       {node.kind==='shape'&&shapeOutline(node)}
       {editing?<TextInput edit={editing} disabled={disabled} onChange={onTextChange} onCommit={onTextCommit} onCancel={onTextCancel}/>:
         <div className="canvas-object-text" style={nodeTextStyle(node)}>{node.text}</div>}

@@ -44,11 +44,11 @@ export function CanvasProperties({node,enabled,onPatch,onAction,onClose}:{node:C
           onBlur={e=>{if(e.currentTarget.value!==node.alt)patch({alt:e.currentTarget.value})}}/></label>
         <button aria-label="恢复原比例" onClick={()=>onAction('ratio')}>恢复原比例</button>
       </>}
-      <button aria-label="尺寸设置" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)} className="canvas-property-more"><ChevronDown/>尺寸设置</button>
+      {node.kind==='stroke'?<p className="canvas-ink-readonly">可编辑笔迹：通过橡皮擦、移动与编组调整。原始笔宽、压力及点列保留；首期不支持拖拽缩放。</p>:<><button aria-label="尺寸设置" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)} className="canvas-property-more"><ChevronDown/>尺寸设置</button>
       {expanded&&<>
         <NumberEntry label="宽度" value={node.width} min={24} onChange={width=>patch({width,...node.kind==='image'?{height:node.height*width/node.width}:{}})}/>
         {node.kind==='shape'||node.kind==='image'?<NumberEntry label="高度" value={node.height} min={24} onChange={height=>patch({height,...node.kind==='image'?{width:node.width*height/node.height}:{}})}/>:null}
-      </>}
+      </>}</>}
     </fieldset>
   </div>
 }
@@ -57,12 +57,12 @@ export function CanvasSelectionBar({anchor,bottom,size,node,menu,setMenu,panel,s
   const x=Math.max(8,Math.min(size.width-210,anchor.x-85))
   const y=anchor.y>=140?Math.min(size.height-90,anchor.y-76):Math.max(64,Math.min(size.height-90,(bottom?.y??anchor.y)+28))
   return <div className="canvas-selection-bar canvas-float" style={{left:x,top:y}} data-canvas-interactive>
-    {node.kind!=='image'&&<button title="编辑正文" aria-label="编辑正文" disabled={!enabled} onClick={()=>run('edit')}><Edit3/></button>}
+    {node.kind!=='image'&&node.kind!=='stroke'&&<button title="编辑正文" aria-label="编辑正文" disabled={!enabled} onClick={()=>run('edit')}><Edit3/></button>}
     <button aria-label="对象属性" title="对象属性" aria-expanded={panel} onClick={()=>setPanel(!panel)}><Settings2/></button>
     <button aria-label="更多操作" title="更多操作" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Ellipsis/></button>
     {menu&&<div className="canvas-node-menu canvas-float" data-open-up={size.height-y<255}>
 
-      <Action name="从当前项连接" icon={<Link2/>} run={()=>{setMenu(false);run('connect')}} disabled={!enabled}/>
+      {node.kind!=='stroke'&&<Action name="从当前项连接" icon={<Link2/>} run={()=>{setMenu(false);run('connect')}} disabled={!enabled}/>}
       <Action name="置顶" icon={<ArrowUpToLine/>} run={()=>{setMenu(false);run('front')}} disabled={!enabled}/>
       <Action name="置底" icon={<ArrowDownToLine/>} run={()=>{setMenu(false);run('back')}} disabled={!enabled}/>
       <Action name="复制对象" icon={<Copy/>} run={()=>{setMenu(false);run('copy')}} disabled={!enabled}/>

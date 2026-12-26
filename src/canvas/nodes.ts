@@ -1,7 +1,8 @@
+import { inkRadius } from './inkGeometry.ts'
 import { validMember, type LayerMember } from './groups.ts'
 import { CanvasError, uniqueKey } from './model.ts'
 
-export type NodeKind = 'text' | 'note' | 'shape' | 'image' | 'mind'
+export type NodeKind = 'text' | 'note' | 'shape' | 'image' | 'mind' | 'stroke'
 export type Align = 'left' | 'center' | 'right'
 export type ShapeKind = 'rectangle' | 'ellipse' | 'diamond'
 export const minNodeSize = 24
@@ -23,7 +24,17 @@ export interface NoteNode extends NodeBase { kind: 'note'; text: string; fontSiz
 export interface ShapeNode extends NodeBase { kind: 'shape'; shape: ShapeKind; fill: string; stroke: string; strokeWidth: number; text: string }
 export interface ImageNode extends NodeBase { kind: 'image'; assetId: string; alt: string }
 export interface MindNode extends NodeBase { kind: 'mind'; parentId: string | null; order: number; collapsed: boolean; text: string; fontSize: number; color: string; fill: string; align: Align }
-export type CanvasNode = TextNode | NoteNode | ShapeNode | ImageNode | MindNode
+export interface InkPoint { x:number; y:number; p:number }
+export interface InkBrush {
+  kind:'pen'|'pencil'|'highlighter'; version:1
+  width:number; color:string; opacity:number; smoothing:number; sensitivity:number; pressure:boolean; seed:number
+}
+/** Points are local world units (not pixels); translate via the node's x/y.
+ * Disjoint subpaths are islands after a partial erase, never reconnect them. */
+export interface StrokeNode extends NodeBase { kind:'stroke'; brush:InkBrush; paths:InkPoint[][] }
+export const maxInkPoints = 65_536
+export const maxInkPaths = 4_096
+export type CanvasNode = TextNode | NoteNode | ShapeNode | ImageNode | MindNode | StrokeNode
 export interface CanvasAsset {
   id: string
   boardId: string
@@ -35,11 +46,11 @@ export interface CanvasAsset {
   bytes: number
 }
 export const noteColors = ['#fff1b5', '#c9efde', '#d6e7ff', '#e5d9f8', '#ebedf1'] as const
-const dimensions = { text: [260, 48], note: [240, 180], shape: [180, 120], image: [320, 240], mind: [190, 64] } as const
+const dimensions = { text: [260, 48], note: [240, 180], shape: [180, 120], image: [320, 240], mind: [190, 64], stroke: [2, 2] } as const
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n))
 
 export function createNode<K extends NodeKind>(kind: K, boardId: string, box: { x: number; y: number; width?: number; height?: number }, z = 0): Extract<CanvasNode, { kind: K }> {
-  const minimum = kind === 'image' ? Number.MIN_VALUE : minNodeSize
+  const minimum = kind === 'image' ? Number.MIN_VALUE : kind === 'stroke' ? 0.25 : minNodeSize
   const base: NodeBase = {
     id: uniqueKey(), boardId, revision: uniqueKey(), z,
     x: clamp(box.x, -maxNodeCoordinate, maxNodeCoordinate), y: clamp(box.y, -maxNodeCoordinate, maxNodeCoordinate),
@@ -50,6 +61,7 @@ export function createNode<K extends NodeKind>(kind: K, boardId: string, box: { 
     : kind === 'note' ? { ...base, kind, text: '', fontSize: 18, fill: noteColors[0], align: 'left' }
     : kind === 'shape' ? { ...base, kind, shape: 'rectangle', fill: 'transparent', stroke: '#4b85db', strokeWidth: 2, text: '' }
     : kind === 'mind' ? { ...base, kind, parentId: null, order: 0, collapsed: false, text: '', fontSize: 20, color: '#ffffff', fill: '#5879b7', align: 'center' }
+    : kind === 'stroke' ? { ...base,kind,brush:{kind:'pen',version:1,width:Math.min(2,base.width,base.height),color:'#334155',opacity:1,smoothing:0,sensitivity:0.5,pressure:false,seed:0},paths:[[{x:base.width/2,y:base.height/2,p:0.5}]] }
     : { ...base, kind: 'image', assetId: '', alt: '' }
   return node as Extract<CanvasNode, { kind: K }>
 }
@@ -61,11 +73,61 @@ const color = (c: unknown, transparent = false) => typeof c === 'string' && (/^#
 const alignment = (v: unknown) => v === 'left' || v === 'center' || v === 'right'
 const font = (v: unknown) => range(v, 8, 160)
 
+function validInk(n:StrokeNode):boolean {
+  const b=n.brush
+  // Versioned, exact brush/point records. Unknown future representations fail
+  // closed rather than being read back as subtly different editable strokes.
+  if (!b || !['pen','pencil','highlighter'].includes(b.kind) || b.version!==1 ||
+      !color(b.color) || !range(b.width,0.25,128) || !range(b.opacity,0,1) ||
+      !range(b.smoothing,0,1) || !range(b.sensitivity,0,1) || typeof b.pressure!=='boolean' ||
+      !Number.isInteger(b.seed) || !range(b.seed,0,0xffffffff) || Object.keys(b).length!==9 ||
+      !Array.isArray(n.paths) || !n.paths.length || n.paths.length>maxInkPaths) return false
+  let count=0
+  for(const part of n.paths) {
+    if(!Array.isArray(part) || !part.length || (count+=part.length)>maxInkPoints)return false
+    for(const point of part) {
+      // Tiny tolerance accounts for cancellation when rebasing negative world coordinates.
+      if(!point || !range(point.x,-1e-7,n.width+1e-7) || !range(point.y,-1e-7,n.height+1e-7) ||
+         !range(point.p,0,1) || Object.keys(point).length!==3)return false
+      const r=inkRadius(b,point.p)
+      if(point.x-r < -1e-7 || point.y-r < -1e-7 ||
+         point.x+r > n.width+1e-7 || point.y+r > n.height+1e-7)return false
+    }
+  }
+  return true
+}
+
+// Existing nodes are flat. For ink, take ownership of every mutable input
+// once, then share immutable geometry safely across snapshots/undo and moves.
+const ownedPaths=new WeakSet<InkPoint[][]>(), ownedBrushes=new WeakSet<InkBrush>()
+export function cloneCanvasNode(n:CanvasNode):CanvasNode {
+  if(n.kind!=='stroke')return {...n}
+  let {brush,paths}=n
+  if(!ownedBrushes.has(brush)) {
+    brush={...brush}; Object.freeze(brush); ownedBrushes.add(brush)
+  }
+  if(!ownedPaths.has(paths)) {
+    paths=paths.map(part=>{
+      const copy=part.map(p=>Object.freeze({...p}))
+      Object.freeze(copy);return copy
+    })
+    Object.freeze(paths);ownedPaths.add(paths)
+  }
+  return {...n,brush,paths}
+}
+function inkPointsEqual(a:InkPoint[][],b:InkPoint[][]) {
+  return a===b || a.length===b.length && a.every((part,i)=>part.length===b[i].length &&
+    part.every((p,j)=>p.x===b[i][j].x && p.y===b[i][j].y && p.p===b[i][j].p))
+}
+function shallowRecordEqual(a:object,b:object) {
+  const right=b as Record<string,unknown>, entries=Object.entries(a)
+  return entries.length===Object.keys(b).length && entries.every(([key,v])=>Object.hasOwn(b,key) && v===right[key])
+}
 export function checkedNode(node: CanvasNode, boardId: string): CanvasNode {
   const fail = () => { throw new CanvasError('对象记录异常或超出允许范围，未改动原数据。请重新加载或调整输入后重试。') }
   if (!node || !validMember(node) || node.boardId !== boardId || !idString(node.id) || !idString(node.revision) ||
     !range(node.x, -maxNodeCoordinate, maxNodeCoordinate) || !range(node.y, -maxNodeCoordinate, maxNodeCoordinate) ||
-    !range(node.width, node.kind === 'image' ? Number.MIN_VALUE : minNodeSize, maxNodeSize) || !range(node.height, node.kind === 'image' ? Number.MIN_VALUE : minNodeSize, maxNodeSize) ||
+    !range(node.width, (node.kind === 'image' || node.kind === 'stroke') ? Number.MIN_VALUE : minNodeSize, maxNodeSize) || !range(node.height, (node.kind === 'image' || node.kind === 'stroke') ? Number.MIN_VALUE : minNodeSize, maxNodeSize) ||
     !Number.isSafeInteger(node.z)) return fail()
   switch (node.kind) {
     case 'text':
@@ -83,6 +145,9 @@ export function checkedNode(node: CanvasNode, boardId: string): CanvasNode {
       if (!(node.parentId === null || idString(node.parentId)) || !Number.isSafeInteger(node.order) || node.order < 0 ||
           typeof node.collapsed !== 'boolean' || !validString(node.text, maxTextLength) || !font(node.fontSize) ||
           !color(node.color) || !color(node.fill) || !alignment(node.align)) return fail()
+      break
+    case 'stroke':
+      if (!validInk(node)) return fail()
       break
     case 'image':
       if (!idString(node.assetId) || !validString(node.alt, 2000)) return fail()
@@ -108,8 +173,11 @@ export function orderNodes(a: CanvasNode, b: CanvasNode): number {
 export function nodeEqual(a: CanvasNode, b: CanvasNode): boolean {
   // Equality ignores property insertion order but checks every persisted value,
   // including the revision supplied by the optimistic caller.
-  const left = Object.entries(a), right = Object.entries(b)
-  return left.length === right.length && left.every(([key,value]) => Object.hasOwn(b,key) && (b as unknown as Record<string,unknown>)[key] === value)
+  if (a.kind!=='stroke' || b.kind!=='stroke')return shallowRecordEqual(a,b)
+  if(!inkPointsEqual(a.paths,b.paths) || !(a.brush===b.brush || shallowRecordEqual(a.brush,b.brush)))return false
+  const left=Object.entries(a), right=b as unknown as Record<string,unknown>
+  return left.length===Object.keys(b).length && left.every(([key,v])=>Object.hasOwn(b,key) &&
+    (key==='paths' || key==='brush' || v===right[key]))
 }
 export interface NodeChange { before: CanvasNode | null; after: CanvasNode | null }
 export function checkedChanges(boardId: string, changes: NodeChange[]): NodeChange[] {

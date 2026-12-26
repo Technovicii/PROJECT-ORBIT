@@ -1,3 +1,4 @@
+import type { InkInput } from './inkInput'
 import type { SelectionInput } from './selectionInteraction'
 import { boxOf, createBox, createTool, hitNode, isResizeHandle, moveBox, resizeBox } from './nodeGeometry'
 import type { CanvasTool, CreateTool, NodeBox, ResizeHandle } from './nodeGeometry'
@@ -12,6 +13,7 @@ export type NodeGesture =
   | { type: 'move' | 'resize'; id: string; node: CanvasNode; box: NodeBox; targetId?:string|null;placement?:'child'|'before'|'after' }
 
 export type ElementInput = {
+  ink?:InkInput
   selection?: SelectionInput
   getTool(): CanvasTool
   getSelected(): string | null

@@ -11,7 +11,7 @@ import type { TextEdit } from './CanvasElements'
 
 type Change={before:CanvasNode|null;after:CanvasNode|null}
 type Command={changes:Change[];assets?:CanvasAsset[];sourceFile?:File;edgeChanges?:EdgeChange[];groupChanges?:GroupChange[]}
-function asEditable(node:CanvasNode):node is TextEdit['node'] { return node.kind!=='image' }
+function asEditable(node:CanvasNode):node is TextEdit['node'] { return node.kind!=='image' && node.kind!=='stroke' }
 function mergeChanges<T extends {id:string}>(nodes:readonly T[],changes:{before:T|null;after:T|null}[]) {
   const map=new Map(nodes.map(n=>[n.id,n]))
   for(const c of changes) {if(c.after)map.set(c.after.id,c.after);else if(c.before)map.delete(c.before.id)}
@@ -184,7 +184,7 @@ export function useCanvasScene(board:Board, onExpired: (reason: string, draft?: 
     return all.filter(e=>(e.from.kind==='point'||ids.has(e.from.nodeId))&&(e.to.kind==='point'||ids.has(e.to.nodeId)))
   },[state,pending,nodes])
   const groups=useMemo(()=>state?mergeChanges<CanvasGroup>(state.groups,pending?.groupChanges??[]):[],[state,pending])
-  return {state,nodes,edges,groups,selectedEdge,setSelectedEdge,pendingAssets:pending?.assets,selected,setSelected,edit,draftWarning,draftBusy,readError,reload,discard,execute,retry,
+  return {snapshot,state,nodes,edges,groups,selectedEdge,setSelectedEdge,pendingAssets:pending?.assets,selected,setSelected,edit,draftWarning,draftBusy,readError,reload,discard,execute,retry,
     interrupt,undo:()=>service.current?.undo(),redo:()=>service.current?.redo(),adoptBoard,locked,begin,changeText,cancelEdit,commitEdit,flushDraft,
     hasUnsaved:()=>!!editRef.current||!!pendingRef.current||!!snapshot()?.busy||!!snapshot()?.error}
 }
