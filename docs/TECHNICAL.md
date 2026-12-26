@@ -229,3 +229,10 @@ Canvas 通过现有应用壳按需加载；世界层共用一个局部 CSS 仿�
 ## Canvas：可编辑工程文件名（Issue #51）
 
 默认后缀 `.cvs` 和兼容后缀 `.orbitcanvas` 只影响文件名规范化与文件选择器。实际导入沿用可编辑工程的 V1/V2 内容校验；既有 ZIP 成员、容量上限、Canvas v7/native70、作品导出和 Library 备份协议不变。见[文件名与旧工程](CANVAS_EDITABLE_FORMAT.md#文件名与旧工程)。
+
+## Laboratory V1：本地工具注册与执行（Issue #53）
+
+- 模块页与工具入口独立动态载入；注册表确定稳定 ID、类别、搜索别名、页签和排序；会话状态仅存 RAM。非内容偏好使用版本化 localStorage；异常回退，不写内容、查询、剪贴板或图像历史。
+- QR 编码固定 qrcode@1.5.4（MIT），本地解码 jsqr@1.4.0（Apache-2.0）。编码矩阵输出安全 SVG/PNG；二维码图片与摄像头不上传，解码 Worker 随离开释放，输出只按用户显式动作复制/打开。许可证见 `public/licenses/laboratory-qr/`，包体及具体限制见验收。
+- 数学递归受限解析和白名单函数，转换使用各量纲基准及温度偏移；文本处理使用 UTF-8、有界计算与 Worker 对比，JSON 不使用任意脚本执行。支持参数或输入变化时失效旧结果。
+- 使用现有 registerLeaveGuard，避免通知跳转绕过草稿保护。不新增 IndexedDB、不改变 Tasks、Canvas、Library 数据或归档。资源就绪后离线可用，不提供全站离线刷新/安装承诺。详见 [验收](LABORATORY_V1_VALIDATION.md)。

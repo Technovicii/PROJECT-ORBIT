@@ -1,0 +1,69 @@
+/* The laboratory follows the shell palette and sizes itself to the available pane, not the device. */
+.lab-page {container-type:inline-size;max-width:var(--content-width);margin:0 auto;min-width:0;color:var(--text);overflow-wrap:anywhere}
+.lab-page :where(h3,h4){margin:0}.lab-page :where(input,textarea,select){font:inherit;color:var(--text)}
+.lab-heading-row,.lab-tool-heading {display:flex;justify-content:space-between;align-items:center;gap:24px;margin-bottom:26px}
+.lab-eyebrow {display:flex;align-items:center;gap:7px;color:var(--accent-text);font-size:11px;font-weight:700;letter-spacing:.14em}
+.lab-eyebrow .lucide {width:15px;height:15px}
+.lab-page h2 {font-size:clamp(24px,3vw,34px);line-height:1.3;letter-spacing:-.02em;margin:5px 0 8px}
+.lab-lead,.lab-description,.lab-offline,.lab-empty p,.lab-failure p {color:var(--muted)}
+.lab-search {min-width:0;max-width:300px;display:flex;align-items:center;gap:9px;flex:0 1 250px;background:var(--surface);border:1px solid var(--edge);border-radius:var(--control-radius);padding:0 12px}
+.lab-search:focus-within {outline:2px solid var(--accent-text);outline-offset:2px}
+.lab-search input {border:0;background:none;min-width:0;width:100%;height:44px;outline:none}
+.lab-search svg {color:var(--muted);width:18px;height:18px}
+.lab-shortcuts {display:grid;gap:3px;margin-bottom:18px}
+.lab-quick,.lab-quick>span,.lab-offline,.lab-offline>span,.lab-offline button,.lab-actions,.lab-card-links,.lab-tabs,.lab-button,.lab-section-heading,.lab-card-top,.lab-breadcrumb,.lab-breadcrumb button {display:flex;gap:8px;align-items:center}
+.lab-quick,.lab-card-links,.lab-actions,.lab-offline,.lab-tabs {flex-wrap:wrap}
+.lab-quick>span,.lab-section-heading>span,.lab-category,.lab-breadcrumb {color:var(--muted);font-size:12px}
+.lab-quick>span {margin-right:8px;font-weight:600}
+.lab-quick .lucide,.lab-card-links .lucide,.lab-offline .lucide,.lab-breadcrumb .lucide,.lab-button .lucide {width:16px;height:16px}
+.lab-quick button,.lab-card-links button,.lab-offline button,.lab-breadcrumb button {min-height:44px;color:var(--accent-text);font-weight:600}
+.lab-quick button {padding:2px 10px;border-radius:8px}
+.lab-quick button:hover,.lab-offline button:hover,.lab-breadcrumb button:hover,.lab-card-links button:hover {text-decoration:underline}
+.lab-section-heading {margin:0 0 10px;justify-content:space-between}
+.lab-section-heading h3 {font-size:17px}
+.lab-catalog {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--card-gap)}
+.lab-card {--lab-tint:var(--accent-text);display:flex;flex-direction:column;min-width:0;border:1px solid var(--edge);border-radius:var(--radius);padding:18px;background:var(--surface);box-shadow:var(--shadow)}
+.lab-qr {--lab-tint:var(--blue)}.lab-math {--lab-tint:var(--violet)}.lab-text {--lab-tint:var(--accent-text)}
+.lab-card-top {justify-content:space-between;margin-bottom:16px}
+.lab-symbol {display:grid;place-items:center;color:var(--lab-tint);background:color-mix(in srgb,var(--lab-tint) 10%,transparent);border-radius:11px;width:44px;height:44px}
+.lab-symbol .lucide {width:24px;height:24px}
+.lab-favorite {height:44px;width:44px;display:grid;place-items:center;border-radius:var(--control-radius);color:var(--muted);flex:none}
+.lab-favorite[aria-pressed=true] {color:var(--amber)}.lab-favorite:hover,.lab-button:hover {background:var(--hover)}
+.lab-category {font-size:11px;letter-spacing:.08em}
+.lab-card h4 button {display:flex;align-items:center;justify-content:space-between;gap:7px;width:100%;min-height:44px;text-align:start;font-size:19px;font-weight:650}
+.lab-card h4 button .lucide {color:var(--lab-tint);width:17px;height:17px}
+.lab-description {font-size:13px;line-height:1.7;margin-bottom:14px;flex:1}
+.lab-card-links {border-top:1px solid var(--border);gap:2px 10px}
+.lab-card-links button {display:flex;align-items:center;gap:2px;font-size:12px;color:var(--lab-tint)}
+.lab-card-links .lucide {width:13px;height:13px}
+.lab-offline {margin-top:24px;padding-block:10px;border-top:1px solid var(--border);font-size:12px;column-gap:20px}
+.lab-offline button:disabled {color:var(--muted)}
+.lab-empty,.lab-failure,.lab-help {border:1px solid var(--border);border-radius:var(--compact-radius);padding:18px;background:var(--surface)}
+.lab-empty {display:grid;justify-items:start;gap:6px}
+.lab-failure button {display:inline-flex;margin:8px 8px 0 0}
+.lab-button,.lab-tabs button {min-height:44px;max-width:100%;padding:6px 12px;border:1px solid var(--edge);border-radius:var(--control-radius);background:var(--surface);color:var(--text);font-size:13px}
+.lab-button:disabled {opacity:.55}
+.lab-breadcrumb {margin-bottom:8px}.lab-breadcrumb button {color:var(--muted)}
+.lab-tool-heading {margin-bottom:10px}
+.lab-help {margin-block:8px 12px;color:var(--secondary)}
+.lab-tabs {gap:4px;margin:0 0 16px;padding:4px;background:var(--input);border:1px solid var(--edge);border-radius:12px;width:fit-content;max-width:100%}
+.lab-tabs button {border-color:transparent;background:none;color:var(--muted);font-weight:600}
+.lab-tabs button[aria-selected=true] {color:var(--accent-text);background:var(--surface);border-color:var(--edge)}
+.lab-panel {min-width:0}
+.lab-feedback:not(:empty){border-left:3px solid var(--accent);padding:6px 10px;margin:14px 0;color:var(--accent-text);background:var(--selected)}
+.lab-copy label,.lab-copy textarea {display:block}.lab-copy textarea {width:100%;max-height:120px;padding:8px;background:var(--input);border:1px solid var(--edge);border-radius:8px}
+.lab-jump {display:none}
+@container (max-width:800px){.lab-catalog{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:600px){
+  .lab-heading-row,.lab-tool-heading{align-items:flex-start;flex-direction:column;gap:12px;margin-bottom:16px}
+  .lab-search{flex:none;width:100%;max-width:none}.lab-jump{display:inline-flex}
+}
+@container (max-width:470px){
+  .lab-catalog{grid-template-columns:minmax(0,1fr)}.lab-card{padding:14px}.lab-card-top{margin-bottom:7px}
+  .lab-tabs{width:100%}.lab-tabs button{flex:1 1 auto;min-width:44px;padding:5px 8px}
+}
+.lab-card-links button {min-width:44px}
+/* A reachable back control lets a long tool actually retain the user's reading position. */
+@media (min-height:540px) {
+  .lab-breadcrumb {position:sticky;top:0;z-index:2;background:var(--background)}
+}
