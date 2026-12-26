@@ -5,10 +5,12 @@ import {
 } from './model'
 import { checkedAsset, checkedChanges, checkedNode, nodeEqual, orderNodes, type CanvasAsset, type CanvasNode, type NodeChange } from './nodes'
 import { checkedEdge, checkedEdgeChanges, edgeEqual, edgeNodeIds, orderEdges, validateGraph, type CanvasEdge, type EdgeChange } from './edges'
+import { checkedGroup, checkedGroupChanges, countMembers, groupEqual, validateMembership, type CanvasGroup, type GroupChange } from './groups'
+import { checkLayerLocks } from './layerProtection'
 export { CanvasConflictError, CanvasUnavailableError }
 
 const name = 'orbit.canvas'
-const nativeVersion = 40 // Dexie v4
+const nativeVersion = 50 // Dexie v5 (Canvas product V4)
 const futureError = () => new CanvasError('画布数据库版本已变化，本页已停止读写。请使用最新页面，不要清除站点数据。')
 const blockedError = () => new CanvasError('画布数据库升级被旧页面阻塞。请关闭同站点的旧页面后重试，不要清除站点数据。')
 let stale = false, blocked = false, reconnectOnRetry = false, generation = 0
@@ -32,7 +34,11 @@ const v3 = { ...v2, edges: 'id,boardId,*nodeIds' }
 db.version(3).stores(v3)
 // Only add sparse indexes and a disposable cache. Never rewrite a legacy board,
 // view, node, edge or Blob. Active records may not have a deletedAt index entry.
-db.version(4).stores({ ...v3, boards: 'id,updatedAt,deletedAt', nodes: 'id,boardId,assetId,parentId', thumbnails: 'boardId' })
+const v4 = { ...v3, boards: 'id,updatedAt,deletedAt', nodes: 'id,boardId,assetId,parentId', thumbnails: 'boardId' }
+db.version(4).stores(v4)
+// Sparse group membership indexes preserve ungrouped legacy rows unchanged.
+db.version(5).stores({ ...v4, nodes: v4.nodes+',groupId', edges: v4.edges+',groupId', groups: 'id,boardId' })
+const groups: Table<CanvasGroup, string> = db.table('groups')
 interface ThumbnailRow { boardId: string; contentRevision: string; blob: Blob }
 const thumbnails: Table<ThumbnailRow, string> = db.table('thumbnails')
 
@@ -233,9 +239,9 @@ export function persistView(boardId: string, view: CanvasView, stamp: Interactio
 }
 
 
-export interface CanvasScene { board: Board; nodes: CanvasNode[]; edges: CanvasEdge[] }
+export interface CanvasScene { board: Board; nodes: CanvasNode[]; edges: CanvasEdge[]; groups: CanvasGroup[] }
 export function loadScene(boardId: string): Promise<CanvasScene> {
-  return transaction('r', [boards, nodes, assets, edges], async () => {
+  return transaction('r', [boards, nodes, assets, edges, groups], async () => {
     const board = activeBoard(await boards.get(boardId))
     return readScene(board)
   })
@@ -243,12 +249,17 @@ export function loadScene(boardId: string): Promise<CanvasScene> {
 // Called inside a transaction on nodes/assets/edges. Never opens another DB.
 async function readScene(board: Board): Promise<CanvasScene> {
     const boardId = board.id
-    const rows = await nodes.where('boardId').equals(boardId).toArray()
-    const known = new Set(await assets.where('boardId').equals(boardId).primaryKeys())
+    const [rows,assetIds,edgeRows,rawGroups]=await Promise.all([
+      nodes.where('boardId').equals(boardId).toArray(),assets.where('boardId').equals(boardId).primaryKeys(),
+      edges.where('boardId').equals(boardId).toArray(),groups.where('boardId').equals(boardId).toArray(),
+    ])
+    const known=new Set(assetIds)
     const ordered=rows.map(row=>checkReference(row,boardId,known)).sort(orderNodes)
-    const graph=(await edges.where('boardId').equals(boardId).toArray()).map(row=>publicEdge(row,boardId)).sort(orderEdges)
+    const graph=edgeRows.map(row=>publicEdge(row,boardId)).sort(orderEdges)
     validateGraph(new Map(ordered.map(n=>[n.id,n])),graph,boardId)
-    return { board, nodes:ordered, edges:graph }
+    const groupRows=rawGroups.map(g=>checkedGroup(g,boardId))
+    validateMembership(ordered,graph,new Map(groupRows.map(g=>[g.id,g])))
+    return { board, nodes:ordered, edges:graph, groups:groupRows }
 }
 function checkReference(node: CanvasNode, boardId: string, known: Set<string>): CanvasNode {
   const checked = checkedNode(node, boardId)
@@ -270,9 +281,10 @@ export function loadAsset(id: string, boardId?: string, ...expectedLifecycle: [s
 export interface SceneMutation {
   changes: NodeChange[]
   edgeChanges?: EdgeChange[]
+  groupChanges?: GroupChange[]
   assets?: CanvasAsset[]
 }
-export interface SceneReceipt { board: Board; changes: NodeChange[]; edgeChanges: EdgeChange[] }
+export interface SceneReceipt { board: Board; changes: NodeChange[]; edgeChanges: EdgeChange[]; groupChanges: GroupChange[] }
 
 /** Apply only validated deltas against a board revision. Board token + individual
  * node tokens guard both concurrent content edits and stale undo receipts.
@@ -282,22 +294,46 @@ export interface SceneReceipt { board: Board; changes: NodeChange[]; edgeChanges
 export function commitScene(boardId: string, expectedRevision: string, mutation: SceneMutation, retain: string[] = []): Promise<SceneReceipt> {
   const changes = mutation.changes.length ? checkedChanges(boardId, mutation.changes) : []
   const edgeChanges = checkedEdgeChanges(boardId, mutation.edgeChanges ?? [])
-  if (!changes.length && !edgeChanges.length) throw new CanvasError('没有可保存的对象或连线变更。')
+  const groupChanges = checkedGroupChanges(boardId, mutation.groupChanges ?? [])
+  if (!changes.length && !edgeChanges.length && !groupChanges.length) throw new CanvasError('没有可保存的对象或连线变更。')
   const inserts = mutation.assets ?? []
-  return transaction('rw', [boards, nodes, assets, edges], async () => {
+  return transaction('rw', [boards, nodes, assets, edges, groups], async () => {
     const previous = expectedBoard(await boards.get(boardId), expectedRevision, false)
 
-    const known = new Set(await assets.where('boardId').equals(boardId).primaryKeys())
-    const current = new Map((await nodes.where('boardId').equals(boardId).toArray()).map(row => [row.id, checkReference(row, boardId, known)]))
-    const graph = new Map((await edges.where('boardId').equals(boardId).toArray()).map(row => [row.id, publicEdge(row, boardId)]))
+    const [assetIds,nodeRows,edgeRows,groupRows]=await Promise.all([
+      assets.where('boardId').equals(boardId).primaryKeys(),nodes.where('boardId').equals(boardId).toArray(),
+      edges.where('boardId').equals(boardId).toArray(),groups.where('boardId').equals(boardId).toArray(),
+    ])
+    const known = new Set(assetIds)
+    const current = new Map(nodeRows.map(row => [row.id, checkReference(row, boardId, known)]))
+    const graph = new Map(edgeRows.map(row => [row.id, publicEdge(row, boardId)]))
     // Fail closed on corrupt prior records even when the proposed deletion
     // could hide the problem. Never repair data implicitly.
+    const priorNodes=new Map(current), priorEdges=new Map(graph)
+    const catalog=new Map(groupRows.map(g=>[g.id,checkedGroup(g,boardId)]))
+    const priorGroups=new Map(catalog)
+    validateMembership(current.values(), graph.values(), catalog)
+    // add() below is insert-only and global to each primary-key space. Check
+    // proposed IDs in one parallel preflight (keys only, never foreign blobs),
+    // not a separate awaited storage round trip per new object.
+    const fresh=<T extends {id:string}>(cs:{before:T|null;after:T|null}[])=>cs.flatMap(c=>!c.before && c.after?[c.after.id]:[])
+    const collisions=await Promise.all(([ [nodes,fresh(changes)],[edges,fresh(edgeChanges)],[groups,fresh(groupChanges)] ] as const)
+      .map(([table,ids])=>ids.length?table.where(':id').anyOf(ids).primaryKeys():[]))
+    if(collisions.some(ids=>ids.length))throw new CanvasConflictError()
+    const appliedGroups:GroupChange[]=[]
+    for(const {before,after} of groupChanges){
+      const id=(before??after)!.id, existing=catalog.get(id)
+      if(before ? !existing || !groupEqual(before,existing) : !!existing)throw new CanvasConflictError()
+      const next=after?{...after,revision:uniqueKey()}:null
+      appliedGroups.push({before,after:next})
+      if(next)catalog.set(id,next);else catalog.delete(id)
+    }
     const priorRoots=validateGraph(current,graph.values(),boardId)
     const applied: NodeChange[] = []
     for (const {before,after} of changes) {
       const id = (before ?? after)!.id
       const existing = current.get(id)
-      if (before ? !existing || !nodeEqual(before,existing) : !!existing || !!(await nodes.get(id))) throw new CanvasConflictError()
+      if (before ? !existing || !nodeEqual(before,existing) : !!existing) throw new CanvasConflictError()
       const next = after ? { ...after, revision: uniqueKey() } : null
       applied.push({ before, after:next })
       if(next)current.set(id,next)
@@ -317,7 +353,7 @@ export function commitScene(boardId: string, expectedRevision: string, mutation:
     const appliedEdges: EdgeChange[] = []
     for(const {before,after} of edgeChanges){
       const id=(before??after)!.id, existing=graph.get(id)
-      if(before ? !existing||!edgeEqual(before,existing) : !!existing||!!(await edges.get(id)))throw new CanvasConflictError()
+      if(before ? !existing||!edgeEqual(before,existing) : !!existing)throw new CanvasConflictError()
       const next=after?{...after,from:{...after.from},to:{...after.to},revision:uniqueKey()}:null
       touched.add(id)
       appliedEdges.push({before,after:next})
@@ -335,19 +371,46 @@ export function commitScene(boardId: string, expectedRevision: string, mutation:
     const nextRoots=validateGraph(current,graph.values(),boardId)
     for(const [id,root] of priorRoots)if(nextRoots.has(id)&&nextRoots.get(id)!==root)
       throw new CanvasError('不能将已有节点改挂到其他导图或隐式断开为新树，未修改原数据。')
+    // Only a previously valid group can dissolve implicitly; creation or an
+    // explicit edit of an invalid singleton is an error, not a silent repair.
+    const memberCounts=countMembers(current.values(), graph.values(), catalog)
+    const dissolve=new Set([...catalog.keys()].filter(id=>(memberCounts.get(id)??0)<2))
+    for(const id of dissolve) {
+      if(!priorGroups.has(id) || groupChanges.some(c=>(c.before??c.after)!.id===id))
+        throw new CanvasError('编组至少需要两个可编排的成员。')
+      appliedGroups.push({before:priorGroups.get(id)!,after:null})
+      catalog.delete(id)
+    }
+    if(dissolve.size) {
+      const release = <T extends CanvasNode|CanvasEdge>(values:Map<string,T>, beforeTable:Map<string,T>, delta:{before:T|null;after:T|null}[])=>{
+        const byId=new Map(delta.map(d=>[(d.before??d.after)!.id,d]))
+        for(const row of values.values()) {
+          if(!row.groupId || !dissolve.has(row.groupId))continue
+          const after={...row,revision:uniqueKey()};delete after.groupId
+          const existing=byId.get(row.id)
+          if(existing)existing.after=after;else delta.push({before:beforeTable.get(row.id)!,after})
+          values.set(row.id,after)
+        }
+      }
+      release(current,priorNodes,applied);release(graph,priorEdges,appliedEdges)
+    }
+    checkLayerLocks(priorNodes,priorEdges,priorGroups,applied,appliedEdges,appliedGroups)
+    const removedGroups=appliedGroups.flatMap(c=>c.before&&!c.after?[c.before.id]:[])
+    await assertOwnedGroupReferences(boardId,removedGroups)
     const keep=new Set(retain)
     for(const node of current.values()){
       const checked = checkReference(node,boardId,known)
       if(checked.kind==='image')keep.add(checked.assetId)
     }
-    for(const {before,after} of applied){
-      if(after){if(before)await nodes.put(after);else await nodes.add(after)}
-      else if(before)await nodes.delete(before.id)
-    }
-    for(const {before,after} of appliedEdges){
-      if(after){if(before)await edges.put(edgeRow(after));else await edges.add(edgeRow(after))}
-      else if(before)await edges.delete(before.id)
-    }
+    // Queue independent row deltas without N awaited round trips per drag.
+    // Insert-only add, update put and explicit delete preserve CAS/fault
+    // semantics; one failed request rejects and rolls back this entire board.
+    await Promise.all(applied.map(({before,after})=>after
+      ? before?nodes.put(after):nodes.add(after) : nodes.delete(before!.id)))
+    await Promise.all(appliedEdges.map(({before,after})=>after
+      ? before?edges.put(edgeRow(after)):edges.add(edgeRow(after)) : edges.delete(before!.id)))
+    await Promise.all(appliedGroups.map(({before,after})=>after
+      ? before?groups.put(after):groups.add(after) : groups.delete(before!.id)))
     const obsolete = [...known].filter(id => !keep.has(id))
     if (obsolete.length) {
       await assertOwnedAssetReferences(boardId, obsolete)
@@ -356,7 +419,7 @@ export function commitScene(boardId: string, expectedRevision: string, mutation:
     const revision = uniqueKey()
     const board = { ...previous, updatedAt: Math.max(Date.now(), previous.updatedAt + 1), revision, contentRevision: revision }
     await boards.put(board)
-    return { board, changes: applied, edgeChanges:appliedEdges }
+    return { board, changes: applied, edgeChanges:appliedEdges, groupChanges:appliedGroups }
   })
 }
 
@@ -396,8 +459,14 @@ async function assertOwnedAssetReferences(boardId: string, owned: string[]) {
   }
 }
 
+async function assertOwnedGroupReferences(boardId:string,ids:string[]) {
+  if(ids.length && (await nodes.where('groupId').anyOf(ids).filter(n=>n.boardId!==boardId).first() ||
+      await edges.where('groupId').anyOf(ids).filter(e=>e.boardId!==boardId).first()))
+    throw new CanvasError('其他画布仍引用这个编组，未修改任何数据。')
+}
+
 export function purgeBoard(id: string, expectedRevision: string): Promise<void> {
-  return transaction('rw', [boards, views, nodes, assets, edges, thumbnails], async () => {
+  return transaction('rw', [boards, views, nodes, assets, edges, thumbnails, groups], async () => {
     const board = expectedBoard(await boards.get(id), expectedRevision, true)
     // Validate references in both directions before removing anything. Never
     // follow a reference into a different board to clean it up.
@@ -417,6 +486,8 @@ export function purgeBoard(id: string, expectedRevision: string): Promise<void> 
       )).first())) {
       throw new CanvasError('其他画布引用了这张画布的节点，已停止删除，未修改任何画布。')
     }
+    await assertOwnedGroupReferences(id,scene.groups.map(g=>g.id))
+    await groups.where('boardId').equals(id).delete()
     await edges.where('boardId').equals(id).delete()
     await nodes.where('boardId').equals(id).delete()
     await assets.where('boardId').equals(id).delete()
@@ -438,9 +509,9 @@ function remapped(map: ReadonlyMap<string,string>, id: string) {
   return result
 }
 export function copyBoard(id: string, expectedRevision: string): Promise<Board> {
-  return transaction('rw', [boards, views, nodes, edges, assets], async () => {
+  return transaction('rw', [boards, views, nodes, edges, assets, groups], async () => {
     const source = expectedBoard(await boards.get(id), expectedRevision, false)
-    const {nodes: originals, edges: relations} = await readScene(source)
+    const {nodes: originals, edges: relations, groups:originalGroups} = await readScene(source)
     const sourceView = await views.get(id)
     if (!validStoredView(sourceView, id)) throw new CanvasError('原画布视角异常，未创建副本。请先重新保存视角。')
     const suffix = ' · 副本'
@@ -449,6 +520,7 @@ export function copyBoard(id: string, expectedRevision: string): Promise<Board> 
       title: normalizedTitle([...source.title].slice(0, 120 - [...suffix].length).join('') + suffix) }
     const nodeIds = independentIds(originals.map(n => n.id))
     const edgeIds = independentIds(relations.map(e => e.id))
+    const groupIds = independentIds(originalGroups.map(g=>g.id))
     const imageIds = new Map<string,string>()
     await boards.add(board)
     // Only copy assets reachable from the saved scene, once per distinct ID;
@@ -463,13 +535,15 @@ export function copyBoard(id: string, expectedRevision: string): Promise<Board> 
     }
     const copied = originals.map(n => {
       const base = { ...n, id: remapped(nodeIds, n.id), boardId: board.id, revision: uniqueKey() }
+      if (base.groupId) base.groupId=remapped(groupIds,base.groupId)
       if (base.kind === 'image') base.assetId = remapped(imageIds, base.assetId)
       if (base.kind === 'mind' && base.parentId !== null) base.parentId = remapped(nodeIds, base.parentId)
       return base
     })
     const endpoint = (e: CanvasEdge['from']) => e.kind === 'node' ? { ...e, nodeId: remapped(nodeIds, e.nodeId) } : { ...e }
-    const connections = relations.map(e => edgeRow({ ...e, id: remapped(edgeIds,e.id), boardId: board.id,
+    const connections = relations.map(e => edgeRow({ ...e, ...(e.groupId?{groupId:remapped(groupIds,e.groupId)}:{}), id: remapped(edgeIds,e.id), boardId: board.id,
       revision: uniqueKey(), from: endpoint(e.from), to: endpoint(e.to) }))
+    await groups.bulkAdd(originalGroups.map(g=>({...g,id:remapped(groupIds,g.id),boardId:board.id,revision:uniqueKey()})))
     await nodes.bulkAdd(copied)
     await edges.bulkAdd(connections)
     await views.add({ boardId: board.id, cx: sourceView.cx, cy: sourceView.cy, scale: sourceView.scale, updatedAt: 0, writer: '' })
@@ -501,7 +575,7 @@ export function readThumbnail(expected: Board): Promise<Blob | undefined> {
   })
 }
 export function loadThumbnailScene(expected: Board): Promise<CanvasScene> {
-  return transaction('r', [boards, nodes, edges, assets], async () => readScene(await previewBoard(expected)))
+  return transaction('r', [boards, nodes, edges, assets, groups], async () => readScene(await previewBoard(expected)))
 }
 export function loadThumbnailAssetPreview(expected: Board, id: string): Promise<Blob> {
   return transaction('r', [boards, assets], async () => {

@@ -1,0 +1,13 @@
+.canvas-selection-glass {position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
+.canvas-marquee,.canvas-multi-outline,.canvas-ranking-guide {position:absolute;box-sizing:border-box}
+.canvas-marquee {border:1px solid #7965db;background:color-mix(in srgb,#7661db 17%,transparent)}
+.canvas-multi-outline {border:1.5px solid var(--accent)}
+.canvas-editor[data-canvas-multiple="true"] .canvas-node[aria-pressed="true"] {outline:1px dashed var(--accent);outline-offset:1px}
+.canvas-ranking-guide {background:var(--accent-text)}
+.canvas-ranking-guide>span {position:absolute;white-space:nowrap;color:var(--accent-text);background:var(--surface);font:11px system-ui;padding:2px 4px;border:1px solid var(--edge);border-radius:4px}
+.canvas-layout-tools {display:flex;align-items:center;gap:2px;padding:3px}
+.canvas-layout-tools button[aria-pressed="true"] {background:var(--selected);color:var(--accent-text);outline:1px solid var(--accent);outline-offset:-1px}
+.canvas-group-crumb {display:flex;align-items:center;gap:5px;padding:2px 6px;font-size:12px}
+.canvas-group-crumb button {color:var(--accent-text)}
+@container(max-width:720px){.canvas-v2[data-editing="true"] .canvas-layout-tools{display:none}}
+@media(pointer:coarse){.canvas-layout-tools button {min-width:44px!important;height:44px!important}}

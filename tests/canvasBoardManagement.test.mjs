@@ -11,7 +11,7 @@ async function setup(t) {
 }
 const names = rows => rows.map(b=>b.id).sort()
 const otherTables = ({boards,...tables}) => tables
-const noData = {boards:[],views:[],nodes:[],edges:[],assets:[],thumbnails:[]}
+const noData = {boards:[],views:[],nodes:[],edges:[],assets:[],thumbnails:[],groups:[]}
 const trash = (p,b)=>op(p,'trashBoard',b.id,b.revision)
 const restore = (p,b)=>op(p,'restoreBoard',b.id,b.revision)
 const purge = (p,b)=>op(p,'purgeBoard',b.id,b.revision)
@@ -154,7 +154,7 @@ test('永久删除中途失败和复制配额不足都完整回滚；跨板共�
   assert.deepEqual(await dbSnapshot(p,'orbit.library'),library);assert.deepEqual(await dbSnapshot(p,'orbit.workspace'),tasks)
 })
 
-test('V3 native30 含绑定边的画布原样升级到 V4；没有 deletedAt 的旧板可搜索/删除/恢复',async t=>{
+test('V3 native30 含绑定边的画布原样升级到 Dexie V5；没有 deletedAt 的旧板可搜索/删除/恢复',async t=>{
   const {p}=await setup(t)
   const legacy=await p.evaluate(async()=>{
     const id='v3-board',b={id,title:'V3 旧稿',createdAt:100,updatedAt:123,revision:'legacy-3'}

@@ -1,3 +1,4 @@
+import type { SelectionInput } from './selectionInteraction'
 import { boxOf, createBox, createTool, hitNode, isResizeHandle, moveBox, resizeBox } from './nodeGeometry'
 import type { CanvasTool, CreateTool, NodeBox, ResizeHandle } from './nodeGeometry'
 import type { CanvasNode } from './nodes'
@@ -11,6 +12,7 @@ export type NodeGesture =
   | { type: 'move' | 'resize'; id: string; node: CanvasNode; box: NodeBox; targetId?:string|null;placement?:'child'|'before'|'after' }
 
 export type ElementInput = {
+  selection?: SelectionInput
   getTool(): CanvasTool
   getSelected(): string | null
   nodes(): readonly CanvasNode[]
@@ -43,7 +45,7 @@ export function elementController(
 ) {
   let active: Active | null = null, preview: NodeGesture | null = null
   const next = (draft: NodeGesture | null) => { preview = draft; indicate(!!active, draft) }
-  function clear() { active = null; next(null) }
+  function clear() { if(active?.kind==='resize')adapter()?.selection?.clear();active = null; next(null) }
   function start(e: PointerEvent, local: Point, view: CanvasView, size: Size, forceHand: boolean) {
     const a = adapter(), world = screenToWorld(local, view, size)
     if (!a || !world || forceHand || a.getTool() === 'hand') return 'pan'
@@ -72,7 +74,7 @@ export function elementController(
     next(null)
     return 'element'
   }
-  function move(local: Point, view: CanvasView, size: Size, shift: boolean) {
+  function move(local: Point, view: CanvasView, size: Size, shift: boolean, alt=false) {
     if (!active) return
     const world = screenToWorld(local, view, size)
     if (!world) return
@@ -91,13 +93,13 @@ export function elementController(
         world.y<target.y+target.height/3?'before':world.y>target.y+target.height*2/3?'after':'child':'child'
       next({
         targetId, placement, type:active.kind, id:active.node.id, node:active.node,
-        box:active.kind === 'move' ? moveBox(active.node,delta) : resizeBox(active.node,active.handle,delta,shift),
+        box:active.kind === 'move' ? moveBox(active.node,delta) : adapter()?.selection?.snapResize?.(active.node,resizeBox(active.node,active.handle,delta,shift),active.handle,alt,shift)??resizeBox(active.node,active.handle,delta,shift),
       })
     }
   }
-  function finish(local: Point, view: CanvasView, size: Size, shift: boolean) {
+  function finish(local: Point, view: CanvasView, size: Size, shift: boolean, alt=false) {
     if (!active) return false
-    move(local,view,size,shift)
+    move(local,view,size,shift,alt)
     const dragged = active.dragged
     const draft = preview ?? (active.kind === 'create' ? {
       type:'create' as const, kind:active.tool, box:createBox(active.tool,active.world,active.world,false),

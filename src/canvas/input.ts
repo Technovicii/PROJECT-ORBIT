@@ -1,4 +1,5 @@
-import { localPoint, panBy, pinchView, usableSize, wheelMotion, zoomAt } from './viewport'
+import { selectionController } from './selectionInteraction'
+import { localPoint, panBy, pinchView, screenToWorld, usableSize, wheelMotion, zoomAt } from './viewport'
 import type { CanvasView, Point, Size } from './viewport'
 import { elementController } from './elementInteraction'
 import type { ElementInput, NodeGesture } from './elementInteraction'
@@ -28,7 +29,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const points = new Map<number, Point>()
   const element = elementController(host.elements, host.gesture)
   const edge = edgeController(host.elements,host.edgeGesture)
-  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' | 'edge' | 'selectedEdge' = 'pan'
+  const selection = selectionController(surface,()=>host.elements()?.selection,host.view,host.change,v=>host.gesture(v,null))
+  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' | 'edge' | 'selectedEdge' | 'selection' = 'pan'
   let lastObjectDrag = -Infinity
   const indicate = () => host.indicate(points.size > 0 && mode === 'pan', space)
   const getRect = () => {
@@ -40,6 +42,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const fromControl = (e: Event) => e.target instanceof Element && !!e.target.closest(controls)
   const fromHandle = (e: Event) => e.target instanceof Element && !!e.target.closest('[data-canvas-resize]')
   function cancelElement() {
+    if(selection.active()){lastObjectDrag=performance.now();selection.cancel()}
     if (element.active()) { lastObjectDrag = performance.now(); element.cancel() }
     if (edge.active()) { lastObjectDrag=performance.now(); edge.cancel() }
   }
@@ -70,7 +73,9 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     try { surface.setPointerCapture(e.pointerId) } catch { return }
     if (!points.size) {
       const forceHand=e.button===1 || space
-      const edgeIntent=edge.start(e,pos,host.view(),rect,forceHand)
+      const a=host.elements()
+      const isSelection=a?.getTool()==='select'&&a.canStart?.()!==false&&!edge.active()&&selection.start(e,pos,host.view(),rect,forceHand)
+      const edgeIntent=isSelection?'selection':edge.start(e,pos,host.view(),rect,forceHand)
       const intent=edgeIntent==='none'?element.start(e,pos,host.view(),rect,forceHand):edgeIntent
       if (intent === 'ignore') { surface.releasePointerCapture(e.pointerId); return }
       mode = intent
@@ -94,6 +99,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     }
     if (modal() || activeType !== 'touch' && !(e.buttons & mouseMask) && e.type === 'pointermove') { reset(); return }
     const next = client(e)
+    if(mode==='selection'){points.set(e.pointerId,next);if(e.type==='pointerup'){if(selection.finish(e))lastObjectDrag=performance.now()}else selection.move(e);return}
     if (mode==='selectedEdge')return
     if (mode==='edge'){
       const rect=getRect(),pos=localPoint(next,rect)
@@ -108,8 +114,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       if (!pos || !usableSize(rect)) { reset(); return }
       points.set(e.pointerId,next)
       if (e.type === 'pointerup') {
-        if (element.finish(pos,host.view(),rect,e.shiftKey)) lastObjectDrag = performance.now()
-      } else element.move(pos,host.view(),rect,e.shiftKey)
+        if (element.finish(pos,host.view(),rect,e.shiftKey,e.altKey)) lastObjectDrag = performance.now()
+      } else element.move(pos,host.view(),rect,e.shiftKey,e.altKey)
       return
     }
     if (next.x === prior.x && next.y === prior.y) return
@@ -139,6 +145,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   surface.addEventListener('dblclick', e => {
     if (e.defaultPrevented || fromControl(e) || modal() || performance.now()-lastObjectDrag<400) return
     const rect=getRect(), pos=localPoint(client(e),rect)
+    const a=host.elements(),w=pos&&screenToWorld(pos,host.view(),rect)
+    if (w&&a?.getTool()==='select'&&a.canStart?.()!==false&&a.selection?.doubleClick(w,e)){e.preventDefault();return}
     if (pos && (edge.doubleClick(e,pos,host.view(),rect)||element.doubleClick(pos,host.view(),rect))) e.preventDefault()
   }, opts)
   surface.addEventListener('contextmenu', e => {
@@ -150,7 +158,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (e.defaultPrevented || fromControl(e) || modal() || e.metaKey || e.altKey) return
     const rect = getRect(), anchor = localPoint(client(e), rect), action = wheelMotion(e, rect)
     if (!anchor || !action) return
-    if (element.active()||edge.active()) reset()
+    if (element.active()||edge.active()||selection.active()) reset()
     e.preventDefault()
     host.change('pan' in action ? panBy(host.view(), action.pan) : zoomAt(host.view(), rect, anchor, action.factor))
     window.clearTimeout(wheelEnd)
@@ -168,14 +176,14 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       e.preventDefault(); e.stopPropagation(); return
     }
     if (plain && (e.code === 'Space' || e.key === ' ')) {
-      if (element.active()||edge.active()) reset()
+      if (element.active()||edge.active()||selection.active()) reset()
       space = true; indicate(); e.preventDefault(); return
     }
     // The UI owns content commands and history. Don't invoke them during an uncommitted gesture.
-    if (element.active()||edge.active()) {
+    if (element.active()||edge.active()||selection.active()) {
       // Camera/command shortcuts must not perturb the transform used by a live object gesture.
       if (plain && (e.key.startsWith('Arrow') || ['+','=','-','0','Home','Delete','Backspace'].includes(e.key)) ||
-        (e.ctrlKey || e.metaKey) && ['d','z','y'].includes(e.key.toLowerCase())) e.preventDefault()
+        (e.ctrlKey || e.metaKey) && ['a','d','g','z','y'].includes(e.key.toLowerCase())) e.preventDefault()
       return
     }
     if (!space && a?.keyboard(e)) { e.preventDefault(); e.stopPropagation(); return }

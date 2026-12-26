@@ -11,7 +11,7 @@ test('画布工作台：同名分板、视角不扰乱排序、任务往返、�
   assert.ok(b&&a.id!==b.id);await back(p);assert.equal(await p.locator('article[data-board-id]').count(),2)
   const ids=()=>p.locator('article[data-board-id]').evaluateAll(cards=>cards.map(x=>x.dataset.boardId))
   assert.deepEqual(await ids(),[b.id,a.id]);await open(p,a.id)
-  await drag(p,-100,60);await button(p,'放大').click();const original=await pose(p);assert.ok(original.scale>1)
+  await button(p,'平移工具').click();await drag(p,-100,60);await button(p,'放大').click();const original=await pose(p);assert.ok(original.scale>1)
   await nav(p,'Tasks').click();await p.locator('.task-heading').waitFor();await nav(p,'Canvas').click()
   await surface(p).waitFor();samePose(await pose(p),original)
   await p.reload();await surface(p).waitFor({timeout:45000});samePose(await pose(p),original);await back(p)
@@ -36,7 +36,7 @@ test('双页改名冲突保留输入，旧页面离开不覆盖近期交互',asy
   assert.equal((await readRows(b)).boards[0].title,'设计课研究')
   await button(b,'另存为新画布').click();await nameField(b).waitFor({state:'hidden'})
   assert.deepEqual((await readRows(b)).boards.map(x=>x.title).sort(),['材料课研究','设计课研究'].sort())
-  await drag(b,80,-60);const latest=await pose(b);await back(b)
+  await drag(b,80,-60,'middle');const latest=await pose(b);await back(b)
   await a.close();await open(b,id);samePose(await pose(b),latest)
 })
 test('视口：指针锚点与 CSS 世界标记对齐、反向滚轮缩放不漂移；缩放边界和侧栏改变',async t=>{
@@ -125,7 +125,7 @@ test('模拟触控：单指→双指移动并捏合→单指无跳变；取消�
 
 test('存储故障保留实际视角、阻止意外退出；点击重试只保存当前草稿',async t=>{
   const {page:p}=await profile(t,1440,false);await start(p);await create(p,'本地存储试验')
-  await enableViewFault(p,true);await drag(p,128,-49);const draft=await pose(p)
+  await enableViewFault(p,true);await drag(p,128,-49,'middle');const draft=await pose(p)
   await button(p,'重试保存').waitFor();await shot(p,'33-view-retry')
   const before=(await readRows(p)).views[0];assert.ok(!before||before.cx!==draft.cx)
   p.on('dialog',d=>d.dismiss());await nav(p,'Tasks').click();await surface(p).waitFor();samePose(await pose(p),draft)
@@ -139,9 +139,9 @@ test('完全重启隔离的 Chromium 持久档案后，每个画布恢复原位�
   t.after(async()=>{for(const c of contexts)await c.close();await rm(dir,{recursive:true,force:true})})
   const first=await profile(t,1100,false,dir),p=first.page;contexts.push(first.context);await start(p);await create(p,'重启样本 A')
   const id=(await readRows(p)).boards[0].id
-  await drag(p,-83,35);const a=await pose(p);await named(p).waitFor();await back(p)
+  await drag(p,-83,35,'middle');const a=await pose(p);await named(p).waitFor();await back(p)
   await create(p,'重启样本 B');const id2=(await readRows(p)).boards.find(b=>b.id!==id).id
-  await drag(p,20,70);const b=await pose(p);await named(p).waitFor();await back(p)
+  await drag(p,20,70,'middle');const b=await pose(p);await named(p).waitFor();await back(p)
   await first.context.close()
   const second=await profile(t,1100,false,dir),q=second.page;contexts.push(second.context);await start(q);await open(q,id);samePose(await pose(q),a);await back(q)
   await open(q,id2);samePose(await pose(q),b);await back(q)

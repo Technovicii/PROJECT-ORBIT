@@ -1,20 +1,22 @@
 import type { CanvasNode } from './nodes.ts'
 import { orderNodes } from './nodes.ts'
-import type { CanvasEdge } from './edges.ts'
+import { orderEdges, type CanvasEdge } from './edges.ts'
+import type { CanvasGroup } from './groups.ts'
+import { sceneVisibility } from './selectionGeometry.ts'
 import { edgeGeometry } from './edgeGeometry.ts'
-import { hiddenMindIds, mindTreeLines } from './mindmap.ts'
+import { mindTreeLines } from './mindmap.ts'
 
 export const thumbnailWidth = 320, thumbnailHeight = 180
 const padding = 12
-export function thumbnailPlan(nodes: readonly CanvasNode[], edges: readonly CanvasEdge[]) {
-  const hidden = hiddenMindIds(nodes)
-  const visible = nodes.filter(n => !hidden.has(n.id)).sort(orderNodes)
+export function thumbnailPlan(nodes: readonly CanvasNode[], edges: readonly CanvasEdge[], groups: readonly CanvasGroup[] = []) {
+  const index = sceneVisibility(nodes, edges, groups)
+  const visible = nodes.filter(n => index.visibleNodeIds.has(n.id)).sort(orderNodes)
   const map = new Map(visible.map(n => [n.id, n]))
-  const ordinary = edges.flatMap(edge => {
+  const ordinary = [...edges].sort(orderEdges).filter(edge => index.visibleEdgeIds.has(edge.id)).flatMap(edge => {
     const geometry = edgeGeometry(edge, map)
     return geometry ? [{ edge, geometry }] : []
   })
-  const trees = mindTreeLines(nodes)
+  const trees = mindTreeLines(nodes).filter(line => index.visibleNodeIds.has(line.id.slice(5)))
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
   function include(l: number, t: number, r: number, b: number) {
     left = Math.min(left, l); top = Math.min(top, t)

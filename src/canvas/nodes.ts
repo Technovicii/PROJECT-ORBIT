@@ -1,3 +1,4 @@
+import { validMember, type LayerMember } from './groups.ts'
 import { CanvasError, uniqueKey } from './model.ts'
 
 export type NodeKind = 'text' | 'note' | 'shape' | 'image' | 'mind'
@@ -11,7 +12,7 @@ import { maxCanvasImageBytes as maxAssetBytes, maxCanvasImagePixels as maxImageP
 export { maxAssetBytes, maxImagePixels }
 export type { CanvasImageMime }
 export type NodeBox = { x: number; y: number; width: number; height: number }
-interface NodeBase extends NodeBox {
+interface NodeBase extends NodeBox, LayerMember {
   id: string
   boardId: string
   z: number
@@ -62,7 +63,7 @@ const font = (v: unknown) => range(v, 8, 160)
 
 export function checkedNode(node: CanvasNode, boardId: string): CanvasNode {
   const fail = () => { throw new CanvasError('对象记录异常或超出允许范围，未改动原数据。请重新加载或调整输入后重试。') }
-  if (!node || node.boardId !== boardId || !idString(node.id) || !idString(node.revision) ||
+  if (!node || !validMember(node) || node.boardId !== boardId || !idString(node.id) || !idString(node.revision) ||
     !range(node.x, -maxNodeCoordinate, maxNodeCoordinate) || !range(node.y, -maxNodeCoordinate, maxNodeCoordinate) ||
     !range(node.width, node.kind === 'image' ? Number.MIN_VALUE : minNodeSize, maxNodeSize) || !range(node.height, node.kind === 'image' ? Number.MIN_VALUE : minNodeSize, maxNodeSize) ||
     !Number.isSafeInteger(node.z)) return fail()
