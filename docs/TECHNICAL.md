@@ -229,3 +229,10 @@ Canvas 通过现有应用壳按需加载；世界层共用一个局部 CSS 仿�
 ## Canvas：可编辑工程文件名（Issue #51）
 
 默认后缀 `.cvs` 和兼容后缀 `.orbitcanvas` 只影响文件名规范化与文件选择器。实际导入沿用可编辑工程的 V1/V2 内容校验；既有 ZIP 成员、容量上限、Canvas v7/native70、作品导出和 Library 备份协议不变。见[文件名与旧工程](CANVAS_EDITABLE_FORMAT.md#文件名与旧工程)。
+
+## Bookmarks V1：本地收藏与迁移（Issue #54）
+
+- 独立 `orbit.bookmarks`（Dexie v1/native10），bookmarks、folders、tags、imageBlobs、settings 五表；规范 URL 唯一索引、标签 multiEntry、内容 revision 及事务代际用于并发防损；跨页 liveQuery 同步。元数据快照独立于图像 Blob，分页减轻渲染和图像解码压力。
+- 所有链接使用 HTTP/HTTPS URL 解析，明确主机，拒绝内嵌凭据及危险协议；保留路径、参数及片段差异。目录防环、软删除/恢复及专属图像清理使用事务。书签仅记录本应用明确打开动作的可选访问时间，不读取浏览器历史。
+- 安全离线解析 Netscape HTML/版本化 JSON，预览、容量与重复检查、代际复核及原子写入；不挂载原 HTML，不加载 ICON 或远程资源。导出默认排除回收、访问和检查信息。
+- 用户主动检查及获准取图才允许站点网络访问，限制并发、超时、无凭据与来源页、手动重定向，不尝试绕过 CORS。浏览器不能可靠判断公网 DNS 最终地址，网络状态只作提示。Canvas、Library、Tasks 及其协议保持不变。详见 [验收](BOOKMARKS_V1_VALIDATION.md)。

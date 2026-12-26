@@ -8,9 +8,12 @@ export function Sidebar({ page, onNavigate, onClose }: Props) {
   function navLink(item: Page) {
     return (
       <button key={item.id} className="nav-link"
+        aria-label={item.id === 'bookmarks' ? pageLabel(item) : undefined}
         aria-current={item.id === page.id ? 'page' : undefined}
         onClick={() => onNavigate(item)}>
-        <item.icon />{pageLabel(item)}
+        <item.icon />{item.id === 'bookmarks'
+          ? <span className="bookmarks-nav-label">{item.name} <span>{item.title}</span></span>
+          : pageLabel(item)}
       </button>
     )
   }

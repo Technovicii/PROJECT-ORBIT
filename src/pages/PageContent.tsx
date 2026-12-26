@@ -5,6 +5,8 @@ import { TasksPage } from '../tasks/TasksPage'
 import { LibraryPage } from '../library/LibraryPage'
 import { canvas, library, pageLabel, workspace, tasks, tools, type Module, type Navigate, type Page, type RegisterLeaveGuard } from '../navigation'
 
+import { BookmarksRoute } from '../bookmarks/ui/BookmarksRoute'
+
 const CanvasPage = lazy(() => import('../canvas/CanvasPage'))
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
@@ -137,6 +139,7 @@ export function PageContent({ page, onNavigate, registerLeaveGuard, revealReques
   page: Page; onNavigate: Navigate; registerLeaveGuard: RegisterLeaveGuard; revealRequest?: TaskRevealRequest | null
 }) {
   usePageTitle(page)
+  if (page.id === 'bookmarks') return <BookmarksRoute registerLeaveGuard={registerLeaveGuard} />
   if (page.id === tasks.id) return <TasksPage registerLeaveGuard={registerLeaveGuard} revealRequest={revealRequest} />
   if (page.id === library.id) return <Library />
   if (page.id === canvas.id) return <Suspense fallback={<p className="canvas-route-loading" role="status">正在加载无限画布…</p>}><CanvasPage registerLeaveGuard={registerLeaveGuard} /></Suspense>

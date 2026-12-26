@@ -250,7 +250,9 @@ dialog::backdrop { background: rgb(7 12 22 / 45%); }
 [data-module="knowledge"] { --tint: var(--blue); }
 [data-module="canvas"] { --tint: var(--accent); }
 [data-module="intelligence"] { --tint: var(--violet); }
-[data-module="assets"] { --tint: var(--amber); }
+[data-module="bookmarks"] { --tint: var(--amber); }
+.bookmarks-nav-label { text-align: left; line-height: 1.25; }
+.bookmarks-nav-label > span { display: inline-block; }
 [data-module="laboratory"] { --tint: var(--rose); }
 [data-module="settings"] { --tint: var(--slate); }
 
