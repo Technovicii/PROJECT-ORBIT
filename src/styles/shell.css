@@ -63,6 +63,7 @@ main { overflow-y: auto; padding: var(--gutter); }
   color: var(--muted);
 }
 
+.nav-link:has(.lucide-flask-conical) { text-align: start; word-break: keep-all; line-height: 1.25; }
 .nav-link[aria-current] svg { stroke-width: 2.2; }
 .nav-link:hover, .icon-button:enabled:hover, .theme-panel button:hover {
   background: var(--hover);

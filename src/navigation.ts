@@ -31,7 +31,7 @@ export const workspace = [
 export const tools = [
   { id: 'intelligence', name: 'Intelligence', icon: Sparkles, title: 'AI 智能中心', description: '借助 AI 提炼重点与行动项' },
   { id: 'bookmarks', name: 'Bookmarks', icon: Bookmark, title: '网络收藏中心', description: '整理网站、搜索收藏，快捷访问常用链接' },
-  { id: 'laboratory', name: 'Laboratory', icon: FlaskConical, title: '工具实验室', description: '探索新工具与实验性插件' },
+  { id: 'laboratory', name: 'Laboratory', icon: FlaskConical, title: '工具实验室', description: '扫码、计算与处理本地文本' },
 ] as const
 
 export const settings = {
@@ -44,7 +44,7 @@ export type Page = typeof dashboard | Module
 export type Navigate = (page: Page) => void
 
 export function pageLabel(page: Page) {
-  return page.id === library.id || page.id === tasks.id || page.id === canvas.id || page.id === 'bookmarks' ? `${page.name} ${page.title}` : page.name
+  return page.id === library.id || page.id === tasks.id || page.id === canvas.id || page.id === 'bookmarks' || page.id === 'laboratory' ? `${page.name} ${page.title}` : page.name
 }
 
 export type RegisterLeaveGuard = (guard: (() => boolean) | null) => void
