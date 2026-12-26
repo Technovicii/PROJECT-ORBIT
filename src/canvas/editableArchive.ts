@@ -6,12 +6,12 @@ import { CanvasError,type Board } from './model'
 import { loadArchiveSnapshot,publishArchiveSnapshot,verifyArchiveSnapshot,type ArchiveSnapshot } from './storage'
 import { remapScene } from './sceneRemap'
 import { prepareCanvasImage } from './imageAssets'
-import { archiveFormat,boundedJSON,checkManifest,checkScene,effectiveLimits,encodeScene,imagePath,requireArchive,sceneBoard,
+import { archiveFormat,boundedJSON,checkManifest,checkScene,effectiveLimits,encodeScene,sceneVersion,imagePath,requireArchive,sceneBoard,
   type AssetDescriptor,type ArchiveOptions,type FileManifest } from './editableProtocol'
 export type {ArchiveOptions} from './editableProtocol'
 export {ARCHIVE_LIMITS} from './editableProtocol'
 export interface PreparedEditableArchive {
-  readonly info:Readonly<{title:string;formatVersion:1;nodes:number;edges:number;groups:number;assets:number;bytes:number}>
+  readonly info:Readonly<{title:string;formatVersion:1|2;nodes:number;edges:number;groups:number;assets:number;bytes:number}>
 }
 // Only possession of this read-only handle can publish the exact data inspected.
 // Dropping it releases the entire transient snapshot without any database cleanup.
@@ -54,7 +54,7 @@ export function saveEditableArchive(board:Board,options:ArchiveOptions={}):Promi
     const mapped=remapScene(src,sceneBoard,true),wire=encodeScene(mapped,src.view),scene=json(wire)
     requireArchive(scene.size<=l.sceneBytes&&scene.size+bytes<=l.totalBytes,'工程场景或解包总大小超过限额。')
     const descriptors:AssetDescriptor[]=[]
-    const manifest:FileManifest={format:archiveFormat,formatVersion:1,title:src.title,counts:{nodes:src.nodes.length,edges:src.edges.length,groups:src.groups.length,assets:src.assets.length},
+    const manifest:FileManifest={format:archiveFormat,formatVersion:sceneVersion(mapped),title:src.title,counts:{nodes:src.nodes.length,edges:src.edges.length,groups:src.groups.length,assets:src.assets.length},
       scene:{path:'scene.json',bytes:scene.size,sha256:await digest(scene,signal)},assets:descriptors}
     options.onProgress?.('校验原图',0,src.assets.length)
     for(const a of src.assets){

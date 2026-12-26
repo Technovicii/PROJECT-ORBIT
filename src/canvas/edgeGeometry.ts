@@ -1,5 +1,6 @@
 import { maxNodeCoordinate, type CanvasNode } from './nodes.ts'
 import type { CanvasEdge, Endpoint } from './edges.ts'
+import {nodeMatrix} from './nodeTransform.ts'
 import { bounds, nodeHit, nodePorts } from './nodeGeometry.ts'
 import type { WorldBounds } from './nodeGeometry.ts'
 import type { Point } from './viewport.ts'
@@ -10,6 +11,12 @@ export type ResolvedEndpoint={point:Point;side?:Side;node?:CanvasNode}
 export type EdgeGeometry=AnchorMemory & { d:string;from:Point;to:Point;label:Point;bounds:WorldBounds;points:Point[];startTangent:Point;endTangent:Point }
 export const sides:readonly Side[]=['top','right','bottom','left']
 const direction:Record<Side,Point>={top:{x:0,y:-1},right:{x:1,y:0},bottom:{x:0,y:1},left:{x:-1,y:0}}
+const outward=(side:Side,n?:CanvasNode)=>{
+  const v=direction[side]
+  if(!n)return v
+  const [a,b,c,d]=nodeMatrix(n)
+  return {x:a*v.x+c*v.y,y:b*v.x+d*v.y}
+}
 const sub=(a:Point,b:Point):Point=>({x:a.x-b.x,y:a.y-b.y})
 const dist=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y)
 const add=(a:Point,b:Point,t=1):Point=>({x:a.x+b.x*t,y:a.y+b.y*t})
@@ -34,7 +41,7 @@ export function resolveEndpoint(ep:Endpoint,other:Point,map:ReadonlyMap<string,C
   if(ep.anchor!=='auto')side=ep.anchor
   else{
     const v=sub(other,center(node))
-    const score=(s:Side)=>v.x*direction[s].x+v.y*direction[s].y
+    const score=(s:Side)=>{const d=outward(s,node);return v.x*d.x+v.y*d.y}
     side=sides.reduce((best,s)=>score(s)>score(best)?s:best,'right')
     // Auto sides don't flicker near a diagonal; explicit sides never change.
     if(previous&&score(side)-score(previous)<=18/Math.max(.1,scale))side=previous
@@ -58,7 +65,7 @@ function interiorCross(a:Point,b:Point,r:WorldBounds){
 }
 function elbows(a:ResolvedEndpoint,b:ResolvedEndpoint):Point[]{
   const p=a.point,q=b.point,lead=24
-  const start=a.side?add(p,direction[a.side],lead):p,end=b.side?add(q,direction[b.side],lead):q
+  const start=a.side?add(p,outward(a.side,a.node),lead):p,end=b.side?add(q,outward(b.side,b.node),lead):q
   const rects=[a.node,b.node].filter((n):n is CanvasNode=>!!n).map(bounds)
   const xs=[(start.x+end.x)/2,start.x,end.x,...rects.flatMap(r=>[r.left-lead,r.right+lead])]
   const ys=[(start.y+end.y)/2,start.y,end.y,...rects.flatMap(r=>[r.top-lead,r.bottom+lead])]
@@ -89,7 +96,7 @@ export function edgeGeometry(edge:Pick<CanvasEdge,'from'|'to'|'path'>,nodes:read
     startTangent=norm(sub(ps[1]??p,p));endTangent=norm(sub(q,ps[ps.length-2]??q))
   }else if(edge.path==='curve'){
     const t=Math.max(24,Math.min(480,dist(p,q)*.42))
-    const ua=a.side?direction[a.side]:norm(sub(q,p)),ub=b.side?direction[b.side]:norm(sub(p,q))
+    const ua=a.side?outward(a.side,a.node):norm(sub(q,p)),ub=b.side?outward(b.side,b.node):norm(sub(p,q))
     const c=add(p,ua,t),r=add(q,ub,t)
     d='M '+fmt(p)+' C '+fmt(c)+' '+fmt(r)+' '+fmt(q)
     // Subdivide to an error budget in screen pixels, including large curvature.

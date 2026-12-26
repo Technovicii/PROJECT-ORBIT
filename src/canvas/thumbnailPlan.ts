@@ -1,4 +1,5 @@
 import type { CanvasNode } from './nodes.ts'
+import { bounds } from './nodeGeometry.ts'
 import { orderNodes } from './nodes.ts'
 import { orderEdges, type CanvasEdge } from './edges.ts'
 import type { CanvasGroup } from './groups.ts'
@@ -22,7 +23,7 @@ export function thumbnailPlan(nodes: readonly CanvasNode[], edges: readonly Canv
     left = Math.min(left, l); top = Math.min(top, t)
     right = Math.max(right, r); bottom = Math.max(bottom, b)
   }
-  for (const n of visible) include(n.x, n.y, n.x + n.width, n.y + n.height)
+  for (const n of visible) {const b=bounds(n);include(b.left,b.top,b.right,b.bottom)}
   for (const { geometry: g } of ordinary) include(g.bounds.left, g.bounds.top, g.bounds.right, g.bounds.bottom)
   for (const t of trees) include(Math.min(t.from.x,t.to.x),Math.min(t.from.y,t.to.y),Math.max(t.from.x,t.to.x),Math.max(t.from.y,t.to.y))
   if (!Number.isFinite(left)) return { visible, ordinary, trees, empty: true, scale: 1, tx: 0, ty: 0 }

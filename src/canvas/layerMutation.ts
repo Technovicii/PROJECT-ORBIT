@@ -13,6 +13,7 @@ export function layerName(item:CanvasNode|CanvasEdge|CanvasGroup):string {
   if ('name' in item) return item.name
   if (item.displayName) return item.displayName
   if ('kind' in item && item.kind==='stroke')return ({pen:'钢笔',pencil:'铅笔',highlighter:'荧光笔'}[item.brush.kind])+'笔迹'
+  if ('kind' in item && item.kind==='geometry')return ({segment:'线段',line:'直线',ray:'射线',circle:'正圆',ellipse:'椭圆',arc:'圆弧',polyline:'折线',bezier:'贝塞尔曲线'}[item.geometryKind])
   if ('from' in item) return item.label.trim().slice(0,60)||'连线'
   const name = item.kind==='text'?'文字':item.kind==='note'?'便签':item.kind==='shape'?'形状':item.kind==='image'?'图片':'思维导图'
   return ('text' in item && item.text.trim().slice(0,60)) || (item.kind==='image'&&item.alt.trim().slice(0,60)) || name

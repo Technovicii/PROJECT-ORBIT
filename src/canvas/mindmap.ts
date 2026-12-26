@@ -1,3 +1,4 @@
+import { worldBox } from './nodeTransform.ts'
 import { CanvasError } from './model.ts'
 import { createNode, maxNodeCoordinate, maxNodeSize, type CanvasNode, type MindNode, type NodeChange } from './nodes.ts'
 import type { CanvasView } from './model.ts'
@@ -247,7 +248,7 @@ export function fitCanvasNodes(nodes:readonly CanvasNode[],size:Size,padding=68,
   const hidden=hiddenMindIds(nodes)
   let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity
   const add=(x:number,y:number)=>{left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y)}
-  for(const n of nodes)if(!hidden.has(n.id)){add(n.x,n.y);add(n.x+n.width,n.y+n.height)}
+  for(const n of nodes)if(!hidden.has(n.id)){const b=worldBox(n);add(b.left,b.top);add(b.right,b.bottom)}
   for(const p of extra)if(Number.isFinite(p.x)&&Number.isFinite(p.y))add(p.x,p.y)
   if(!Number.isFinite(left))return {cx:0,cy:0,scale:1}
   const ratio=Math.min(Math.max(1,size.width-2*padding)/Math.max(1,right-left),Math.max(1,size.height-2*padding)/Math.max(1,bottom-top))

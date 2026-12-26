@@ -138,7 +138,7 @@ test('受控坏包/未来版本/越界名称/缺图/CRC/SHA/超低限额/中止�
   const entries=await readZip(bytes),base=JSON.parse(entries[0][1]),scene=entries.find(e=>e[0]==='scene.json')[1]
   const altered=async change=>{const m=structuredClone(base);change(m);return zipFixture(entries.map(([n,b])=>[n,n==='manifest.json'?JSON.stringify(m):b]))}
   const crc=Buffer.from(bytes),where=crc.indexOf(scene);assert.ok(where>=0);crc[where+4]^=1
-  const archiveCases=[['truncated',bytes.subarray(0,bytes.length-9)],['future',await altered(m=>{m.formatVersion=2})],
+  const archiveCases=[['truncated',bytes.subarray(0,bytes.length-9)],['future',await altered(m=>{m.formatVersion=3})],
     ['unexpected path',await zipFixture([...entries,['../ignored-note.txt','ignored']])],
     ['missing image',await zipFixture(entries.filter(([k])=>!k.startsWith('assets/')))],
     ['CRC',crc],['SHA',await altered(m=>{m.assets[0].sha256='0'.repeat(64)})],

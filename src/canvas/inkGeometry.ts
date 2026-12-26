@@ -1,10 +1,11 @@
 import type { InkBrush, InkPoint, NodeBox, StrokeNode } from './nodes.ts'
 import type { Point } from './viewport.ts'
 import type { WorldBounds } from './nodeGeometry.ts'
+import {worldToLocal,worldBox, type Orientation} from './nodeTransform.ts'
 import { contactInterval } from './inkContact.ts'
 
 export type InkGeometry = NodeBox & { paths:InkPoint[][] }
-export type InkShape = InkGeometry & { brush:InkBrush }
+export type InkShape = InkGeometry & Orientation & { brush:InkBrush }
 export type InkPaths = {outline:string;texture:string}
 const clamp=(n:number,l:number,h:number)=>Math.max(l,Math.min(h,n))
 export const inkRadius = (brush:InkBrush,p:number) => brush.width*.5*
@@ -138,19 +139,22 @@ export function inkPaths(s:Pick<StrokeNode,'paths'|'brush'>):InkPaths{
 }
 
 export function inkHit(s:InkShape,p:Point,tolerance=0){
-  if(s.brush.opacity<=0||p.x<s.x-tolerance||p.y<s.y-tolerance||p.x>s.x+s.width+tolerance||p.y>s.y+s.height+tolerance)return false
-  const q={x:p.x-s.x,y:p.y-s.y}
+  const q=worldToLocal(s,p)
+  if(s.brush.opacity<=0||q.x < -tolerance||q.y < -tolerance||q.x>s.width+tolerance||q.y>s.height+tolerance)return false
   return s.paths.some(path=>path.some((a,i)=>{
     const b=path[Math.min(i+1,path.length-1)]
     return contactInterval(a,b,inkRadius(s.brush,a.p)+tolerance,inkRadius(s.brush,b.p)+tolerance,q,q)!==null
   }))
 }
 export function inkIntersectsBox(s:InkShape,box:WorldBounds){
-  if(s.brush.opacity<=0||s.x>box.right||s.y>box.bottom||s.x+s.width<box.left||s.y+s.height<box.top)return false
-  const x=box.left-s.x,y=box.top-s.y,r=box.right-s.x,b=box.bottom-s.y
-  const corners=[{x,y},{x:r,y},{x:r,y:b},{x,y:b}]
+  const bounds=worldBox(s)
+  if(s.brush.opacity<=0||bounds.left>box.right||bounds.top>box.bottom||bounds.right<box.left||bounds.bottom<box.top)return false
+  const x=box.left,y=box.top,r=box.right,b=box.bottom
+  const corners=[{x,y},{x:r,y},{x:r,y:b},{x,y:b}].map(p=>worldToLocal(s,p))
+  const [origin,u,,v]=corners,ux=u.x-origin.x,uy=u.y-origin.y,vx=v.x-origin.x,vy=v.y-origin.y,ulen=ux*ux+uy*uy,vlen=vx*vx+vy*vy
   return s.paths.some(path=>path.some((a,i)=>{
-    if(a.x>=x&&a.x<=r&&a.y>=y&&a.y<=b)return true
+    const ax=a.x-origin.x,ay=a.y-origin.y,du=ax*ux+ay*uy,dv=ax*vx+ay*vy
+    if(ulen>0&&vlen>0&&du>=0&&du<=ulen&&dv>=0&&dv<=vlen)return true
     const c=path[Math.min(i+1,path.length-1)],ra=inkRadius(s.brush,a.p),rc=inkRadius(s.brush,c.p)
     return corners.some((q,j)=>contactInterval(a,c,ra,rc,q,corners[(j+1)%4])!==null)
   }))

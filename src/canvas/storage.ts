@@ -11,7 +11,7 @@ import { checkLayerLocks } from './layerProtection'
 export { CanvasConflictError, CanvasUnavailableError }
 
 const name = 'orbit.canvas'
-const nativeVersion = 60 // Dexie v6: old clients must not write boards with editable strokes.
+const nativeVersion = 70 // V6.1 geometry/style fence: pre-v7 editors must never rewrite extended rows.
 const futureError = () => new CanvasError('画布数据库版本已变化，本页已停止读写。请使用最新页面，不要清除站点数据。')
 const blockedError = () => new CanvasError('画布数据库升级被旧页面阻塞。请关闭同站点的旧页面后重试，不要清除站点数据。')
 let stale = false, blocked = false, reconnectOnRetry = false, generation = 0
@@ -42,6 +42,7 @@ const v5 = { ...v4, nodes: v4.nodes+',groupId', edges: v4.edges+',groupId', grou
 db.version(5).stores(v5)
 // A format fence only: the seven tables, indexes, and legacy rows remain intact.
 db.version(6).stores(v5)
+db.version(7).stores(v5)
 const groups: Table<CanvasGroup, string> = db.table('groups')
 interface ThumbnailRow { boardId: string; contentRevision: string; blob: Blob }
 const thumbnails: Table<ThumbnailRow, string> = db.table('thumbnails')
@@ -527,8 +528,9 @@ export function loadArchiveSnapshot(expected:Board,budget:{objects:number;assets
       signal?.throwIfAborted()
       checkedNode(n,id)
       if(n.kind==='stroke')for(const part of n.paths)points+=part.length
+      if(n.kind==='geometry')points+=n.points.length
       text+=('text' in n?n.text.length:n.kind==='image'?n.alt.length:0)+(n.displayName?.length??0)
-      if(points>budget.points||text>budget.sceneBytes)throw new CanvasError('工程笔迹点数或场景文本超过限额。')
+      if(points>budget.points||text>budget.sceneBytes)throw new CanvasError('工程几何及笔迹点数或场景文本超过限额。')
       rows.nodes.push(n)
     })
     await byBoard(edges).each(e=>{

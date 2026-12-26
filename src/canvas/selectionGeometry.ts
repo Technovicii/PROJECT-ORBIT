@@ -84,7 +84,7 @@ export function buildSelectionIndex(nodes:readonly CanvasNode[],edges:readonly C
       if(!hidden){
         const geometry=bounds(n)
         unit.bounds=unionBounds(unit.bounds,geometry)
-        footprints.push({key,node:n,bounds:growBounds(geometry,n.kind==='shape'?n.strokeWidth/2:0),radius:0})
+        footprints.push({key,node:n,bounds:growBounds(geometry,n.kind==='shape'||n.kind==='geometry'?n.strokeWidth/2:0),radius:0})
         if(!locked)editableNodeIds.add(n.id)
       }
     }
@@ -108,9 +108,12 @@ export function buildSelectionIndex(nodes:readonly CanvasNode[],edges:readonly C
   }
   for(const [key,unit] of units)if(!Number.isFinite(unit.bounds.left))units.delete(key)
   const selectable=[...units.values()].filter(u=>!u.locked).map(u=>u.key).sort(compare)
-  const spatial=spatialTree(footprints.filter(f=>!units.get(f.key)?.locked))
+  const unlocked=footprints.filter(f=>!units.get(f.key)?.locked)
+  const extended=unlocked.filter(f=>f.node?.kind==='geometry'&&(f.node.geometryKind==='line'||f.node.geometryKind==='ray'))
+  const unbounded=new Set(extended)
+  const spatial=spatialTree(unlocked.filter(f=>!unbounded.has(f)))
   return {units,outside,selectable,scope,nodeMap,edgeMap,groupMap,nodeKeys,edgeKeys,roots,
-    visibleNodeIds,visibleEdgeIds,editableNodeIds,editableEdgeIds,lockedNodeIds,lockedEdgeIds,spatial}
+    visibleNodeIds,visibleEdgeIds,editableNodeIds,editableEdgeIds,lockedNodeIds,lockedEdgeIds,spatial,extended}
 }
 export type SelectionIndex=ReturnType<typeof buildSelectionIndex>
 export function marqueeSelection(index:SelectionIndex,area:WorldBounds):{keys:SelectionKey[];candidates:number} {
@@ -125,6 +128,7 @@ export function marqueeSelection(index:SelectionIndex,area:WorldBounds):{keys:Se
       if(!keys.has(f.key)&&(f.node?nodeHitsBox(f.node,r):pathHitsBox(f.path!,r,f.radius)))keys.add(f.key)
     }
   }
+  for(const f of index.extended){candidates++;if(f.node&&nodeHitsBox(f.node,r))keys.add(f.key)}
   walk(index.spatial);return {keys:[...keys].sort(compare),candidates}
 }
 export function selectionBounds(index:SelectionIndex,keys:Iterable<SelectionKey>):WorldBounds|null {

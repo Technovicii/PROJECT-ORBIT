@@ -2,10 +2,15 @@ import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { AlertCircle, Check, RotateCw, X } from 'lucide-react'
 import type { CanvasNode, CanvasAsset } from './nodes'
 import { useCanvasImage } from './useCanvasImage'
+import { geometryPath } from './preciseGeometry'
+import { geometryNames } from './usePrecisionEditor'
+import { nodeCssTransform } from './nodeTransform'
+import type { WorldBounds } from './nodeGeometry'
 import { inkPaths } from './inkGeometry'
 import './canvasInk.css'
 
 function nodeLabel(node: CanvasNode) {
+  if(node.kind==='geometry')return '几何：'+geometryNames[node.geometryKind]
   if(node.kind==='stroke')return '笔迹：'+(node.displayName??({pen:'钢笔',pencil:'铅笔',highlighter:'荧光笔'}[node.brush.kind]))
   const name = node.kind === 'text' ? '文字' : node.kind === 'note' ? '便签' : node.kind === 'shape' ? '图形' : node.kind === 'mind' ? '导图节点' : '图片'
   const text = node.kind === 'image' ? node.alt : node.text
@@ -18,7 +23,7 @@ function readableInk(fill: string) {
   return .2126*r+.7152*g+.0722*b > .179 ? '#182431' : '#ffffff'
 }
 
-export type TextEdit = { node: Exclude<CanvasNode, {kind:'image'|'stroke'}>; isNew: boolean; text: string; height: number; baseRevision: string | null; boardRevision?:string }
+export type TextEdit = { node: Exclude<CanvasNode, {kind:'image'|'stroke'|'geometry'}>; isNew: boolean; text: string; height: number; baseRevision: string | null; boardRevision?:string }
 
 function PendingImage({asset,alt}:{asset:CanvasAsset;alt:string}) {
   const ref=useRef<HTMLImageElement>(null)
@@ -50,7 +55,7 @@ function InkContent({node}:{node:Extract<CanvasNode,{kind:'stroke'}>}) {
     </g>
   </svg>
 }
-function nodeTextStyle(node:Exclude<CanvasNode,{kind:'image'|'stroke'}>):CSSProperties {
+function nodeTextStyle(node:Exclude<CanvasNode,{kind:'image'|'stroke'|'geometry'}>):CSSProperties {
   switch(node.kind) {
     case 'text': return {fontSize:node.fontSize,fontWeight:node.bold?700:400,color:node.color,textAlign:node.align}
     case 'note': return {fontSize:node.fontSize,color:readableInk(node.fill),textAlign:node.align}
@@ -82,16 +87,20 @@ function TextInput({edit,onChange,onCommit,onCancel,disabled}:{edit:TextEdit;onC
     }}/>
 }
 
-export const CanvasElement=memo(function CanvasElement({node,lifecycle,layer,selected,scale,edit,onSelect,onEdit,onTextChange,onTextCommit,onTextCancel,disabled,pendingAsset,hiddenCount=0,onFold,dropTarget=false,dropPlacement}: {
-  node:CanvasNode; lifecycle:string|undefined; layer:number; selected:boolean; scale:number; edit:TextEdit|null; onSelect:(id:string)=>void;onEdit:(id:string)=>void;
+export const CanvasElement=memo(function CanvasElement({node,lifecycle,layer,selected,scale,edit,onSelect,onEdit,onTextChange,onTextCommit,onTextCancel,disabled,pendingAsset,hiddenCount=0,onFold,dropTarget=false,dropPlacement,clip}: {
+  clip?:WorldBounds;node:CanvasNode; lifecycle:string|undefined; layer:number; selected:boolean; scale:number; edit:TextEdit|null; onSelect:(id:string)=>void;onEdit:(id:string)=>void;
   onTextChange:(text:string,height:number)=>void;onTextCommit:()=>void;onTextCancel:()=>void;disabled:boolean;pendingAsset?:CanvasAsset;hiddenCount?:number;onFold?:(id:string)=>void;dropTarget?:boolean;dropPlacement?:'child'|'before'|'after'
 }) {
   const editing=edit?.node.id===node.id ? edit : null
-  return <div data-canvas-node-id={node.id} data-kind={node.kind} data-drop-target={dropTarget||undefined} data-drop-placement={dropPlacement} data-mind-collapsed={node.kind==='mind'?node.collapsed:undefined} data-mind-parent={node.kind==='mind'?node.parentId??'':undefined} className={'canvas-node canvas-node-'+node.kind}
+  const radius=node.kind==='geometry'?node.strokeWidth/2:0
+  // The surface performs the final clip; include strokes whose centerline is
+  // only just outside the viewport, especially thick infinite lines.
+  const lineClip=clip?{left:clip.left-radius,top:clip.top-radius,right:clip.right+radius,bottom:clip.bottom+radius}:undefined
+  return <div data-canvas-node-id={node.id} data-kind={node.kind} data-geometry-kind={node.kind==='geometry'?node.geometryKind:undefined} data-drop-target={dropTarget||undefined} data-drop-placement={dropPlacement} data-mind-collapsed={node.kind==='mind'?node.collapsed:undefined} data-mind-parent={node.kind==='mind'?node.parentId??'':undefined} className={'canvas-node canvas-node-'+node.kind}
     role="button" tabIndex={editing?-1:0} aria-label={nodeLabel(node)} aria-pressed={selected} onFocus={e=>{if(e.target===e.currentTarget)onSelect(node.id)}}
-    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'&&node.kind!=='mind'&&node.kind!=='stroke'){e.preventDefault();onEdit(node.id)}}}
-    style={{left:node.x,top:node.y,width:node.width,height:node.height,zIndex:layer,...(node.kind==='note'||node.kind==='mind'?{background:node.fill}:{})}}>
-    {node.kind==='stroke'?<InkContent node={node}/>:node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale} lifecycle={lifecycle}/>):<>
+    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'&&node.kind!=='mind'&&node.kind!=='stroke'&&node.kind!=='geometry'){e.preventDefault();onEdit(node.id)}}}
+    style={{left:node.x,top:node.y,width:node.width,height:node.height,zIndex:layer,transform:node.kind==='geometry'?undefined:nodeCssTransform(node),...(node.kind==='note'||node.kind==='mind'?{background:node.fill}:{})}}>
+    {node.kind==='geometry'?<svg className="cp-geometry" width={1} height={1} aria-hidden="true"><g transform={`translate(${-node.x} ${-node.y})`}><path d={geometryPath(node,lineClip??{left:node.x-1,top:node.y-1,right:node.x+node.width+1,bottom:node.y+node.height+1})} fill="none" stroke={node.stroke} strokeWidth={node.strokeWidth} strokeOpacity={node.opacity} strokeLinecap="round" strokeLinejoin="round"/></g></svg>:node.kind==='stroke'?<InkContent node={node}/>:node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale} lifecycle={lifecycle}/>):<>
       {node.kind==='shape'&&shapeOutline(node)}
       {editing?<TextInput edit={editing} disabled={disabled} onChange={onTextChange} onCommit={onTextCommit} onCancel={onTextCancel}/>:
         <div className="canvas-object-text" style={nodeTextStyle(node)}>{node.text}</div>}

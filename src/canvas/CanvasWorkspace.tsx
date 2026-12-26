@@ -1,4 +1,9 @@
-import { Pencil,Eraser,Download,FileImage,FileArchive } from 'lucide-react'
+import { usePrecisionEditor } from './usePrecisionEditor'
+import { GeometryShelf, PrecisionHelp, PrecisionHandles, GeometryDraft, BatchTransform } from './CanvasPrecisionTools'
+import { transformSelection } from './selectionTransform'
+import { nodeCssTransform, worldBox } from './nodeTransform'
+import './canvasPrecision.css'
+import { DraftingCompass,Pencil,Eraser,Download,FileImage,FileArchive } from 'lucide-react'
 import { lazy, Suspense } from 'react'
 import type { SelectionKey } from './selectionGeometry'
 import { BoardMenu } from './CanvasCatalogActions'
@@ -57,7 +62,7 @@ const toolItems: {tool:CanvasTool;label:string;icon:ReactNode}[]=[
   {tool:'select',label:'选择工具',icon:<MousePointer2/>},{tool:'hand',label:'平移工具',icon:<Hand/>},
   {tool:'text',label:'文字工具',icon:<Type/>},{tool:'note',label:'便签工具',icon:<StickyNote/>},
   {tool:'rectangle',label:'形状工具',icon:<Shapes/>},{tool:'image',label:'图片工具',icon:<ImageIcon/>},
-  {tool:'pen',label:'画笔工具',icon:<Pencil/>},{tool:'eraser',label:'橡皮擦工具',icon:<Eraser/>},
+  {tool:'pen',label:'画笔工具',icon:<Pencil/>},{tool:'geometry',label:'几何绘制',icon:<DraftingCompass/>},{tool:'eraser',label:'橡皮擦工具',icon:<Eraser/>},
   {tool:'line',label:'连线工具',icon:<Link2/>},{tool:'mind',label:'思维导图工具',icon:<Network/>},
 ]
 interface WorkspaceProps {
@@ -95,6 +100,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   const [tool,setTool]=useState<CanvasTool>('select')
   const [shapeMenu,setShapeMenu]=useState(false)
   const [properties,setProperties]=useState(false)
+  const [batchTransform,setBatchTransform]=useState(false)
   const [menu,setMenu]=useState(false)
   const [targetMode,setTargetMode]=useState<'move'|'connect'|null>(null)
   const [deletePrompt,setDeletePrompt]=useState<DeletePrompt|null>(null)
@@ -148,9 +154,18 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     v4.choose([`node:${node.id}`])
     return scene.execute({changes:[{before:null,after:node}],assets:[asset],sourceFile:file})
   })
-  function topZ(){return Math.max(0,...scene.nodes.map(n=>n.z))+1}
+  const nextLayer=useMemo(()=>scene.nodes.reduce((z,n)=>Math.max(z,n.z),0)+1,[scene.nodes])
+  function topZ(){return nextLayer}
   const ink=useCanvasInk({scene,tool,notice:setNotice,canStart:()=>!!scene.snapshot()&&!retired.current&&(!scene.locked()||ink.ownedWrite()&&!scene.snapshot()?.error)&&!v4.confirmation&&!scene.edit&&!edgeEdit&&!deletePrompt&&!name.blocked()&&!name.editing&&!imports.locked()&&!actionLock.current,
     onStart:()=>{if(hintVisible.current)showHelp(false)}})
+  const precise=usePrecisionEditor({boardId:board.id,nextZ:topZ,allowed:()=>!locked(),notice:setNotice,
+    state:()=>({nodes:inputNodes,index:v4.index,keys:v4.keys,area:v4.area,smart:v4.smart,geometry:tool==='geometry'}),
+    apply:m=>{void scene.execute(m)},add:n=>{setNotice('');setTool('select');showHelp(false);void scene.execute({changes:[{before:null,after:n}]}).then(ok=>{if(ok){v4.choose([`node:${n.id}`]);setProperties(false)}})}})
+  function transform(op:{rotate?:number;flip?:'x'|'y';reset?:boolean}){
+    if(locked())return
+    const result=transformSelection(v4.index,v4.keys,op)
+    if(result.reason)setNotice(result.reason);else if(result.mutation)void scene.execute(result.mutation)
+  }
   function locked(){return ink.dirty()|| !!v4.confirmation||retired.current||scene.locked()||!!scene.edit||!!edgeEdit||!!deletePrompt||name.blocked()||!!name.editing||imports.locked()||actionLock.current}
   function select(id:string|null){if(scene.edit||edgeEdit||deletePrompt)return;v4.pickNode(id);if(id!==scene.selected){setProperties(false);setMenu(false);setTargetMode(null)}}
   function selectEdge(id:string|null){if(scene.edit||edgeEdit||deletePrompt)return;v4.pickEdge(id);setProperties(false);setMenu(false);setTargetMode(null)}
@@ -211,10 +226,11 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   async function retryScene(){if(await ink.retry())return;if(await scene.retry()){if(edgeWrite.current){edgeWrite.current=false;setEdgeEdit(null)}else if(scene.edit?.node.kind==='mind')focusNode(scene.edit.node.id)}}
   async function deleteEdge(){const edge=selectedEdge();if(!edge||locked())return;if(await scene.execute({changes:[],edgeChanges:[{before:edge,after:null}]}))selectEdge(null)}
   function fitNodes(nodes:CanvasNode[],allEdges=false){
-    const area=nodes.filter(n=>!hidden.has(n.id)).map(n=>({x:n.x,y:n.y,width:n.width,height:n.height}))
-    if(allEdges)for(const edge of inputEdges)for(const ep of [edge.from,edge.to])if(ep.kind==='point')area.push({...ep,width:0,height:0})
-    if(!area.length){viewport.resetOrigin();return}
-    const b={left:Math.min(...area.map(n=>n.x)),top:Math.min(...area.map(n=>n.y)),right:Math.max(...area.map(n=>n.x+n.width)),bottom:Math.max(...area.map(n=>n.y+n.height))}
+    const b={left:Infinity,top:Infinity,right:-Infinity,bottom:-Infinity}
+    const include=(box:ReturnType<typeof worldBox>)=>{b.left=Math.min(b.left,box.left);b.top=Math.min(b.top,box.top);b.right=Math.max(b.right,box.right);b.bottom=Math.max(b.bottom,box.bottom)}
+    for(const n of nodes)if(!hidden.has(n.id))include(worldBox(n))
+    if(allEdges)for(const e of inputEdges)for(const ep of [e.from,e.to])if(ep.kind==='point')include({left:ep.x,top:ep.y,right:ep.x,bottom:ep.y})
+    if(!Number.isFinite(b.left)){viewport.resetOrigin();return}
     viewport.fitWorldRect(b)
     if((b.right-b.left)*.1>viewport.size.width||(b.bottom-b.top)*.1>viewport.size.height)setNotice('画布已缩至 10% 的最小倍率，范围仍超出屏幕，可平移查看。')
   }
@@ -290,7 +306,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   function editNode(id:string){
     if(locked()||!v4.index.editableNodeIds.has(id))return
     const k=v4.index.nodeKeys.get(id);if(k&&v4.enterGroup(k))return
-    const node=scene.nodes.find(n=>n.id===id);if(node&&node.kind!=='image'&&node.kind!=='stroke'){setProperties(false);setMenu(false);scene.begin(node)}
+    const node=scene.nodes.find(n=>n.id===id);if(node?.kind==='geometry'){setProperties(true);return}if(node&&node.kind!=='image'&&node.kind!=='stroke'){setProperties(false);setMenu(false);scene.begin(node)}
   }
   function fitText(node:CanvasNode):CanvasNode {
     if(node.kind!=='text'&&node.kind!=='note')return node
@@ -327,6 +343,13 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     }
   }
   function activate(next:CanvasTool) {
+    if(next==='geometry'){
+      if(locked())return
+      if(tool!=='geometry')select(null)
+      setNotice('');precise.cancel();precise.setOpen(!precise.open);setTool('geometry');setShapeMenu(false);setProperties(false);setMenu(false);v4.setPanel(false);showHelp(false);viewport.surfaceRef.current?.focus({preventScroll:true});return
+    }
+    if(precise.dirty())precise.cancel()
+    precise.setOpen(false)
     if(ink.active())viewport.cancelGesture()
     ink.clearHint()
     if(next==='pen'||next==='eraser'){
@@ -343,6 +366,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   }
   function key(event:KeyboardEvent):boolean {
     if(editable(event.target)||event.isComposing||event.keyCode===229)return false
+    if(precise.keyboard(event))return true
     if(event.key==='Escape'){setShapeMenu(false);if(menu){setMenu(false);return true}if(properties){setProperties(false);return true}return false}
     if(event.ctrlKey||event.metaKey){
       if(event.altKey)return false
@@ -383,8 +407,8 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   }
   const viewport = useCanvasViewport({ initialView: session.view, onChange: changed, onCommit: commit,
     elements:{
-      ink:ink.input,selection:v4.input,getTool:()=>tool,getSelected:()=>scene.selected,nodes:()=>v4.editableNodes,onSelect:select,commit:create,edit:editNode,keyboard:key,edges:()=>v4.editableEdges,getSelectedEdge:()=>scene.selectedEdge,onSelectEdge:selectEdge,commitEdge,editEdge,onEdgeError:setNotice,edgeContextMenu:id=>selectEdge(id),
-      canStart:()=>!locked(),contextMenu:(id)=>{select(id);if(id)setMenu(true)},escape:()=>{if(ink.hint){ink.clearHint();return true}if((tool==='pen'||tool==='eraser')&&!ink.collapsed){ink.setCollapsed(true);return true}if(v4.panel){v4.setPanel(false);return true}if(v4.exitScope())return true;if(menu||properties||shapeMenu||targetMode){setMenu(false);setProperties(false);setShapeMenu(false);setTargetMode(null);return true}if(v4.keys.length||scene.selected||scene.selectedEdge){select(null);viewport.surfaceRef.current?.focus({preventScroll:true});return true}return false}
+      precision:precise.input,ink:ink.input,selection:v4.input,getTool:()=>tool,getSelected:()=>scene.selected,nodes:()=>v4.editableNodes,onSelect:select,commit:create,edit:editNode,keyboard:key,edges:()=>v4.editableEdges,getSelectedEdge:()=>scene.selectedEdge,onSelectEdge:selectEdge,commitEdge,editEdge,onEdgeError:setNotice,edgeContextMenu:id=>selectEdge(id),
+      canStart:()=>!locked(),contextMenu:(id)=>{select(id);if(id)setMenu(true)},escape:()=>{if(precise.dirty()||precise.open){precise.cancel();precise.setOpen(false);return true}if(tool==='geometry'){setTool('select');return true}if(ink.hint){ink.clearHint();return true}if((tool==='pen'||tool==='eraser')&&!ink.collapsed){ink.setCollapsed(true);return true}if(v4.panel){v4.setPanel(false);return true}if(v4.exitScope())return true;if(menu||properties||shapeMenu||targetMode){setMenu(false);setProperties(false);setShapeMenu(false);setTargetMode(null);return true}if(v4.keys.length||scene.selected||scene.selectedEdge){select(null);viewport.surfaceRef.current?.focus({preventScroll:true});return true}return false}
     }})
   useLayoutEffect(()=>{ink.updateViewport(viewport.view,viewport.size)})
   useLayoutEffect(()=>{importViewport.current={size:viewport.size,view:viewport.view}},[viewport.size,viewport.view])
@@ -494,6 +518,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
         if(!files.some(f=>f.blob===blob))files.push({name:pending.sourceFile?.name||name,blob})
       }
     }else if(unfinished)field('操作状态','有一项操作尚未收到保存确认。请在重新打开画布后核对。')
+    const preciseDraft=precise.serialize();if(preciseDraft)field('未完成的几何编辑',preciseDraft)
     const gesture=viewport.getGesture()
     if(gesture)field('未确认的拖动',JSON.stringify(gesture,null,2))
     if(dirtyView)field('未保存的视角',JSON.stringify(viewport.getView()))
@@ -515,7 +540,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     return ()=>{live=false;stop()}
   },[session.board.id,session.board.lifecycle,onExpired,watchAttempt])
   const fileState=useLive(()=>({
-    draft:!!name.editing||!!scene.edit||!!edgeEdit||!!deletePrompt||!!v4.confirmation||viewport.gestureActive||ink.active(),
+    draft:precise.dirty()||!!name.editing||!!scene.edit||!!edgeEdit||!!deletePrompt||!!v4.confirmation||viewport.gestureActive||ink.active(),
     pending:!!scene.snapshot()?.busy||ink.dirty()||imports.locked()||actionLock.current,
     error:!!ink.localError||!!scene.snapshot()?.error||!!scene.readError,
   }))
@@ -548,11 +573,11 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     if(edgeEdit){setNotice('连线标签仍未提交，请完成或取消。');return false}
     if(deletePrompt||v4.confirmation){setNotice('请先完成或取消删除确认。');return false}
     if(scene.edit){scene.flushDraft();setNotice('正文仍是草稿，请完成或取消编辑后离开。');return false}
-    if(ink.dirty()||scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||!!v4.confirmation||imports.locked()||actionLock.current||viewport.gestureActive){setNotice('画布仍有未保存内容或进行中的操作。请完成保存、重试或明确取消后离开。');return false}
+    if(precise.dirty()||ink.dirty()||scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||!!v4.confirmation||imports.locked()||actionLock.current||viewport.gestureActive){setNotice('画布仍有未保存内容或进行中的操作。请完成保存、重试或明确取消后离开。');return false}
     if (saver.current?.dirty()) {setNotice('正在保护尚未保存的视角。保存后请再次离开；若保存失败，可点击重试。');void saver.current.flush();return false}
     return true
   }
-  useCanvasGuard(registerLeaveGuard, () => !!preparing.current || ink.dirty() || name.blocked() || !!saver.current?.dirty()||scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||!!v4.confirmation||imports.locked()||actionLock.current||viewport.gestureActive, canLeave)
+  useCanvasGuard(registerLeaveGuard, () => !!preparing.current || precise.dirty() || ink.dirty() || name.blocked() || !!saver.current?.dirty()||scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||!!v4.confirmation||imports.locked()||actionLock.current||viewport.gestureActive, canLeave)
   const saveFailed = !!ink.localError || save === 'failed' || !!name.error||!!scene.state?.error
   const isSaving = ink.count>0 || name.busy || save === 'saving'||!!scene.state?.busy||imports.busy
   const status = saveFailed ? '保存失败' : isSaving ? '保存中' : scene.readError?'读取失败':!scene.state?'读取中': name.dirty ? '名称待确认' : scene.edit?(scene.draftBusy?'草稿保存中':'正文待提交') : edgeEdit?'标签待提交':'已保存'
@@ -562,7 +587,25 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   const rootMove=preview?.type==='move'&&preview.node.kind==='mind'&&preview.node.parentId===null?preview:null
   const previewRoot=rootMove?.node??null
   const movingIds=useMemo(()=>previewRoot?new Set([previewRoot.id,...mindDescendants(graphNodes,previewRoot.id).map(n=>n.id)]):null,[previewRoot,graphNodes])
-  const previewNodes=preview&&preview.type!=='create'?inputNodes.map(n=>movingIds?.has(n.id)&&previewRoot?{...n,x:n.x+preview.box.x-previewRoot.x,y:n.y+preview.box.y-previewRoot.y}:n.id===preview.id&&n.kind!=='mind'?{...n,...preview.box}:n):v4.previewNodes
+  const movePreviewNodes=preview&&preview.type!=='create'?inputNodes.map(n=>movingIds?.has(n.id)&&previewRoot?{...n,x:n.x+preview.box.x-previewRoot.x,y:n.y+preview.box.y-previewRoot.y}:n.id===preview.id&&n.kind!=='mind'?{...n,...preview.box}:n):v4.previewNodes
+  const precisionChanges=precise.frame.transform,editedGeometry=precise.frame.active?.type==='edit'?precise.frame.preview:null
+  const previewNodes=useMemo(()=>{if(!precisionChanges&&!editedGeometry)return movePreviewNodes
+    const mapped=new Map(precisionChanges?.changes.map(({after})=>[after?.id,after]))
+    if(editedGeometry)mapped.set(editedGeometry.id,editedGeometry)
+    return movePreviewNodes.map(n=>mapped.get(n.id)??n)
+  },[movePreviewNodes,precisionChanges,editedGeometry])
+  const previewEdges=useMemo(()=>{const list=precisionChanges?.edgeChanges;if(!list?.length)return v4.previewEdges
+    const byId=new Map(list.map(({after})=>[after?.id,after]));return v4.previewEdges.map(e=>byId.get(e.id)??e)
+  },[v4.previewEdges,precisionChanges])
+  const transformArea=useMemo(()=>{
+    if(!precisionChanges||!v4.composite)return null
+    const box={left:Infinity,top:Infinity,right:-Infinity,bottom:-Infinity}
+    const grow=(b:typeof box)=>{box.left=Math.min(box.left,b.left);box.top=Math.min(box.top,b.top);box.right=Math.max(box.right,b.right);box.bottom=Math.max(box.bottom,b.bottom)}
+    for(const change of precisionChanges.changes){const n=change.after;if(n&&v4.index.visibleNodeIds.has(n.id))grow(worldBox(n))}
+    const edgeIds=new Set(v4.keys.flatMap(k=>v4.index.units.get(k)?.edgeIds??[]))
+    if(edgeIds.size){const nMap=new Map(previewNodes.map(n=>[n.id,n]));for(const e of previewEdges)if(edgeIds.has(e.id)&&v4.index.visibleEdgeIds.has(e.id)){const g=edgeGeometry(e,nMap,viewport.view.scale);if(g)grow(g.bounds)}}
+    return Number.isFinite(box.left)?box:null
+  },[precisionChanges,v4.composite,v4.keys,v4.index,previewNodes,previewEdges,viewport.view.scale])
   const treeLines=useMemo(()=>{
     const d=v4.move
     const shifted=d?graphNodes.map(n=>d.ids.has(n.id)?{...n,x:n.x+d.d.x,y:n.y+d.d.y}:n):movingIds&&rootMove&&previewRoot?graphNodes.map(n=>movingIds.has(n.id)?{...n,x:n.x+rootMove.box.x-previewRoot.x,y:n.y+rootMove.box.y-previewRoot.y}:n):graphNodes
@@ -574,14 +617,17 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   const selected=!v4.composite&&v4.index.editableNodeIds.has(scene.selected??'')?previewNodes.find(n=>n.id===scene.selected):undefined
   const keep=new Set([scene.selected,scene.edit?.node.id,preview&&preview.type!=='create'?preview.id:null].filter((x):x is string=>!!x))
   const bounds=visibleBounds(viewport.view,viewport.size)
-  const visible=(bounds?visibleNodes(previewNodes,bounds,keep):previewNodes).sort((a,b)=>a.z-b.z||a.id.localeCompare(b.id))
+  const visible=bounds?visibleNodes(previewNodes,bounds,keep):[...previewNodes].sort((a,b)=>a.z-b.z||a.id.localeCompare(b.id))
   const selectionTop=selected&&worldToScreen({x:selected.x,y:selected.y},viewport.view,viewport.size)
   const selectionBottom=selected&&worldToScreen({x:selected.x+selected.width,y:selected.y+selected.height},viewport.view,viewport.size)
-  const isSelectedVisible=selectionTop&&selectionBottom&&selectionBottom.x>=0&&selectionBottom.y>=0&&selectionTop.x<=viewport.size.width&&selectionTop.y<=viewport.size.height
+  const physicalBox=selected&&worldBox(selected)
+  const boardTop=physicalBox&&worldToScreen({x:physicalBox.left,y:physicalBox.top},viewport.view,viewport.size)
+  const boardBottom=physicalBox&&worldToScreen({x:physicalBox.right,y:physicalBox.bottom},viewport.view,viewport.size)
+  const isSelectedVisible=boardTop&&boardBottom&&(selected?.kind==='geometry'&&(selected.geometryKind==='line'||selected.geometryKind==='ray')&&visible.includes(selected)||boardBottom.x>=0&&boardBottom.y>=0&&boardTop.x<=viewport.size.width&&boardTop.y<=viewport.size.height)
   const hiddenCounts=useMemo(()=>new Map(graphNodes.filter((n):n is MindNode=>n.kind==='mind'&&n.collapsed).map(n=>[n.id,mindDescendants(graphNodes,n.id).length])),[graphNodes])
   const foldLive=useLive(foldMind)
   const selectedId=selected?.id
-  const targetNodes=useMemo(()=>{
+  function resolveTargets(){
     if(!selectedId||!targetMode)return []
     if(targetMode==='connect')return inputNodes.filter(n=>n.id!==selectedId&&n.kind!=='stroke')
     const selected=graphNodes.find(n=>n.id===selectedId)
@@ -590,7 +636,8 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     const root=mindRoot(graphNodes,selected.id)
     const eligible=new Set(root?[root.id,...mindDescendants(graphNodes,root.id).map(n=>n.id)]:[])
     return inputNodes.filter(n=>n.kind==='mind'&&eligible.has(n.id)&&!blocked.has(n.id))
-  },[selectedId,targetMode,inputNodes,graphNodes])
+  }
+  const targetNodes=resolveTargets()
   const center=()=>{const v=viewport.getView();return {x:v.cx,y:v.cy}}
   const batchAnchor=v4.area?worldToScreen({x:(v4.area.left+v4.area.right)/2,y:v4.area.top},viewport.view,viewport.size):null
   const barSize=v4.panel?(viewport.size.width<=560?{...viewport.size,height:Math.max(140,viewport.size.height*.38)}:{...viewport.size,width:Math.max(245,viewport.size.width-380)}):viewport.size
@@ -605,18 +652,21 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
       onDrop={e=>{e.preventDefault();const p=viewport.worldFromClient({x:e.clientX,y:e.clientY});if(p)filesAt(localImageFiles(e.dataTransfer),p)}}
       onPaste={e=>{if(editable(e.target))return;const files=localImageFiles(e.clipboardData);if(files.length){e.preventDefault();filesAt(files,center())}}}>
       <div className="canvas-world" style={{ transform: worldTransform(viewport.view, viewport.size) }}>
-        <CanvasEdges nodes={previewNodes} edges={v4.previewEdges} view={viewport.view} size={viewport.size} preview={viewport.edgePreview} selectedId={scene.selectedEdge} treeLines={treeLines}/>
-        {visible.map((node,index)=><CanvasElement key={node.id} node={node} lifecycle={session.board.lifecycle} layer={index} selected={node.id===scene.selected||!!v4.composite&&activeKeys.has(v4.index.nodeKeys.get(node.id)!)} scale={node.kind==='image'?viewport.view.scale:1} edit={scene.edit?.node.id===node.id?scene.edit:null}
+        <CanvasEdges nodes={previewNodes} edges={previewEdges} view={viewport.view} size={viewport.size} preview={viewport.edgePreview} selectedId={scene.selectedEdge} treeLines={treeLines}/>
+        {visible.map((node,index)=><CanvasElement key={node.id} node={node} clip={node.kind==='geometry'?bounds??undefined:undefined} lifecycle={session.board.lifecycle} layer={index} selected={node.id===scene.selected||!!v4.composite&&activeKeys.has(v4.index.nodeKeys.get(node.id)!)} scale={node.kind==='image'?viewport.view.scale:1} edit={scene.edit?.node.id===node.id?scene.edit:null}
           onSelect={selectLive} onEdit={editLive} onTextChange={textLive} onTextCommit={commitLive} onTextCancel={cancelLive} disabled={!!scene.state?.busy||!!scene.state?.error} pendingAsset={node.kind==='image'?scene.pendingAssets?.find(a=>a.id===node.assetId):undefined} hiddenCount={hiddenCounts.get(node.id)} onFold={foldLive} dropTarget={(preview?.type==='move'&&preview.targetId===node.id)||viewport.edgePreview?.snapNodeId===node.id} dropPlacement={preview?.type==='move'&&preview.targetId===node.id?preview.placement:undefined}/>)}
+        {bounds&&<GeometryDraft editor={precise} clip={bounds} scale={viewport.view.scale}/>}
         {preview?.type==='create'&&<div className="canvas-create-preview" style={{left:preview.box.x,top:preview.box.y,width:preview.box.width,height:preview.box.height,borderWidth:1/viewport.view.scale}}/>}
       </div>
       {selected&&isSelectedVisible&&selectionTop&&selectionBottom&&!scene.edit&&<div className="canvas-selection-outline" data-selection-id={selected.id} data-canvas-node-id={selected.id}
-        style={{left:selectionTop.x,top:selectionTop.y,width:selectionBottom.x-selectionTop.x,height:selectionBottom.y-selectionTop.y}}>
-        {(['tl','tr','bl','br','ml','mr'] as const).filter(h=>selected.kind==='mind'||selected.kind==='stroke'?false:selected.kind==='text'||selected.kind==='note'?h==='ml'||h==='mr':selected.kind==='image'?!h.startsWith('m'):true).map(h=><span key={h} data-canvas-resize={h} data-canvas-node-id={selected.id} className={'canvas-handle handle-'+h}/>)}
+        style={{left:selectionTop.x,top:selectionTop.y,width:selectionBottom.x-selectionTop.x,height:selectionBottom.y-selectionTop.y,transform:nodeCssTransform(selected)}}>
+        {(['tl','tr','bl','br','ml','mr'] as const).filter(h=>selected.kind==='mind'||selected.kind==='stroke'||selected.kind==='geometry'?false:selected.kind==='text'||selected.kind==='note'?h==='ml'||h==='mr':selected.kind==='image'?!h.startsWith('m'):true).map(h=><span key={h} data-canvas-resize={h} data-canvas-node-id={selected.id} className={'canvas-handle handle-'+h}/>)}
       </div>}
-      {!scene.edit&&!edgeEdit&&<CanvasEdgeControls nodes={previewNodes} edges={v4.previewEdges} view={viewport.view} size={viewport.size} preview={viewport.edgePreview} selectedId={scene.selectedEdge} selectedNodeId={v4.composite||v4.touch?null:scene.selected} hoverNodeId={v4.composite||v4.touch?null:viewport.hoverNodeId} tool={tool} onSelectEdge={selectEdge}/>}
+      {!scene.edit&&!edgeEdit&&<CanvasEdgeControls nodes={previewNodes} edges={previewEdges} view={viewport.view} size={viewport.size} preview={viewport.edgePreview} selectedId={scene.selectedEdge} selectedNodeId={v4.composite||v4.touch?null:scene.selected} hoverNodeId={v4.composite||v4.touch?null:viewport.hoverNodeId} tool={tool} onSelectEdge={selectEdge}/>}
+      {!scene.edit&&tool==='select'&&<PrecisionHandles editor={precise} selected={selected?.kind==='geometry'?selected:undefined} area={physicalBox??transformArea??v4.area} view={viewport.view} size={viewport.size} rotate={!!v4.area&&!v4.mindCount&&(!!selected||!!v4.composite)} disabled={uiLocked}/>}
+      {tool==='geometry'&&<PrecisionHandles editor={precise} area={null} view={viewport.view} size={viewport.size} rotate={false} disabled={uiLocked}/>}
       <canvas ref={ink.canvasRef} className="canvas-ink-overlay" aria-hidden="true"/>
-      <CanvasSelectionOverlay view={viewport.view} size={viewport.size} selection={v4.composite?v4.area:null} marquee={v4.marquee} guides={v4.guides}/>
+      <CanvasSelectionOverlay view={viewport.view} size={viewport.size} selection={v4.composite?transformArea??v4.area:null} marquee={v4.marquee} guides={v4.guides}/>
     </div>
     <div className="canvas-hud">
       <div className="canvas-top-row">
@@ -664,20 +714,23 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     <div className="canvas-tools canvas-float" role="group" aria-label="画布工具">
       {toolItems.map(item=><Tool key={item.tool} label={item.label} pressed={item.tool==='rectangle'?['rectangle','ellipse','diamond'].includes(tool):tool===item.tool} action={()=>activate(item.tool)} disabled={!!scene.edit||!scene.state}>{item.icon}</Tool>)}
       <button aria-label="操作提示" title="操作提示" aria-expanded={helpOpen} onClick={() => showHelp(!helpOpen)}><CircleHelp /></button>
+      {precise.open&&tool==='geometry'&&<GeometryShelf kind={precise.kind} choose={k=>{precise.choose(k);viewport.surfaceRef.current?.focus({preventScroll:true})}}/>}
       {shapeMenu&&<div className="canvas-shape-menu canvas-float">{(['rectangle','ellipse','diamond'] as const).map((shape,i)=><button key={shape} onClick={()=>{setTool(shape);setShapeMenu(false);viewport.surfaceRef.current?.focus()}}>{['矩形','椭圆','菱形'][i]}</button>)}</div>}
     </div>
+    {tool==='geometry'&&!precise.open&&<PrecisionHelp editor={precise}/>}
     {!v4.panel&&(tool==='pen'||tool==='eraser')&&<CanvasInkTools tool={tool} settings={ink.settings} onChange={ink.setting} collapsed={ink.collapsed} onToggle={()=>ink.setCollapsed(!ink.collapsed)} onClose={()=>{ink.setCollapsed(true);viewport.surfaceRef.current?.focus({preventScroll:true})}} onUndo={()=>{if(!locked())void scene.undo()}} canUndo={!uiLocked&&!!scene.state?.canUndo}/>}
     {ink.hint&&(tool==='pen'||tool==='eraser')&&<div className="canvas-ink-recognition canvas-float" role="group" aria-label="手绘规整候选"><span>识别为{ink.hint.shape.kind==='line'?'直线':ink.hint.shape.kind==='rectangle'?'矩形':'椭圆'}</span>{ink.hint.styleLimited&&<small>转换后使用图形的实色线条和支持的线宽；可撤销恢复原笔迹。</small>}<button disabled={uiLocked} onClick={()=>void ink.accept()}>转为图形</button><button onClick={ink.clearHint}>保留手绘</button></div>}
     <div id="canvas-gesture-help" inert={!helpOpen} className="canvas-help canvas-float">
-      <p><strong>移动与缩放</strong><br/>选择工具拖空白处框选；Shift 增减对象，Ctrl/⌘+A 全选，Ctrl/⌘+G 编组，Shift+Ctrl/⌘+G 解组。H、空格或中键平移；触屏单指平移，点「多选模式」后可框选。Alt 临时关闭吸附。H 抓手、V 选择、T 文字、N 便签、S 形状、I 图片、L 连线、M 导图；B 画笔、E 橡皮，Esc 取消本次手势。笔盒可设置仅用笔书写，手指平移，双指缩放。导图节点 Tab 新增子项，Enter 新增同级。滚轮缩放；触控板双指滚动平移、捏合缩放。Shift + 滚轮横移，Ctrl + 滚轮缩放。图片支持本地静态 PNG、JPEG、WebP，单图 20 MiB、3200 万像素以内。撤销历史仅在本次打开时有效。</p>
+      <p><strong>移动与缩放</strong><br/>选择工具拖空白处框选；Shift 增减对象，Ctrl/⌘+A 全选，Ctrl/⌘+G 编组，Shift+Ctrl/⌘+G 解组。H、空格或中键平移；触屏单指平移，点「多选模式」后可框选。Alt 临时关闭吸附。H 抓手、V 选择、T 文字、N 便签、S 形状、I 图片、L 连线、M 导图；B 画笔、E 橡皮，Esc 取消本次手势。几何绘制支持逐点点击、拖动或在属性栏输入画布单位；Shift 锁定 45°、旋转锁定 15°。折线双击或 Enter 完成，Backspace 回退。笔盒可设置仅用笔书写，手指平移，双指缩放。导图节点 Tab 新增子项，Enter 新增同级。滚轮缩放；触控板双指滚动平移、捏合缩放。Shift + 滚轮横移，Ctrl + 滚轮缩放。图片支持本地静态 PNG、JPEG、WebP，单图 20 MiB、3200 万像素以内。撤销历史仅在本次打开时有效。</p>
       <Tool label="关闭操作提示" action={() => showHelp(false)}><X /></Tool>
     </div>
-    {selected?.kind==='mind'&&!scene.edit&&isSelectedVisible&&selectionTop&&<MindControls node={selected} anchor={selectionTop} bottom={selectionBottom??undefined} size={viewport.size} menu={menu} onMenu={setMenu} hiddenCount={hiddenCounts.get(selected.id)??0} hasChildren={mindChildren(graphNodes,selected.id).length>0} enabled={!uiLocked} action={mindAction}/>}
-    {selected&&selected.kind!=='mind'&&!scene.edit&&isSelectedVisible&&selectionTop&&<CanvasSelectionBar anchor={selectionTop} bottom={selectionBottom??undefined} size={viewport.size} node={selected} enabled={!uiLocked} menu={menu} setMenu={setMenu} panel={properties} setPanel={setProperties} run={nodeAction}/>}
-    {selected&&selected.kind!=='mind'&&properties&&!scene.edit&&<CanvasProperties key={selected.id} node={selected} enabled={!uiLocked} onPatch={patch} onAction={nodeAction} onClose={()=>setProperties(false)}/>}
+    {selected?.kind==='mind'&&!scene.edit&&isSelectedVisible&&boardTop&&<MindControls node={selected} anchor={boardTop} bottom={boardBottom??undefined} size={viewport.size} menu={menu} onMenu={setMenu} hiddenCount={hiddenCounts.get(selected.id)??0} hasChildren={mindChildren(graphNodes,selected.id).length>0} enabled={!uiLocked} action={mindAction}/>}
+    {selected&&selected.kind!=='mind'&&!scene.edit&&isSelectedVisible&&boardTop&&<CanvasSelectionBar anchor={boardTop} bottom={boardBottom??undefined} size={viewport.size} node={selected} enabled={!uiLocked} menu={menu} setMenu={setMenu} panel={properties} setPanel={setProperties} run={nodeAction}/>}
+    {selected&&selected.kind!=='mind'&&properties&&!scene.edit&&<CanvasProperties key={selected.id} node={selected} enabled={!uiLocked} onPatch={patch} onTransform={transform} onAction={nodeAction} onClose={()=>setProperties(false)}/>}
     {targetMode&&selected&&!scene.edit&&<CanvasTargetPanel key={targetMode+selected.id} kind={targetMode} targets={targetNodes} onClose={()=>setTargetMode(null)} onConfirm={confirmTarget} enabled={!uiLocked}/>}
     {chosenEdge&&edgeAnchor&&!scene.edit&&<EdgeControls key={chosenEdge.id} edge={chosenEdge} anchor={edgeAnchor} size={viewport.size} enabled={!uiLocked} onStyle={v=>void patchEdge(v)} onEdit={()=>editEdge(chosenEdge.id)} onDelete={()=>void deleteEdge()} editing={edgeEdit?.text??null} onLabel={text=>setEdgeEdit(old=>old?{...old,text}:old)} onSubmit={()=>void submitEdge()} onCancel={cancelEdge} editingBusy={!!scene.state?.busy} editingReadOnly={!!scene.state?.busy||!!scene.state?.error}/>}
     {v4.panel&&<CanvasLayerPanel nodes={scene.nodes} edges={scene.edges} groups={v4.groups} selected={v4.keys} locked={uiLocked} onClose={()=>{v4.setPanel(false);viewport.surfaceRef.current?.focus()}} onSelect={v4.layerSelect} onAction={v4.layerAction}/>}
+    {v4.composite&&!scene.edit&&!v4.marquee&&!v4.move&&<BatchTransform rotation={v4.keys.length===1&&v4.keys[0].startsWith('group:')?v4.index.groupMap.get(v4.keys[0].slice(6))?.rotation??0:0} open={batchTransform} toggle={()=>setBatchTransform(!batchTransform)} run={transform} reason={v4.mindCount?'导图由自动布局管理，不能旋转或翻转。':''}/>}
     {v4.composite&&batchAnchor&&!scene.edit&&!v4.marquee&&!v4.move&&<CanvasBatchBar count={v4.keys.length} group={v4.keys.length===1} mindCount={v4.mindCount} enabled={!uiLocked} canGroup={v4.keys.length>=2&&!v4.scope&&!v4.keys.some(k=>k.startsWith('group:'))} canUngroup={v4.keys.length>0&&v4.keys.every(k=>k.startsWith('group:'))} anchor={batchAnchor} size={barSize} reasons={v4.reasons} onAction={v4.runAction}/>}
     {v4.confirmation&&<BatchDeleteDialog count={v4.confirmation.count} onConfirm={v4.confirmDelete} onCancel={v4.cancelDelete}/>}
     {deletePrompt&&<MindDeleteDialog prompt={deletePrompt} onClose={()=>{focusNode(deletePrompt.node.id);setDeletePrompt(null)}} onConfirm={strategy=>void confirmDelete(strategy)} busy={!!scene.state?.busy}/>}

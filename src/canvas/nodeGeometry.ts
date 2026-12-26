@@ -3,8 +3,10 @@ import type { CanvasNode, NodeKind, NodeBox } from './nodes.ts'
 import type { Point, Size } from './viewport.ts'
 import { inkHit } from './inkGeometry.ts'
 
-export type CanvasTool = 'select' | 'hand' | 'text' | 'note' | 'rectangle' | 'ellipse' | 'diamond' | 'image' | 'line' | 'mind' | 'pen' | 'eraser'
-export type CreateTool = Exclude<CanvasTool, 'select' | 'hand' | 'image' | 'line' | 'pen' | 'eraser'>
+import { hasTransform, localToWorld, reframeLocal, worldToLocal, worldBox, nodeMatrix } from './nodeTransform.ts'
+import {geometryHit, clipLinear, geometryControlPoints} from './preciseGeometry.ts'
+export type CanvasTool = 'geometry' | 'select' | 'hand' | 'text' | 'note' | 'rectangle' | 'ellipse' | 'diamond' | 'image' | 'line' | 'mind' | 'pen' | 'eraser'
+export type CreateTool = Exclude<CanvasTool, 'select' | 'hand' | 'image' | 'line' | 'pen' | 'eraser' | 'geometry'>
 export type { NodeBox } from './nodes.ts'
 export type ResizeHandle = 'tl' | 'tr' | 'bl' | 'br' | 'ml' | 'mr' | 'tm' | 'bm'
 export type WorldBounds = { left: number; top: number; right: number; bottom: number }
@@ -12,10 +14,10 @@ export type WorldBounds = { left: number; top: number; right: number; bottom: nu
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
 const coord = (v: number) => clamp(v, -maxNodeCoordinate, maxNodeCoordinate)
 const dim = (v: number) => clamp(v, minNodeSize, maxNodeSize)
-export const bounds = (node: NodeBox): WorldBounds => ({ left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height })
+export const bounds = (node: NodeBox): WorldBounds => worldBox(node)
 export const boxOf = (node: NodeBox): NodeBox => ({ x: node.x, y: node.y, width: node.width, height: node.height })
 export const isResizeHandle = (v: string | undefined): v is ResizeHandle => !!v && ['tl','tr','bl','br','ml','mr','tm','bm'].includes(v)
-export const createTool = (v: CanvasTool): v is CreateTool => v !== 'select' && v !== 'hand' && v !== 'image' && v !== 'line' && v !== 'pen' && v !== 'eraser'
+export const createTool = (v: CanvasTool): v is CreateTool => v !== 'select' && v !== 'hand' && v !== 'image' && v !== 'line' && v !== 'pen' && v !== 'eraser' && v !== 'geometry'
 
 export function defaultNodeSize(tool: CreateTool | NodeKind): Size {
   if (tool === 'text') return { width: 260, height: 48 }
@@ -39,7 +41,12 @@ export function moveBox(node: NodeBox, delta: Point): NodeBox {
 }
 
 export function resizeBox(node: CanvasNode, handle: ResizeHandle, delta: Point, square = false): NodeBox {
-  if(node.kind==='stroke')return boxOf(node)
+  if(node.kind==='stroke'||node.kind==='geometry')return boxOf(node)
+  if(hasTransform(node)){
+    const [a,b,c,d]=nodeMatrix(node)
+    const localDelta={x:a*delta.x+b*delta.y,y:c*delta.x+d*delta.y}
+    return reframeLocal(node,resizeBox({...node,x:0,y:0,rotation:0,flipX:false,flipY:false},handle,localDelta,square))
+  }
   const left = handle.endsWith('l'), right = handle.endsWith('r'), top = handle.startsWith('t'), bottom = handle.startsWith('b')
   let width = dim(node.width + (left ? -delta.x : right ? delta.x : 0))
   let height = node.kind === 'text' ? node.height : dim(node.height + (top ? -delta.y : bottom ? delta.y : 0))
@@ -80,8 +87,9 @@ export function outlinePoints(node: NodeBox & { shape?: ShapeNode['shape'] }): P
 }
 
 export function nodePorts(node: NodeBox): { top: Point; right: Point; bottom: Point; left: Point } {
-  return { top:{ x:node.x+node.width/2,y:node.y }, right:{x:node.x+node.width,y:node.y+node.height/2},
-    bottom:{x:node.x+node.width/2,y:node.y+node.height}, left:{x:node.x,y:node.y+node.height/2} }
+  const w=node.width,h=node.height
+  return {top:localToWorld(node,{x:w/2,y:0}),right:localToWorld(node,{x:w,y:h/2}),
+    bottom:localToWorld(node,{x:w/2,y:h}),left:localToWorld(node,{x:0,y:h/2})}
 }
 
 function distanceToSegment(p: Point, a: Point, b: Point) {
@@ -90,9 +98,13 @@ function distanceToSegment(p: Point, a: Point, b: Point) {
   return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
 }
 export function nodeHit(node: CanvasNode, p: Point, tolerance = 0): boolean {
+  if(node.kind==='geometry')return geometryHit(node,p,tolerance)
+  if(node.kind==='stroke')return inkHit(node,p,tolerance)
+  if(hasTransform(node)){
+    const q=worldToLocal(node,p);p={x:node.x+q.x,y:node.y+q.y}
+  }
   const growth = tolerance + (node.kind === 'shape' ? node.strokeWidth / 2 : 0)
   if (p.x < node.x-growth || p.y < node.y-growth || p.x > node.x+node.width+growth || p.y > node.y+node.height+growth) return false
-  if (node.kind==='stroke')return inkHit(node,p,tolerance)
   if (node.kind !== 'shape') return true
   if (node.fill !== 'transparent' && contains(node,p)) return true
   if (node.stroke === 'transparent' || node.strokeWidth <= 0) return false
@@ -128,7 +140,14 @@ export function hitNode(nodes: readonly CanvasNode[], p: Point, scale: number, t
 
 export function visibleNodes(nodes: readonly CanvasNode[], area: WorldBounds | null, keepIds: Iterable<string> = [], padding = 320): CanvasNode[] {
   const keep = new Set(keepIds)
-  return nodes.filter(node => keep.has(node.id) || !!area && node.x <= area.right+padding && node.y <= area.bottom+padding &&
-    node.x+node.width >= area.left-padding && node.y+node.height >= area.top-padding)
-    .sort(orderNodes)
+  return nodes.filter(node=>{
+    if(keep.has(node.id))return true
+    if(!area)return false
+    if(node.kind==='geometry'&&(node.geometryKind==='line'||node.geometryKind==='ray')){
+      const [a,b]=geometryControlPoints(node),pad=padding+node.strokeWidth/2
+      return !!clipLinear(a,b,{left:area.left-pad,right:area.right+pad,top:area.top-pad,bottom:area.bottom+pad},node.geometryKind).length
+    }
+    const b=bounds(node),pad=padding+(node.kind==='geometry'?node.strokeWidth/2:0)
+    return b.left<=area.right+pad&&b.top<=area.bottom+pad&&b.right>=area.left-pad&&b.bottom>=area.top-pad
+  }).sort(orderNodes)
 }

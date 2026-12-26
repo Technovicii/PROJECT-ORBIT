@@ -45,7 +45,8 @@ export function checkLayerLocks(
       nodeEqual(noLock(before),noLock({...after,revision:before.revision}))
     if(before && (groupLocked(before.groupId) || guardedBefore(before) || before.locked && !unlock)) blocked()
     if(after && (groupLocked(after.groupId) || guardedAfter(after))) blocked()
-    if(before && (!after || before.x!==after.x || before.y!==after.y || before.width!==after.width || before.height!==after.height))moved.add(before.id)
+    if(before && (!after || before.x!==after.x || before.y!==after.y || before.width!==after.width || before.height!==after.height ||
+      (before.rotation??0)!==(after.rotation??0)||!!before.flipX!==!!after.flipX||!!before.flipY!==!!after.flipY))moved.add(before.id)
   }
   for(const {before,after} of ec) {
     const unlock=before && after && before.locked && !after.locked && edgeEqual(noLock(before),noLock({...after,revision:before.revision}))

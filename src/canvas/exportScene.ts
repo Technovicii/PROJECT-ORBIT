@@ -1,4 +1,6 @@
-import type { CanvasNode } from './nodes.ts'
+import { geometryPath, geometryControlPoints,clipLinear } from './preciseGeometry.ts'
+import { nodeMatrix,hasTransform,type Matrix2D } from './nodeTransform.ts'
+import type { CanvasNode,GeometryNode } from './nodes.ts'
 import { orderNodes } from './nodes.ts'
 import { orderEdges,type CanvasEdge } from './edges.ts'
 import type { CanvasGroup } from './groups.ts'
@@ -13,13 +15,13 @@ import { wrapText,metrics,truncateLabel } from './exportText.ts'
 import type { Point } from './viewport.ts'
 
 export type ExportSnapshot = {nodes:readonly CanvasNode[];edges:readonly CanvasEdge[];groups:readonly CanvasGroup[]}
-export type ExportScope = {kind:'whole'} | {kind:'selection';keys:readonly SelectionKey[]} | {kind:'region';bounds:WorldBounds}
-type Shape = {kind:'path';d:string;fill:string;stroke?:string;lineWidth?:number;dash?:boolean}
+export type ExportScope = {kind:'whole';extensionMargin?:number} | {kind:'selection';keys:readonly SelectionKey[];extensionMargin?:number} | {kind:'region';bounds:WorldBounds}
+type Shape = {kind:'path';d:string;fill:string;stroke?:string;lineWidth?:number;dash?:boolean;opacity?:number}
 type Ink = {kind:'ink';x:number;y:number;d:string;texture:string;fill:string;opacity:number}
 type Text = {kind:'text';x:number;y:number;value:string;size:number;weight:number;fill:string}
-type Image = {kind:'image';assetId:string}
-export type DrawInstruction=Readonly<(Shape|Ink|Text|Image)&{bounds:Readonly<WorldBounds>}>
-export interface ExportScene { readonly bounds:Readonly<WorldBounds>; readonly commands:readonly DrawInstruction[]; readonly region:boolean }
+type Image = {kind:'image';assetId:string;imageBounds?:Readonly<WorldBounds>}
+export type DrawInstruction=Readonly<(Shape|Ink|Text|Image)&{bounds:Readonly<WorldBounds>;transform?:Readonly<Matrix2D>}>
+export interface ExportScene { readonly bounds:Readonly<WorldBounds>; readonly commands:readonly DrawInstruction[]; readonly region:boolean; readonly extensionClip?:Readonly<WorldBounds> }
 const none='none'
 const problem=()=>new Error('画布内容过于复杂，请缩小选区或分次导出。')
 export const validExportBounds=(b:WorldBounds)=>[b.left,b.top,b.right,b.bottom].every(Number.isFinite)&&b.right>b.left&&b.bottom>b.top
@@ -58,8 +60,17 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
   if(scope.kind==='region'&&!validExportBounds(scope.bounds))throw new Error('请框选宽高大于零的区域。')
   const ix=sceneVisibility(nodes,edges,groups),keys=scope.kind==='selection'?new Set<string>(scope.keys):null
   const selected=new Set<string>(),commands:DrawInstruction[]=[],labels:DrawInstruction[]=[]
+  // Extended lines retain just their finite controls. Reserve each position in
+  // paint order, then evaluate its true line against the eventual output box.
+  const extended:{node:GeometryNode;at:number}[]=[]
+  let currentTransform:Readonly<Matrix2D>|undefined
   let chars=0,inkPoints=0,pathChars=0,union:WorldBounds|null=null
   const add=(op:DrawInstruction,list=commands)=>{
+    if(currentTransform){
+      const [a,b,c,d,e,f]=currentTransform,box=op.bounds
+      const corners=[{x:box.left,y:box.top},{x:box.right,y:box.top},{x:box.right,y:box.bottom},{x:box.left,y:box.bottom}]
+      op={...op,transform:currentTransform,bounds:pts(...corners.map(p=>({x:a*p.x+c*p.y+e,y:b*p.x+d*p.y+f})))}
+    }
     if(scope.kind==='region'&&!boxesIntersect(op.bounds,scope.bounds))return
     if(commands.length+labels.length>=60_000)throw problem()
     if(op.kind==='ink'||op.kind==='path'){
@@ -109,11 +120,22 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
   }
   for(const n of [...nodes].sort(orderNodes)){
     if(!selected.has(n.id))continue
-    const box=bounds(n),{x,y,width:w,height:h}=n
-    if(n.kind==='image'){add({kind:'image',assetId:n.assetId,bounds:box});continue}
+    currentTransform=undefined
+    if(n.kind==='geometry'){
+      if(!n.opacity)continue
+      if(n.geometryKind==='line'||n.geometryKind==='ray'){extended.push({node:n,at:commands.length});continue}
+      const box=bounds(n),d=geometryPath(n,box)
+      if(d)add({kind:'path',d,bounds:growBounds(box,n.strokeWidth/2),fill:none,stroke:n.stroke,lineWidth:n.strokeWidth,opacity:n.opacity})
+      continue
+    }
+    // Keep old command coordinates for legacy nodes. For a transformed node,
+    // build in local coordinates; refit every ink/text bound into world space.
+    currentTransform=hasTransform(n)?Object.freeze(nodeMatrix(n)):undefined
+    const x=currentTransform?0:n.x,y=currentTransform?0:n.y,{width:w,height:h}=n,box=frame(x,y,w,h)
+    if(n.kind==='image'){add({kind:'image',assetId:n.assetId,bounds:box,...(currentTransform?{imageBounds:Object.freeze({...box})}:{})});continue}
     if(n.kind==='stroke'){
       if(n.brush.opacity===0)continue
-      if(scope.kind==='region'&&!boxesIntersect(box,scope.bounds))continue
+      if(scope.kind==='region'&&!boxesIntersect(bounds(n),scope.bounds))continue
       for(const p of n.paths)inkPoints+=p.length
       if(inkPoints>180_000)throw problem()
       let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity
@@ -143,8 +165,36 @@ export function buildExportScene(snapshot:ExportSnapshot,scope:ExportScope):Expo
       text(value,lx,baseline,size,weight,color)
     }
   }
+  currentTransform=undefined
+  let extensionClip:WorldBounds|undefined,finalCommands=commands
+  if(extended.length){
+    let finite:WorldBounds|null=union
+    for(const {node} of extended){const b=pts(...geometryControlPoints(node));finite=finite?unionBounds(finite,b):b}
+    if(!finite)throw problem()
+    const margin=scope.kind==='region'?0:scope.extensionMargin??0
+    if(!Number.isFinite(margin)||margin<0||margin>1000)throw new Error('留白须在 0 至 1000 之间。')
+    // When only extended primitives exist their two stored controls sometimes
+    // have zero height/width. The intrinsic 24-unit breathing room is finite.
+    extensionClip=scope.kind==='region'?{...scope.bounds}:growBounds(finite,margin+(union?0:24))
+    const insert=new Map<number,DrawInstruction[]>()
+    for(const {node,at} of extended){
+      const [a,b]=geometryControlPoints(node)
+      // Include the painted envelope: a wide line can graze a crop even
+      // when its centreline lies outside. The compositor clips final pixels.
+      const clipped=clipLinear(a,b,growBounds(extensionClip,node.strokeWidth/2),node.geometryKind==='ray'?'ray':'line')
+      if(!clipped.length)continue
+      const box=growBounds(pts(...clipped),node.strokeWidth/2)
+      const op=Object.freeze({kind:'path' as const,d:'M '+xy(clipped[0])+' L '+xy(clipped[1]),fill:none,stroke:node.stroke,lineWidth:node.strokeWidth,
+        opacity:node.opacity,bounds:Object.freeze(box)})
+      const atIndex=insert.get(at);if(atIndex)atIndex.push(op);else insert.set(at,[op])
+    }
+    if(insert.size){finalCommands=[]
+      for(let i=0;i<=commands.length;i++){for(const op of insert.get(i)??[])finalCommands.push(op);if(i<commands.length)finalCommands.push(commands[i])}
+      union=extensionClip
+    }
+  }
   if(!union)throw new Error(scope.kind==='selection'?'当前没有选中的可见内容。':'这个范围没有可见内容，请调整范围。')
   // Commands keep only display values, no live scene objects, drafts, tags or IDs
   // (the image lookup token is used in memory, never serialized).
-  return Object.freeze({bounds:Object.freeze(scope.kind==='region'?{...scope.bounds}:union),commands:Object.freeze(commands.concat(labels)),region:scope.kind==='region'})
+  return Object.freeze({bounds:Object.freeze(scope.kind==='region'?{...scope.bounds}:union),commands:Object.freeze(finalCommands.concat(labels)),region:scope.kind==='region',...(extensionClip?{extensionClip:Object.freeze(extensionClip)}:{})})
 }

@@ -11,7 +11,7 @@ import type { TextEdit } from './CanvasElements'
 
 type Change={before:CanvasNode|null;after:CanvasNode|null}
 type Command={changes:Change[];assets?:CanvasAsset[];sourceFile?:File;edgeChanges?:EdgeChange[];groupChanges?:GroupChange[]}
-function asEditable(node:CanvasNode):node is TextEdit['node'] { return node.kind!=='image' && node.kind!=='stroke' }
+function asEditable(node:CanvasNode):node is TextEdit['node'] { return 'text' in node }
 function mergeChanges<T extends {id:string}>(nodes:readonly T[],changes:{before:T|null;after:T|null}[]) {
   const map=new Map(nodes.map(n=>[n.id,n]))
   for(const c of changes) {if(c.after)map.set(c.after.id,c.after);else if(c.before)map.delete(c.before.id)}

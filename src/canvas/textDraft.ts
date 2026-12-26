@@ -10,7 +10,7 @@ export interface TextDraft {
 }
 const keyFor = (id: string) => 'orbit.canvas.draft.' + id
 function validated(boardId: string, draft: TextDraft) {
-  if (!draft || draft.boardId !== boardId || draft.node?.boardId !== boardId || (draft.node.kind === 'image' || draft.node.kind === 'stroke') ||
+  if (!draft || draft.boardId !== boardId || draft.node?.boardId !== boardId || (draft.node.kind === 'image' || draft.node.kind === 'stroke' || draft.node.kind === 'geometry') ||
       (draft.lifecycle !== undefined && (typeof draft.lifecycle !== 'string' || !draft.lifecycle)) ||
       (draft.boardRevision !== undefined && (typeof draft.boardRevision !== 'string' || !draft.boardRevision)) ||
       typeof draft.text !== 'string' || [...draft.text].length > maxTextLength ||

@@ -1,8 +1,11 @@
+import { validGeometry } from './preciseGeometry.ts'
+import type { Orientation } from './nodeTransform.ts'
+import type { Point } from './viewport.ts'
 import { inkRadius } from './inkGeometry.ts'
 import { validMember, type LayerMember } from './groups.ts'
 import { CanvasError, uniqueKey } from './model.ts'
 
-export type NodeKind = 'text' | 'note' | 'shape' | 'image' | 'mind' | 'stroke'
+export type NodeKind = 'text' | 'note' | 'shape' | 'image' | 'mind' | 'stroke' | 'geometry'
 export type Align = 'left' | 'center' | 'right'
 export type ShapeKind = 'rectangle' | 'ellipse' | 'diamond'
 export const minNodeSize = 24
@@ -13,7 +16,7 @@ import { maxCanvasImageBytes as maxAssetBytes, maxCanvasImagePixels as maxImageP
 export { maxAssetBytes, maxImagePixels }
 export type { CanvasImageMime }
 export type NodeBox = { x: number; y: number; width: number; height: number }
-interface NodeBase extends NodeBox, LayerMember {
+interface NodeBase extends NodeBox, LayerMember, Orientation {
   id: string
   boardId: string
   z: number
@@ -24,6 +27,8 @@ export interface NoteNode extends NodeBase { kind: 'note'; text: string; fontSiz
 export interface ShapeNode extends NodeBase { kind: 'shape'; shape: ShapeKind; fill: string; stroke: string; strokeWidth: number; text: string }
 export interface ImageNode extends NodeBase { kind: 'image'; assetId: string; alt: string }
 export interface MindNode extends NodeBase { kind: 'mind'; parentId: string | null; order: number; collapsed: boolean; text: string; fontSize: number; color: string; fill: string; align: Align }
+export type GeometryKind='segment'|'line'|'ray'|'circle'|'ellipse'|'arc'|'polyline'|'bezier'
+export interface GeometryNode extends NodeBase {kind:'geometry';geometryKind:GeometryKind;points:Point[];stroke:string;strokeWidth:number;opacity:number}
 export interface InkPoint { x:number; y:number; p:number }
 export interface InkBrush {
   kind:'pen'|'pencil'|'highlighter'; version:1
@@ -34,7 +39,7 @@ export interface InkBrush {
 export interface StrokeNode extends NodeBase { kind:'stroke'; brush:InkBrush; paths:InkPoint[][] }
 export const maxInkPoints = 65_536
 export const maxInkPaths = 4_096
-export type CanvasNode = TextNode | NoteNode | ShapeNode | ImageNode | MindNode | StrokeNode
+export type CanvasNode = TextNode | NoteNode | ShapeNode | ImageNode | MindNode | StrokeNode | GeometryNode
 export interface CanvasAsset {
   id: string
   boardId: string
@@ -46,11 +51,11 @@ export interface CanvasAsset {
   bytes: number
 }
 export const noteColors = ['#fff1b5', '#c9efde', '#d6e7ff', '#e5d9f8', '#ebedf1'] as const
-const dimensions = { text: [260, 48], note: [240, 180], shape: [180, 120], image: [320, 240], mind: [190, 64], stroke: [2, 2] } as const
+const dimensions = { text: [260, 48], note: [240, 180], shape: [180, 120], image: [320, 240], mind: [190, 64], stroke: [2, 2], geometry: [120, 60] } as const
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n))
 
 export function createNode<K extends NodeKind>(kind: K, boardId: string, box: { x: number; y: number; width?: number; height?: number }, z = 0): Extract<CanvasNode, { kind: K }> {
-  const minimum = kind === 'image' ? Number.MIN_VALUE : kind === 'stroke' ? 0.25 : minNodeSize
+  const minimum = kind === 'image' ? Number.MIN_VALUE : kind === 'stroke' || kind === 'geometry' ? 0.25 : minNodeSize
   const base: NodeBase = {
     id: uniqueKey(), boardId, revision: uniqueKey(), z,
     x: clamp(box.x, -maxNodeCoordinate, maxNodeCoordinate), y: clamp(box.y, -maxNodeCoordinate, maxNodeCoordinate),
@@ -61,6 +66,7 @@ export function createNode<K extends NodeKind>(kind: K, boardId: string, box: { 
     : kind === 'note' ? { ...base, kind, text: '', fontSize: 18, fill: noteColors[0], align: 'left' }
     : kind === 'shape' ? { ...base, kind, shape: 'rectangle', fill: 'transparent', stroke: '#4b85db', strokeWidth: 2, text: '' }
     : kind === 'mind' ? { ...base, kind, parentId: null, order: 0, collapsed: false, text: '', fontSize: 20, color: '#ffffff', fill: '#5879b7', align: 'center' }
+    : kind === 'geometry' ? {...base,kind,geometryKind:'segment',points:[{x:0,y:0},{x:base.width,y:base.height}],stroke:'#4b85db',strokeWidth:2,opacity:1}
     : kind === 'stroke' ? { ...base,kind,brush:{kind:'pen',version:1,width:Math.min(2,base.width,base.height),color:'#334155',opacity:1,smoothing:0,sensitivity:0.5,pressure:false,seed:0},paths:[[{x:base.width/2,y:base.height/2,p:0.5}]] }
     : { ...base, kind: 'image', assetId: '', alt: '' }
   return node as Extract<CanvasNode, { kind: K }>
@@ -99,8 +105,14 @@ function validInk(n:StrokeNode):boolean {
 
 // Existing nodes are flat. For ink, take ownership of every mutable input
 // once, then share immutable geometry safely across snapshots/undo and moves.
+const ownedGeometry=new WeakSet<Point[]>()
 const ownedPaths=new WeakSet<InkPoint[][]>(), ownedBrushes=new WeakSet<InkBrush>()
 export function cloneCanvasNode(n:CanvasNode):CanvasNode {
+  if(n.kind==='geometry'){
+    let points=n.points
+    if(!ownedGeometry.has(points)){points=points.map(p=>Object.freeze({...p}));Object.freeze(points);ownedGeometry.add(points)}
+    return {...n,points}
+  }
   if(n.kind!=='stroke')return {...n}
   let {brush,paths}=n
   if(!ownedBrushes.has(brush)) {
@@ -125,9 +137,11 @@ function shallowRecordEqual(a:object,b:object) {
 }
 export function checkedNode(node: CanvasNode, boardId: string): CanvasNode {
   const fail = () => { throw new CanvasError('对象记录异常或超出允许范围，未改动原数据。请重新加载或调整输入后重试。') }
-  if (!node || !validMember(node) || node.boardId !== boardId || !idString(node.id) || !idString(node.revision) ||
+  if (!node || !validMember(node) ||
+    node.rotation!==undefined&&!range(node.rotation,-180,180) || node.flipX!==undefined&&typeof node.flipX!=='boolean' ||
+    node.flipY!==undefined&&typeof node.flipY!=='boolean' || node.kind==='mind'&&!!(node.rotation||node.flipX||node.flipY) || node.boardId !== boardId || !idString(node.id) || !idString(node.revision) ||
     !range(node.x, -maxNodeCoordinate, maxNodeCoordinate) || !range(node.y, -maxNodeCoordinate, maxNodeCoordinate) ||
-    !range(node.width, (node.kind === 'image' || node.kind === 'stroke') ? Number.MIN_VALUE : minNodeSize, maxNodeSize) || !range(node.height, (node.kind === 'image' || node.kind === 'stroke') ? Number.MIN_VALUE : minNodeSize, maxNodeSize) ||
+    !range(node.width, (node.kind === 'image' || node.kind === 'stroke' || node.kind==='geometry') ? Number.MIN_VALUE : minNodeSize, maxNodeSize) || !range(node.height, (node.kind === 'image' || node.kind === 'stroke' || node.kind==='geometry') ? Number.MIN_VALUE : minNodeSize, maxNodeSize) ||
     !Number.isSafeInteger(node.z)) return fail()
   switch (node.kind) {
     case 'text':
@@ -145,6 +159,9 @@ export function checkedNode(node: CanvasNode, boardId: string): CanvasNode {
       if (!(node.parentId === null || idString(node.parentId)) || !Number.isSafeInteger(node.order) || node.order < 0 ||
           typeof node.collapsed !== 'boolean' || !validString(node.text, maxTextLength) || !font(node.fontSize) ||
           !color(node.color) || !color(node.fill) || !alignment(node.align)) return fail()
+      break
+    case 'geometry':
+      if(!color(node.stroke)||!range(node.strokeWidth,.25,32)||!range(node.opacity,0,1)||!validGeometry(node))return fail()
       break
     case 'stroke':
       if (!validInk(node)) return fail()
@@ -173,6 +190,10 @@ export function orderNodes(a: CanvasNode, b: CanvasNode): number {
 export function nodeEqual(a: CanvasNode, b: CanvasNode): boolean {
   // Equality ignores property insertion order but checks every persisted value,
   // including the revision supplied by the optimistic caller.
+  if(a.kind==='geometry' && b.kind==='geometry'){
+    if(a.points!==b.points && (a.points.length!==b.points.length || a.points.some((p,i)=>p.x!==b.points[i].x || p.y!==b.points[i].y)))return false
+    return shallowRecordEqual({...a,points:b.points},b)
+  }
   if (a.kind!=='stroke' || b.kind!=='stroke')return shallowRecordEqual(a,b)
   if(!inkPointsEqual(a.paths,b.paths) || !(a.brush===b.brush || shallowRecordEqual(a.brush,b.brush)))return false
   const left=Object.entries(a), right=b as unknown as Record<string,unknown>

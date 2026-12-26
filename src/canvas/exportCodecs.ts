@@ -11,11 +11,11 @@ export function renderRaster(scene:ExportScene,read:AssetReader,options:RenderOp
 const xml=(s:string)=>s.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,'\ufffd')
   .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;')
 const color=(s?:string)=>s&&safeColor(s)?s:'none'
-function vector(op:Exclude<DrawInstruction,{kind:'image'}>){
+function primitive(op:Exclude<DrawInstruction,{kind:'image'}>){
   if(op.kind==='text')return '<text xml:space="preserve" x="'+op.x+'" y="'+op.y+'" font-family="'+xml(exportFont)+'" font-size="'+op.size+'" font-weight="'+op.weight+'" fill="'+color(op.fill)+'">'+xml(op.value)+'</text>'
   if(op.kind==='ink')return '<g transform="translate('+op.x+' '+op.y+')" opacity="'+op.opacity+'"><path d="'+op.d+'" fill="'+color(op.fill)+'"/>'+
     (op.texture?'<path d="'+op.texture+'" fill="#ffffff" fill-opacity=".32"/>':'')+'</g>'
-  return '<path d="'+op.d+'" fill="'+color(op.fill)+'"'+(op.stroke&&op.lineWidth?' stroke="'+color(op.stroke)+'" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+op.lineWidth+'"'+(op.dash?' stroke-dasharray="'+3*op.lineWidth+' '+2*op.lineWidth+'"':''):'')+'/>'
+  return '<path opacity="'+(op.opacity??1)+'" d="'+op.d+'" fill="'+color(op.fill)+'"'+(op.stroke&&op.lineWidth?' stroke="'+color(op.stroke)+'" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+op.lineWidth+'"'+(op.dash?' stroke-dasharray="'+3*op.lineWidth+' '+2*op.lineWidth+'"':''):'')+'/>'
 }
 async function base64(blob:Blob,signal?:AbortSignal):Promise<string>{
   // Do not reparse or serialize the source image. Only compositor-produced PNGs reach here.
@@ -57,7 +57,10 @@ export async function renderSvg(scene:ExportScene,read:AssetReader,options:Rende
       if(bytes+Math.ceil(image.size/3)*4+256>renderLimits.svgBytes)throw new Error('SVG 内嵌图像超过 48 MiB，请缩小输出尺寸或改用 PNG。')
       const data=await base64(image,options.signal)
       markup='<image x="'+fragment.left+'" y="'+fragment.top+'" width="'+(fragment.right-fragment.left)+'" height="'+(fragment.bottom-fragment.top)+'" preserveAspectRatio="none" href="'+data+'"/>'
-    }else markup=vector(op)
+    }else{
+      const shape=primitive(op)
+      markup=op.transform?'<g transform="matrix('+op.transform.join(' ')+')">'+shape+'</g>':shape
+    }
     const chunk=new Blob([markup])
     bytes+=chunk.size;if(bytes>renderLimits.svgBytes)throw new Error('SVG 大于 48 MiB，请缩小选区或改用 PNG。')
     chunks.push(chunk);drawn++

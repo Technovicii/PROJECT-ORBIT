@@ -1,6 +1,8 @@
 import type { CanvasNode } from './nodes.ts'
 import { bounds, nodeHit, outlinePoints, type WorldBounds } from './nodeGeometry.ts'
 import type { Point } from './viewport.ts'
+import {hasTransform, boxCorners, localToWorld} from './nodeTransform.ts'
+import {geometryPolyline} from './preciseGeometry.ts'
 import { inkIntersectsBox } from './inkGeometry.ts'
 
 export function boxesIntersect(a: WorldBounds, b: WorldBounds) {
@@ -45,6 +47,24 @@ export function segmentHitsBox(a:Point,b:Point,r:WorldBounds,radius=0) {
     corners(r).some(p=>pointSegmentDistance(p,a,b)<=radius)
 }
 export function nodeHitsBox(n:CanvasNode,r:WorldBounds):boolean {
+  if(n.kind==='geometry'){
+    const stroke=n.strokeWidth/2
+    return n.opacity>0&&pathHitsBox(geometryPolyline(n,growBounds(r,stroke),.05),r,stroke)
+  }
+  if(n.kind!=='stroke' && hasTransform(n)){
+    const shape=n.kind==='shape',stroke=shape&&n.stroke!=='transparent'?n.strokeWidth/2:0
+    if(!boxesIntersect(growBounds(bounds(n),stroke),r))return false
+    if((!shape||n.fill!=='transparent')&&corners(r).some(p=>nodeHit(n,p)))return true
+    if(shape&&n.fill==='transparent'&&!stroke)return false
+    let ps:Point[]
+    if(shape&&n.shape==='ellipse'){
+      // Centreline sagitta < .05 world units, even for a 100k bounding box
+      // (the maximum zoom is 4×). Fixed 96-gon edges miss large rotated ovals.
+      const steps=Math.max(32,Math.ceil(2*Math.PI*Math.sqrt(Math.max(n.width,n.height)/(.05*16))))
+      ps=Array.from({length:steps},(_,i)=>{const a=i*2*Math.PI/steps;return localToWorld(n,{x:n.width*(1+Math.cos(a))/2,y:n.height*(1+Math.sin(a))/2})})
+    }else ps=shape?outlinePoints({...n,x:0,y:0}).map(p=>localToWorld(n,p)):boxCorners(n)
+    return ps.some((p,i)=>segmentHitsBox(p,ps[(i+1)%ps.length],r,stroke))
+  }
   if(n.kind==='stroke')return boxesIntersect(bounds(n),r)&&inkIntersectsBox(n,r)
   if(n.kind!=='shape')return boxesIntersect(bounds(n),r)
   const solid=n.fill!=='transparent', stroke=n.stroke!=='transparent'?n.strokeWidth/2:0

@@ -4,6 +4,10 @@ import { treeCurve } from './edgeGeometry'
 import { inspectCanvasImage } from './imageHeader'
 import { loadThumbnailAssetPreview, loadThumbnailScene, readThumbnail, writeThumbnail } from './storage'
 import type { Point } from './viewport'
+import { geometryPath } from './preciseGeometry'
+import { growBounds } from './selectionHit'
+import { hasTransform,nodeMatrix } from './nodeTransform'
+import type { WorldBounds } from './nodeGeometry'
 import { inkPaths } from './inkGeometry'
 
 import { thumbnailPlan, thumbnailWidth, thumbnailHeight } from './thumbnailPlan'
@@ -22,7 +26,7 @@ function textInk(fill: string) {
   const [r,g,b] = [0,2,4].map(i => { const x=parseInt(h.slice(i,i+2),16)/255; return x<=.04045?x/12.92:((x+.055)/1.055)**2.4 })
   return .2126*r + .7152*g + .0722*b > .179 ? '#182431' : '#ffffff'
 }
-function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'|'stroke'}>, scale: number) {
+function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'|'stroke'|'geometry'}>, scale: number) {
   const fontSize = node.kind === 'shape' ? 18 : node.fontSize
   if (!node.text || fontSize * scale < 2 || node.width * scale < 5 || node.height * scale < 4) return
   const align = node.kind === 'shape' ? 'center' : node.align
@@ -58,7 +62,11 @@ function drawNodeText(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{k
   ctx.restore()
 }
 const inkScratch=new WeakMap<CanvasRenderingContext2D,CanvasRenderingContext2D>()
-function drawNode(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'}>, scale: number) {
+function drawNode(ctx: CanvasRenderingContext2D, node: Exclude<CanvasNode,{kind:'image'}>, scale: number, clip:WorldBounds) {
+  if(node.kind==='geometry'){
+    if(node.opacity>0){ctx.globalAlpha=node.opacity;ctx.strokeStyle=node.stroke;ctx.lineWidth=Math.max(.6/scale,node.strokeWidth);ctx.stroke(new Path2D(geometryPath(node,growBounds(clip,Math.max(.6/scale,node.strokeWidth)/2))))}
+    return
+  }
   if(node.kind==='stroke'){
     const {outline,texture}=inkPaths(node)
     ctx.save();ctx.translate(node.x,node.y)
@@ -172,9 +180,13 @@ export async function renderBoardThumbnail(board: Board, signal: AbortSignal): P
         if(edge.label && s*12>=3) {ctx.font='12px system-ui';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText(edge.label.slice(0,28),g.label.x,g.label.y-2)}
         if (++i%64===0) await yieldWork(signal)
       }
+      const clip={left:-plan.tx/s,top:-plan.ty/s,right:(c.width-plan.tx)/s,bottom:(c.height-plan.ty)/s}
       for (const node of plan.visible) {
         check(signal)
-        if (node.kind !== 'image') drawNode(ctx,node,s)
+        ctx.save()
+        try {
+        if(node.kind!=='geometry'&&hasTransform(node)){ctx.transform(...nodeMatrix(node));ctx.translate(-node.x,-node.y)}
+        if (node.kind !== 'image') drawNode(ctx,node,s,clip)
         else {
           // An image too small to occupy a whole preview pixel is represented by
           // its box, not decoded. Actual visible images use only saved previews.
@@ -198,6 +210,7 @@ export async function renderBoardThumbnail(board: Board, signal: AbortSignal): P
             ctx.drawImage(bitmap.image,node.x+(node.width-w)/2,node.y+(node.height-h)/2,w,h)
           }
         }
+        } finally {ctx.restore()}
         if (++i%48===0) await yieldWork(signal)
       }
     }
