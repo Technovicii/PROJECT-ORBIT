@@ -6,6 +6,7 @@ import {
 import { checkedAsset, checkedChanges, checkedNode, cloneCanvasNode, nodeEqual, orderNodes, type CanvasAsset, type CanvasNode, type NodeChange } from './nodes'
 import { checkedEdge, checkedEdgeChanges, edgeEqual, edgeNodeIds, orderEdges, validateGraph, type CanvasEdge, type EdgeChange } from './edges'
 import { checkedGroup, checkedGroupChanges, countMembers, groupEqual, validateMembership, type CanvasGroup, type GroupChange } from './groups'
+import { remapScene, referencedImages, type SceneRows } from './sceneRemap'
 import { checkLayerLocks } from './layerProtection'
 export { CanvasConflictError, CanvasUnavailableError }
 
@@ -507,57 +508,77 @@ export function purgeBoard(id: string, expectedRevision: string): Promise<void> 
   })
 }
 
-/** Remap tie-breaking IDs in sort order so copies preserve paint order even
- * when several nodes have the same z or edges share the same layer. */
-function independentIds(ids: string[]) {
-  const fresh = ids.map(() => uniqueKey()).sort((a,b) => a.localeCompare(b))
-  return new Map(ids.slice().sort((a,b) => a.localeCompare(b)).map((id, i) => [id, fresh[i]]))
-}
-function remapped(map: ReadonlyMap<string,string>, id: string) {
-  const result = map.get(id)
-  if (result === undefined) throw new CanvasError('画布引用异常，未创建不完整的副本。')
-  return result
-}
-export function copyBoard(id: string, expectedRevision: string): Promise<Board> {
-  return transaction('rw', [boards, views, nodes, edges, assets, groups], async () => {
-    const source = expectedBoard(await boards.get(id), expectedRevision, false)
-    const {nodes: originals, edges: relations, groups:originalGroups} = await readScene(source)
-    const sourceView = await views.get(id)
-    if (!validStoredView(sourceView, id)) throw new CanvasError('原画布视角异常，未创建副本。请先重新保存视角。')
-    const suffix = ' · 副本'
-    const now = Date.now()
-    const board = { id: uniqueKey(), revision: uniqueKey(), createdAt: now, updatedAt: now,
-      title: normalizedTitle([...source.title].slice(0, 120 - [...suffix].length).join('') + suffix) }
-    const nodeIds = independentIds(originals.map(n => n.id))
-    const edgeIds = independentIds(relations.map(e => e.id))
-    const groupIds = independentIds(originalGroups.map(g=>g.id))
-    const imageIds = new Map<string,string>()
-    await boards.add(board)
-    // Only copy assets reachable from the saved scene, once per distinct ID;
-    // unreferenced blobs retained solely by the original's undo stack stay there.
-    for (const n of originals) if (n.kind === 'image' && !imageIds.has(n.assetId)) {
-      const original = await assets.get(n.assetId)
-      if (!original) throw new CanvasError('原画布图片缺失，未创建副本。')
-      checkedAsset(original, id)
-      const newId = uniqueKey()
-      await assets.add({ ...original, boardId: board.id, id: newId })
-      imageIds.set(n.assetId, newId)
-    }
-    const copied = originals.map(n => {
-      const base = { ...n, id: remapped(nodeIds, n.id), boardId: board.id, revision: uniqueKey() }
-      if (base.groupId) base.groupId=remapped(groupIds,base.groupId)
-      if (base.kind === 'image') base.assetId = remapped(imageIds, base.assetId)
-      if (base.kind === 'mind' && base.parentId !== null) base.parentId = remapped(nodeIds, base.parentId)
-      return base
+export interface ArchiveSnapshot extends SceneRows { title:string; view:CanvasView; assets:CanvasAsset[] }
+/** One read transaction captures the view, graph and only reachable original
+ * Blob handles. Undo-only and other boards' assets never enter the archive. */
+export function loadArchiveSnapshot(expected:Board,budget:{objects:number;assets:number;sceneBytes:number;points:number},signal?:AbortSignal):Promise<ArchiveSnapshot>{
+  return transaction('r',[boards,views,nodes,edges,assets,groups],async()=>{
+    const board=activeBoard(await previewBoard(expected)),id=board.id
+    const byBoard=<T>(table:Table<T,string>)=>table.where('boardId').equals(id)
+    const counts=await Promise.all([byBoard(nodes).count(),byBoard(edges).count(),byBoard(groups).count()])
+    if(counts.reduce((a,b)=>a+b,0)>budget.objects)throw new CanvasError('画布对象数量超过工程文件限额。')
+    const v=await views.get(id)
+    if(!validStoredView(v,id))throw new CanvasError('原画布视角异常，请重新保存视角后导出。')
+    const rows:SceneRows={nodes:[],edges:[],groups:[]}
+    let text=0,points=0
+    // Cursor reads, not a whole-table toArray(): an oversized board with many
+    // individually valid large strokes/texts stops before retaining them all.
+    await byBoard(nodes).each(n=>{
+      signal?.throwIfAborted()
+      checkedNode(n,id)
+      if(n.kind==='stroke')for(const part of n.paths)points+=part.length
+      text+=('text' in n?n.text.length:n.kind==='image'?n.alt.length:0)+(n.displayName?.length??0)
+      if(points>budget.points||text>budget.sceneBytes)throw new CanvasError('工程笔迹点数或场景文本超过限额。')
+      rows.nodes.push(n)
     })
-    const endpoint = (e: CanvasEdge['from']) => e.kind === 'node' ? { ...e, nodeId: remapped(nodeIds, e.nodeId) } : { ...e }
-    const connections = relations.map(e => edgeRow({ ...e, ...(e.groupId?{groupId:remapped(groupIds,e.groupId)}:{}), id: remapped(edgeIds,e.id), boardId: board.id,
-      revision: uniqueKey(), from: endpoint(e.from), to: endpoint(e.to) }))
-    await groups.bulkAdd(originalGroups.map(g=>({...g,id:remapped(groupIds,g.id),boardId:board.id,revision:uniqueKey()})))
-    await nodes.bulkAdd(copied)
-    await edges.bulkAdd(connections)
-    await views.add({ boardId: board.id, cx: sourceView.cx, cy: sourceView.cy, scale: sourceView.scale, updatedAt: 0, writer: '' })
-    return board
+    await byBoard(edges).each(e=>{
+      signal?.throwIfAborted();const edge=publicEdge(e,id);text+=edge.label.length+(edge.displayName?.length??0)
+      if(text>budget.sceneBytes)throw new CanvasError('工程场景文本超过大小限额。')
+      rows.edges.push(edge)
+    })
+    await byBoard(groups).each(g=>{signal?.throwIfAborted();rows.groups.push(checkedGroup(g,id))})
+    rows.nodes.sort(orderNodes);rows.edges.sort(orderEdges)
+    validateGraph(new Map(rows.nodes.map(n=>[n.id,n])),rows.edges,id)
+    validateMembership(rows.nodes,rows.edges,new Map(rows.groups.map(g=>[g.id,g])))
+    const ids=referencedImages(rows)
+    if(ids.length>budget.assets)throw new CanvasError('图片数量超过工程文件限额。')
+    const images=(await assets.bulkGet(ids)).map(a=>checkedAsset(a!,id))
+    return {title:board.title,view:{cx:v.cx,cy:v.cy,scale:v.scale},...rows,assets:images}
+  })
+}
+export function verifyArchiveSnapshot(expected:Board):Promise<void>{
+  return transaction('r',[boards],async()=>{activeBoard(await previewBoard(expected))})
+}
+async function writeIndependentBoard(snapshot:ArchiveSnapshot,signal?:AbortSignal){
+  const now=Date.now(),board:Board={id:uniqueKey(),title:normalizedTitle(snapshot.title),createdAt:now,updatedAt:now,revision:uniqueKey(),lifecycle:uniqueKey(),contentRevision:uniqueKey()}
+  const out=remapScene(snapshot,board.id),tx=Dexie.currentTransaction!
+  const abort=()=>tx.abort()
+  signal?.throwIfAborted();signal?.addEventListener('abort',abort,{once:true})
+  if(signal){const clean=()=>signal.removeEventListener('abort',abort);tx.on('complete',clean);tx.on('abort',clean);tx.on('error',clean)}
+  const images=snapshot.assets.map(a=>{
+    const id=out.assetIds.get(a.id)
+    if(!id)throw new CanvasError('工程文件包含未引用图片。')
+    return {...a,id,boardId:board.id}
+  })
+  await boards.add(board)
+  await assets.bulkAdd(images);await groups.bulkAdd(out.groups);await nodes.bulkAdd(out.nodes);await edges.bulkAdd(out.edges.map(edgeRow))
+  await views.add({...snapshot.view,boardId:board.id,updatedAt:0,writer:''})
+  signal?.throwIfAborted()
+  return board
+}
+/** Caller provides the wholly validated, private snapshot from inspect. No
+ * staged rows, writes to existing boards, or thumbnail caches to clean up. */
+export function publishArchiveSnapshot(snapshot:ArchiveSnapshot,signal?:AbortSignal){
+  return transaction('rw',[boards,views,nodes,edges,assets,groups],()=>writeIndependentBoard(snapshot,signal))
+}
+export function copyBoard(id:string,expectedRevision:string):Promise<Board>{
+  return transaction('rw',[boards,views,nodes,edges,assets,groups],async()=>{
+    const source=expectedBoard(await boards.get(id),expectedRevision,false)
+    const rows=await readScene(source),view=await views.get(id)
+    if(!validStoredView(view,id))throw new CanvasError('原画布视角异常，未创建副本。请先重新保存视角。')
+    const suffix=' · 副本', title=[...source.title].slice(0,120-[...suffix].length).join('')+suffix
+    const images=(await assets.bulkGet(referencedImages(rows))).map(a=>checkedAsset(a!,id))
+    return writeIndependentBoard({...rows,title,view:{cx:view.cx,cy:view.cy,scale:view.scale},assets:images})
   })
 }
 

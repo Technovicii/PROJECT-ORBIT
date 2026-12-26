@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArchiveRestore, ArrowUpRight, Copy, Ellipsis, Frame, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArchiveRestore, ArrowUpRight, FileArchive, FolderOpen, Copy, Ellipsis, Frame, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import type { RegisterLeaveGuard } from '../navigation'
 import type { Board } from './model'
 import { canvasErrorMessage, copyBoard, createBoard, purgeBoard, restoreBoard, subscribeBoards, trashBoard } from './storage'
@@ -10,6 +10,8 @@ import { CanvasThumbnail } from './CanvasThumbnail'
 import { BoardMenu, BoardPurgeDialog, BoardTime, type MenuChoice } from './CanvasCatalogActions'
 import { newCatalogView, sortBoards, sortOptions, trashSort, type Sort, type Tab } from './catalogView'
 import './canvasCatalog.css'
+import './canvasExport.css'
+const CanvasTransferDialog=lazy(()=>import('./CanvasTransferDialog').then(m=>({default:m.CanvasTransferDialog})))
 
 type Note = { text: string; board?: Board; copy?: boolean }
 type Undo = { board: Board; expires: number }
@@ -21,6 +23,7 @@ const folded = (s: string) => s.trim().toLocaleLowerCase('zh-CN')
 export function CanvasCatalog({ open, registerLeaveGuard, view, initialMessage }: {
   open: (id: string, edit: boolean) => void; registerLeaveGuard: RegisterLeaveGuard; view: ReturnType<typeof newCatalogView>; initialMessage: string
 }) {
+  const [transfer,setTransfer]=useState<Board|'import'|null>(null)
   const [boards, setBoards] = useState<Board[] | null>(null), [readError, setReadError] = useState(''), [attempt, reload] = useState(0)
   const [tab, setTab] = useState<Tab>(view.currentTab), [search, setSearch] = useState(() => view.filters(tab).search), [query, setQuery] = useState(search)
   const [sort, setSort] = useState<Sort>(() => view.filters(tab).sort), [menu, setMenu] = useState<Menu | null>(null)
@@ -56,6 +59,7 @@ export function CanvasCatalog({ open, registerLeaveGuard, view, initialMessage }
   const transition = useRef<{ id: string; next: string | null; visible: boolean; reveal?: boolean } | null>(null)
   const name = useCanvasName(() => {}, copy => { setNotice({ text: '已按当前名称新建空白画布，原画布未被覆盖。', board: copy }) })
   function canLeave() {
+    if(transfer)return false
     if (!lock.current && !decision && !name.blocked()) return true
     if (!decision) setNotice({ text: lock.current ? '正在保存，请稍候。' : '请先保存或取消名称编辑。' })
     return false
@@ -165,6 +169,7 @@ export function CanvasCatalog({ open, registerLeaveGuard, view, initialMessage }
     } }]
     : [{ text: '重命名', icon: <Pencil />, action: () => startRename(menu.board) },
        { text: '创建副本', hint: '图片会独立存储，图多时会增加本地占用。', icon: <Copy />, action: () => void run({type:'copy', board:menu.board}) },
+       { text:'保存可编辑副本', icon:<FileArchive/>,action:()=>setTransfer(menu.board) },
        { text: '移入回收站', icon: <Trash2 />, danger: true, action: () => void run({type:'trash', board:menu.board}) }] : []
   const liveNote = notice?.board && active.find(b => b.id === notice.board?.id)
   return <section className="canvas-catalog cc" aria-labelledby="canvas-catalog-title" ref={scroller}
@@ -173,7 +178,7 @@ export function CanvasCatalog({ open, registerLeaveGuard, view, initialMessage }
       <header><div><div className="canvas-overline" aria-hidden="true">WORKSPACE / CANVAS</div>
         <h2 id="canvas-catalog-title">{tab === 'active' ? '我的画布' : '回收站'}</h2>
         <p className="cc-intro">{tab === 'active' ? '在本机整理想法、草图与方案。' : '移入回收站仍占用本地空间，永久删除后无法恢复。'}</p></div>
-        {tab === 'active' && <button type="button" className="canvas-primary" onClick={() => void run({type:'create'})} disabled={!ready || busy}><Plus />新建画布</button>}</header>
+        {tab === 'active' && <div className="cx-catalog-actions"><button type="button" onClick={()=>{if(canLeave())setTransfer('import')}} disabled={!ready||busy}><FolderOpen/>导入</button><button type="button" className="canvas-primary" onClick={() => void run({type:'create'})} disabled={!ready || busy}><Plus />新建画布</button></div>}</header>
       <div className="cc-tabs" role="group" aria-label="画布列表">
         {(['active','trash'] as const).map(t => <button type="button" key={t} ref={t === tab ? segment : undefined} aria-pressed={t === tab} onClick={() => switchTab(t)}>
           {t === 'active' ? <Frame /> : <Trash2 />}{t === 'active' ? '我的画布' : '回收站'} <span>{ready ? (t === 'active' ? active.length : trashed.length) : '…'}</span></button>)}</div>
@@ -210,6 +215,9 @@ export function CanvasCatalog({ open, registerLeaveGuard, view, initialMessage }
       </div>}
     </div>
     {menu && <BoardMenu anchor={menu.anchor} choices={menuChoices} close={restore => { setMenu(null); if (restore) refocus(menu.board.id) }} />}
+    {transfer&&<Suspense fallback={<p className="cx-pending" role="status">正在准备文件工具…</p>}><CanvasTransferDialog board={transfer==='import'?undefined:transfer}
+      close={()=>{setTransfer(null);if(transfer!=='import')focusAfter.current=transfer.id}}
+      openBoard={b=>{setTransfer(null);view.remember(b.id);view.update(tab,{scroll:scroller.current?.scrollTop??0});open(b.id,false)}}/></Suspense>}
     {decision && <BoardPurgeDialog board={decision} current={ready && trashed.some(b => b.id === decision.id && b.revision === decision.revision)}
       busy={busy} failure={decisionError} confirm={() => void destroy()} cancel={() => closeDecision(decision.id)} />}
   </section>

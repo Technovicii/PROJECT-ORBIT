@@ -1,4 +1,11 @@
-import { Pencil,Eraser } from 'lucide-react'
+import { Pencil,Eraser,Download,FileImage,FileArchive } from 'lucide-react'
+import { lazy, Suspense } from 'react'
+import type { SelectionKey } from './selectionGeometry'
+import { BoardMenu } from './CanvasCatalogActions'
+import { CanvasFileDialog } from './CanvasFileDialog'
+import './canvasExport.css'
+const CanvasExportDialog=lazy(()=>import('./CanvasExportDialog').then(m=>({default:m.CanvasExportDialog})))
+const CanvasTransferDialog=lazy(()=>import('./CanvasTransferDialog').then(m=>({default:m.CanvasTransferDialog})))
 import { CanvasInkTools } from './CanvasInkTools'
 import { useCanvasInk } from './useCanvasInk'
 import { Layers, Magnet, Grid2X2, Scan } from 'lucide-react'
@@ -69,6 +76,9 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
 }) {
   const [board, setBoard] = useState(session.board)
   const retired=useRef(false)
+  const exportTrigger=useRef<HTMLButtonElement>(null),preparing=useRef<AbortController|null>(null)
+  const [exportMenu,setExportMenu]=useState<HTMLButtonElement|null>(null),[exportBusy,setExportBusy]=useState(false)
+  const [fileDialog,setFileDialog]=useState<{kind:'work'|'archive';board:Board;keys:SelectionKey[];view:CanvasView;surface:HTMLElement}|null>(null)
   const onExpired=useLive((reason:string, draft?:TextDraft)=>freeze(reason,draft))
   const scene=useCanvasScene(session.board,onExpired)
   const currentBoard=scene.state?.board??board
@@ -504,7 +514,36 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     },e=>{if(live&&!retired.current)setWatchError(canvasErrorMessage(e))})
     return ()=>{live=false;stop()}
   },[session.board.id,session.board.lifecycle,onExpired,watchAttempt])
+  const fileState=useLive(()=>({
+    draft:!!name.editing||!!scene.edit||!!edgeEdit||!!deletePrompt||!!v4.confirmation||viewport.gestureActive||ink.active(),
+    pending:!!scene.snapshot()?.busy||ink.dirty()||imports.locked()||actionLock.current,
+    error:!!ink.localError||!!scene.snapshot()?.error||!!scene.readError,
+  }))
+  async function startExport(kind:'work'|'archive'){
+    if(preparing.current||fileDialog)return
+    const op=new AbortController();preparing.current=op;setExportBusy(true)
+    try{
+      if(fileState().draft)throw new Error('请先完成或取消当前编辑，再导出画布。')
+      const started=Date.now()
+      for(;;){
+        const state=fileState()
+        if(op.signal.aborted||retired.current||!saver.current)return
+        if(state.error)throw new Error('尚有未保存的操作，请先处理保存错误再导出。')
+        if(!state.pending)break
+        if(Date.now()-started>15000)throw new Error('仍在保存，请在操作完成后重新导出。')
+        await new Promise(resolve=>setTimeout(resolve,35))
+      }
+      if(!await saver.current?.flush())throw new Error('视角保存未完成，请重试后再导出。')
+      const b=scene.snapshot()?.board,surface=viewport.surfaceRef.current
+      if(op.signal.aborted||!b||!surface||retired.current)return
+      setNotice('');setFileDialog({kind,board:b,keys:[...v4.keys],view:{...viewport.getView()},surface})
+    }catch(e){if(!retired.current)setNotice(e instanceof Error?e.message:'暂时无法导出，请重试。')}
+    finally{if(preparing.current===op){preparing.current=null;setExportBusy(false)}}
+  }
+  function cancelPreparing(){preparing.current?.abort();preparing.current=null;setExportBusy(false);requestAnimationFrame(()=>exportTrigger.current?.focus({preventScroll:true}))}
+  function endExport(){setFileDialog(null);requestAnimationFrame(()=>exportTrigger.current?.focus({preventScroll:true}))}
   function canLeave() {
+    if(fileDialog||preparing.current)return false
     if (name.blocked()) { setNotice('名称尚未保存。请先确认、取消或处理名称冲突，再离开画布。'); return false }
     if(edgeEdit){setNotice('连线标签仍未提交，请完成或取消。');return false}
     if(deletePrompt||v4.confirmation){setNotice('请先完成或取消删除确认。');return false}
@@ -513,7 +552,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     if (saver.current?.dirty()) {setNotice('正在保护尚未保存的视角。保存后请再次离开；若保存失败，可点击重试。');void saver.current.flush();return false}
     return true
   }
-  useCanvasGuard(registerLeaveGuard, () => ink.dirty() || name.blocked() || !!saver.current?.dirty()||scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||!!v4.confirmation||imports.locked()||actionLock.current||viewport.gestureActive, canLeave)
+  useCanvasGuard(registerLeaveGuard, () => !!preparing.current || ink.dirty() || name.blocked() || !!saver.current?.dirty()||scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||!!v4.confirmation||imports.locked()||actionLock.current||viewport.gestureActive, canLeave)
   const saveFailed = !!ink.localError || save === 'failed' || !!name.error||!!scene.state?.error
   const isSaving = ink.count>0 || name.busy || save === 'saving'||!!scene.state?.busy||imports.busy
   const status = saveFailed ? '保存失败' : isSaving ? '保存中' : scene.readError?'读取失败':!scene.state?'读取中': name.dirty ? '名称待确认' : scene.edit?(scene.draftBusy?'草稿保存中':'正文待提交') : edgeEdit?'标签待提交':'已保存'
@@ -598,7 +637,8 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
         <Tool label="多选模式" pressed={v4.touch} action={()=>{setTool('select');v4.setTouch(!v4.touch);viewport.surfaceRef.current?.focus()}}><Scan/></Tool>
         <Tool label="智能吸附" pressed={v4.smart} action={()=>v4.setSmart(!v4.smart)}><Magnet/></Tool>
         <Tool label="网格吸附" pressed={v4.grid} action={()=>v4.setGrid(!v4.grid)}><Grid2X2/></Tool>
-      </div></div>
+      </div>
+      <button type="button" className="canvas-export-trigger canvas-float" ref={exportTrigger} aria-label="导出" title="导出" aria-haspopup="menu" aria-expanded={!!exportMenu} disabled={exportBusy||!scene.state} onClick={e=>setExportMenu(exportMenu?null:e.currentTarget)}><Download/><span>导出</span></button></div>
       {v4.scope&&<div className="canvas-group-crumb canvas-float"><button onClick={()=>v4.exitScope()}>返回画布</button><span>／ {v4.groups.find(g=>g.id===v4.scope)?.name} · 组内编辑</span></div>}
       {watchError&&<div className="canvas-message canvas-float" role="alert">无法同步画布状态：{watchError} <button onClick={()=>retryWatch(n=>n+1)}>重试同步</button></div>}
       {scene.readError&&<div className="canvas-message canvas-float" role="alert">{scene.readError}<button onClick={scene.reload}>重试读取画布</button></div>}
@@ -612,6 +652,14 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
       {notice && <div className="canvas-message canvas-float" role="status"><span>{notice}</span><Tool label="关闭提示消息" action={() => setNotice('')}><X /></Tool></div>}
       {imports.failures.length>0&&<div className="canvas-image-failures canvas-float" role="alert"><strong>图片导入失败</strong><ul>{imports.failures.map((f,i)=><li key={i}>{f.file.name}：{f.error}</li>)}</ul><button disabled={uiLocked} onClick={imports.retry}>重试导入</button><button onClick={imports.clear}>清除失败提示</button></div>}
     </div>
+    {exportMenu&&<BoardMenu anchor={exportMenu} choices={[
+      {text:'导出作品',icon:<FileImage/>,action:()=>void startExport('work')},
+      {text:'保存可编辑副本',icon:<FileArchive/>,action:()=>void startExport('archive')},
+    ]} close={focus=>{setExportMenu(null);if(focus)exportTrigger.current?.focus({preventScroll:true})}}/>}
+    {exportBusy&&<CanvasFileDialog title="准备导出" eyebrow="本地文件" close={cancelPreparing}><div className="cx-transfer" role="status">正在等待内容与视角保存。取消导出不会取消原来的保存。</div></CanvasFileDialog>}
+    {fileDialog&&<Suspense fallback={<CanvasFileDialog title="准备文件工具" eyebrow="本地文件" close={endExport}><p className="cx-transfer" role="status">正在打开文件面板…</p></CanvasFileDialog>}>{fileDialog.kind==='work'?
+      <CanvasExportDialog board={fileDialog.board} keys={fileDialog.keys} view={fileDialog.view} surface={fileDialog.surface} close={endExport}/>:
+      <CanvasTransferDialog board={fileDialog.board} close={endExport}/>}</Suspense>}
     <input hidden ref={fileInput} aria-label="选择本地图片" data-canvas-image-input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={e=>{filesAt(Array.from(e.target.files??[]),center());e.target.value=''}}/>
     <div className="canvas-tools canvas-float" role="group" aria-label="画布工具">
       {toolItems.map(item=><Tool key={item.tool} label={item.label} pressed={item.tool==='rectangle'?['rectangle','ellipse','diamond'].includes(tool):tool===item.tool} action={()=>activate(item.tool)} disabled={!!scene.edit||!scene.state}>{item.icon}</Tool>)}
