@@ -1,5 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Check, CircleHelp, Crosshair, Hand, Minus, Plus, RotateCw, X, MousePointer2, Type, StickyNote, Shapes, Image as ImageIcon, Undo2, Redo2 } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Check, CircleHelp, Crosshair, Hand, Minus, Plus, RotateCw, X, MousePointer2, Type, StickyNote, Shapes, Image as ImageIcon, Undo2, Redo2, Link2, Network, Maximize } from 'lucide-react'
 import { useCanvasGuard } from './useCanvasGuard'
 import type { RegisterLeaveGuard } from '../navigation'
 import { uniqueKey, type Board, type CanvasView } from './model'
@@ -12,9 +12,15 @@ import { useCanvasName } from './useCanvasName'
 import { useCanvasScene } from './useCanvasScene'
 import { CanvasElement, CanvasEditActions } from './CanvasElements'
 import { CanvasProperties, CanvasSelectionBar, type NodeAction } from './CanvasProperties'
-import { createNode, type CanvasNode, type CanvasAsset } from './nodes'
+import { createNode, type CanvasNode, type CanvasAsset, type MindNode } from './nodes'
+import { CanvasEdges, CanvasEdgeControls } from './CanvasEdges'
+import { edgeGeometry, validEdgePlacement, sameEndpoint } from './edgeGeometry'
+import { createEdge, checkedEdge, edgeKey, edgeNodeIds, type CanvasEdge } from './edges'
+import type { EdgeGesture } from './edgeInteraction'
+import { mindRoot, mindChildren, mindDescendants, hiddenMindIds, mindDraft, mindEdit, mindReparent, mindMoveRoot, mindDelete, mindOrganize, mindReorder, mindTreeLines } from './mindmap'
+import { MindControls, EdgeControls, CanvasTargetPanel, MindDeleteDialog, type MindAction, type DeletePrompt } from './CanvasRelationUI'
 import type { NodeGesture } from './elementInteraction'
-import { moveBox, visibleNodes, type CanvasTool } from './nodeGeometry'
+import { hitNode, moveBox, visibleNodes, type CanvasTool } from './nodeGeometry'
 import { useCanvasImports } from './useCanvasImports'
 import { imageSizeForView, localImageFiles } from './imageAssets'
 
@@ -35,6 +41,7 @@ const toolItems: {tool:CanvasTool;label:string;icon:ReactNode}[]=[
   {tool:'select',label:'选择工具',icon:<MousePointer2/>},{tool:'hand',label:'平移工具',icon:<Hand/>},
   {tool:'text',label:'文字工具',icon:<Type/>},{tool:'note',label:'便签工具',icon:<StickyNote/>},
   {tool:'rectangle',label:'形状工具',icon:<Shapes/>},{tool:'image',label:'图片工具',icon:<ImageIcon/>},
+  {tool:'line',label:'连线工具',icon:<Link2/>},{tool:'mind',label:'思维导图工具',icon:<Network/>},
 ]
 export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuard }: {
   session: CanvasSession; editOnOpen: boolean; onExit: () => void; registerLeaveGuard: RegisterLeaveGuard
@@ -53,6 +60,21 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
   const [shapeMenu,setShapeMenu]=useState(false)
   const [properties,setProperties]=useState(false)
   const [menu,setMenu]=useState(false)
+  const [targetMode,setTargetMode]=useState<'move'|'connect'|null>(null)
+  const [deletePrompt,setDeletePrompt]=useState<DeletePrompt|null>(null)
+  const [edgeEdit,setEdgeEdit]=useState<{edge:CanvasEdge;text:string}|null>(null)
+  const edgeWrite=useRef(false)
+  const graphNodes=useMemo(()=>{
+    if(scene.edit?.node.kind!=='mind')return scene.nodes
+    const id=scene.edit.node.id,existing=scene.state?.nodes.find(n=>n.id===id)
+    const draft=scene.nodes.find(n=>n.id===id)
+    const rest=scene.nodes.filter(n=>n.id!==id)
+    return existing?[...rest,{...existing,width:draft?.width??existing.width,height:draft?.height??existing.height}]:rest
+  },[scene.nodes,scene.edit,scene.state])
+  const hidden=useMemo(()=>hiddenMindIds(graphNodes),[graphNodes])
+  const inputNodes=useMemo(()=>scene.nodes.filter(n=>!hidden.has(n.id)||scene.edit?.node.id===n.id),[scene.nodes,hidden,scene.edit?.node.id])
+  const inputEdges=useMemo(()=>scene.edges.filter(e=>!edgeNodeIds(e).some(id=>hidden.has(id))),[scene.edges,hidden])
+  const focusAfterEdit=useRef<string|null>(null)
   const fileInput=useRef<HTMLInputElement>(null)
   const actionLock=useRef(false)
   const [ratioBusy,setRatioBusy]=useState(false)
@@ -85,17 +107,125 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
     const size=imageSizeForView(image.width,image.height,importViewport.current.size,importViewport.current.view.scale)
     const asset:CanvasAsset={id:uniqueKey(),boardId:board.id,...image}
     const node={...createNode('image',board.id,{x:anchor.x-size.width/2,y:anchor.y-size.height/2,...size},topZ()),assetId:asset.id,alt:file.name.slice(0,200)} as CanvasNode
-    scene.setSelected(node.id)
+    scene.setSelectedEdge(null);scene.setSelected(node.id)
     return scene.execute({changes:[{before:null,after:node}],assets:[asset]})
   })
   function topZ(){return Math.max(0,...scene.nodes.map(n=>n.z))+1}
-  function locked(){return scene.locked()||!!scene.edit||name.blocked()||!!name.editing||imports.locked()||actionLock.current}
-  function select(id:string|null){if(scene.edit)return;scene.setSelected(id);if(id!==scene.selected){setProperties(false);setMenu(false)}}
+  function locked(){return scene.locked()||!!scene.edit||!!edgeEdit||!!deletePrompt||name.blocked()||!!name.editing||imports.locked()||actionLock.current}
+  function select(id:string|null){if(scene.edit||edgeEdit||deletePrompt)return;scene.setSelected(id);scene.setSelectedEdge(null);if(id!==scene.selected){setProperties(false);setMenu(false);setTargetMode(null)}}
+  function selectEdge(id:string|null){if(scene.edit||edgeEdit||deletePrompt)return;scene.setSelected(null);scene.setSelectedEdge(id);setProperties(false);setMenu(false);setTargetMode(null)}
+  function selectedEdge(){return inputEdges.find(e=>e.id===scene.selectedEdge)}
+  function focusNode(id:string){
+    focusAfterEdit.current=id
+    requestAnimationFrame(()=>{
+      if(focusAfterEdit.current!==id)return
+      const el=viewport.surfaceRef.current?.querySelector<HTMLElement>('.canvas-node[data-canvas-node-id="'+CSS.escape(id)+'"]')
+      if(el&&!el.querySelector('textarea')){focusAfterEdit.current=null;el.focus({preventScroll:true})}
+    })
+  }
+  async function commitEditor(){
+    const d=scene.edit
+    if(await scene.commitEdit()&&d?.node.kind==='mind')focusNode(d.node.id)
+  }
+  function mindCommand(changes:ReturnType<typeof mindEdit>) {if(changes.length)void scene.execute({changes})}
+  function safeMind(action:()=>void){try{action()}catch(e){setNotice(canvasErrorMessage(e))}}
+  function startMind(mode:'root'|'child'|'sibling',point:Point,nodeId:string|null=null){
+    if(locked())return
+    safeMind(()=>{let n=mindDraft(scene.nodes,board.id,nodeId,mode,point,topZ());if(mode==='root'){const accent=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();if(/^#[\da-f]{6}$/i.test(accent))n={...n,fill:accent,color:'#07181d'}};setTool('select');setMenu(false);setTargetMode(null);select(n.id);scene.begin(n,true)})
+  }
+  function patchEdge(next:CanvasEdge,fromLabel=false){
+    if(scene.locked()||(!fromLabel&&locked()))return Promise.resolve(false)
+    const before=scene.edges.find(e=>e.id===next.id)??null
+    try{
+      checkedEdge(next,board.id)
+      if(scene.edges.some(e=>e.id!==next.id&&edgeKey(e)===edgeKey(next)))throw new Error('相同端点与样式的连线已存在。')
+      if((!before||!sameEndpoint(before.from,next.from)||!sameEndpoint(before.to,next.to))&&!validEdgePlacement(next.from,next.to,inputNodes,viewport.getView().scale))throw new Error('不允许自连或零长度连线。')
+    }catch(e){setNotice(e instanceof Error?e.message:canvasErrorMessage(e));return Promise.resolve(false)}
+    return scene.execute({changes:[],edgeChanges:[{before,after:next}]})
+  }
+  function commitEdge(action:EdgeGesture) {
+    if(locked())return
+    showHelp(false)
+    if(action.type==='create'){
+      const edge=createEdge(board.id,action.from,action.to)
+      void patchEdge(edge).then(ok=>{if(ok){setTool('select');selectEdge(edge.id)}})
+    }else{
+      const edge=scene.edges.find(e=>e.id===action.edge.id)
+      if(edge&&edge.revision===action.edge.revision)void patchEdge({...edge,[action.side]:action.endpoint})
+    }
+  }
+  function editEdge(id:string){
+    const edge=inputEdges.find(e=>e.id===id);if(!edge||locked())return
+    selectEdge(id);setEdgeEdit({edge,text:edge.label})
+  }
+  async function submitEdge(){
+    if(!edgeEdit||scene.locked())return
+    const actual=scene.edges.find(e=>e.id===edgeEdit.edge.id)
+    if(!actual||actual.revision!==edgeEdit.edge.revision){setNotice('连线已变化，草稿未覆盖新记录。请复制标签后取消。');return}
+    if(actual.label===edgeEdit.text){setEdgeEdit(null);return}
+    edgeWrite.current=true
+    if(await patchEdge({...actual,label:edgeEdit.text},true)){setEdgeEdit(null);edgeWrite.current=false}
+  }
+  function cancelEdge(){if(scene.state?.busy)return;if(edgeWrite.current&&scene.state?.error)scene.discard();edgeWrite.current=false;setEdgeEdit(null);viewport.surfaceRef.current?.focus()}
+  async function retryScene(){if(await scene.retry()){if(edgeWrite.current){edgeWrite.current=false;setEdgeEdit(null)}else if(scene.edit?.node.kind==='mind')focusNode(scene.edit.node.id)}}
+  async function deleteEdge(){const edge=selectedEdge();if(!edge||locked())return;if(await scene.execute({changes:[],edgeChanges:[{before:edge,after:null}]}))selectEdge(null)}
+  function fitNodes(nodes:CanvasNode[],allEdges=false){
+    const area=nodes.filter(n=>!hidden.has(n.id)).map(n=>({x:n.x,y:n.y,width:n.width,height:n.height}))
+    if(allEdges)for(const edge of inputEdges)for(const ep of [edge.from,edge.to])if(ep.kind==='point')area.push({...ep,width:0,height:0})
+    if(!area.length){viewport.resetOrigin();return}
+    const b={left:Math.min(...area.map(n=>n.x)),top:Math.min(...area.map(n=>n.y)),right:Math.max(...area.map(n=>n.x+n.width)),bottom:Math.max(...area.map(n=>n.y+n.height))}
+    viewport.fitWorldRect(b)
+    if((b.right-b.left)*.1>viewport.size.width||(b.bottom-b.top)*.1>viewport.size.height)setNotice('画布已缩至 10% 的最小倍率，范围仍超出屏幕，可平移查看。')
+  }
+  function foldMind(id:string){
+    if(locked())return
+    const node=scene.nodes.find(n=>n.id===id)
+    if(node?.kind!=='mind')return
+    safeMind(()=>{if(!node.collapsed&&scene.selected&&mindDescendants(scene.nodes,id).some(n=>n.id===scene.selected))select(id)
+      mindCommand(mindEdit(scene.nodes,{...node,collapsed:!node.collapsed}));focusNode(id)})
+  }
+  function mindAction(action:MindAction){
+    const node=selectedNode();if(node?.kind!=='mind'||locked())return
+    safeMind(()=>{
+      if(action==='edit'){editNode(node.id);return}
+      if(action==='child'||action==='sibling'){startMind(action==='sibling'&&node.parentId!==null?'sibling':'child',{x:node.x+node.width+70,y:node.y},node.id);return}
+      if(action==='fold'){foldMind(node.id);return}
+      if(action==='move'||action==='connect'){setTargetMode(action==='move'?'move':'connect');return}
+      if(action==='organize'){mindCommand(mindOrganize(scene.nodes,node.id));return}
+      if(action==='focus'){fitNodes([node,...mindDescendants(scene.nodes,node.id)]);return}
+      if(action==='up'||action==='down'){mindCommand(mindReorder(scene.nodes,node.id,action==='up'?-1:1));return}
+      if(action==='delete'){
+        const desc=mindDescendants(scene.nodes,node.id)
+        if(!desc.length&&node.parentId!==null){void scene.execute({changes:mindDelete(scene.nodes,node.id,'branch')}).then(ok=>{if(ok){scene.setSelected(node.parentId);if(node.parentId)focusNode(node.parentId)}});return}
+        const ids=new Set([node.id,...desc.map(n=>n.id)])
+        const count=(set:Set<string>)=>scene.edges.filter(e=>edgeNodeIds(e).some(id=>set.has(id))).length
+        setDeletePrompt({node,descendants:desc.length,branchEdges:count(ids),promoteEdges:count(new Set([node.id])),boardRevision:currentBoard.revision})
+      }
+    })
+  }
+  async function confirmDelete(strategy:'promote'|'branch'){
+    const prompt=deletePrompt
+    if(!prompt||scene.locked())return
+    if(currentBoard.revision!==prompt.boardRevision||scene.nodes.find(n=>n.id===prompt.node.id)?.revision!==prompt.node.revision){
+      setNotice('导图已改变，请重新检查删除范围。');setDeletePrompt(null);return
+    }
+    try{
+      const changes=mindDelete(scene.nodes,prompt.node.id,strategy)
+      setDeletePrompt(null)
+      if(await scene.execute({changes})){scene.setSelected(prompt.node.parentId);if(prompt.node.parentId)focusNode(prompt.node.parentId)}
+    }catch(e){setNotice(canvasErrorMessage(e));setDeletePrompt(null)}
+  }
+  function confirmTarget(id:string,placement:'child'|'before'|'after'){
+    const node=selectedNode();if(!node||locked())return
+    if(targetMode==='move'&&node.kind==='mind')safeMind(()=>{mindCommand(mindReparent(scene.nodes,node.id,id,placement));setTargetMode(null);focusNode(node.id)})
+    else if(targetMode==='connect'){const edge=createEdge(board.id,{kind:'node',nodeId:node.id,anchor:'auto'},{kind:'node',nodeId:id,anchor:'auto'});void patchEdge(edge).then(ok=>{if(ok){setTargetMode(null);selectEdge(edge.id)}})}
+  }
   function selectedNode(){return scene.nodes.find(n=>n.id===scene.selected)}
   function create(action:NodeGesture) {
     if(locked())return
     showHelp(false)
     if(action.type==='create'){
+      if(action.kind==='mind'){if(hitNode(inputNodes,{x:action.box.x,y:action.box.y},viewport.getView().scale)){setNotice('请在空白处创建新的导图中心。');return};startMind('root',{x:action.box.x,y:action.box.y});return}
       const kind=action.kind==='text'||action.kind==='note'?action.kind:'shape'
       let node=createNode(kind,board.id,action.box,topZ())
       if(node.kind==='shape')node={...node,shape:action.kind as 'rectangle'|'ellipse'|'diamond'}
@@ -105,6 +235,14 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
     }else {
       const old=scene.nodes.find(n=>n.id===action.id)
       if(!old||old.revision!==action.node.revision)return
+      if(old.kind==='mind'){
+        safeMind(()=>{
+          if(old.parentId===null)mindCommand(mindMoveRoot(scene.nodes,old.id,{x:action.box.x,y:action.box.y}))
+          else if(action.type==='move'&&action.targetId)mindCommand(mindReparent(scene.nodes,old.id,action.targetId,action.placement??'child'))
+          else setNotice('请选择同一棵导图中的有效目标，释放到空白不会断开分支。')
+        })
+        return
+      }
       patch({...old,...action.box})
     }
   }
@@ -130,6 +268,8 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
   }
   async function nodeAction(action:NodeAction){
     const node=selectedNode();if(!node||locked())return
+    if(action==='connect'){setTargetMode('connect');return}
+    if(node.kind==='mind'){if(action==='delete')mindAction('delete');return}
     if(action==='edit'){editNode(node.id);return}
     if(action==='delete'){if(await scene.execute({changes:[{before:node,after:null}]})){select(null);viewport.surfaceRef.current?.focus()}return}
     if(action==='copy'){
@@ -168,23 +308,43 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
       return false
     }
     if(event.altKey)return false
-    if(event.key==='Delete'||event.key==='Backspace'){void nodeAction('delete');return true}
+    const edge=selectedEdge()
+    if(event.key==='Delete'||event.key==='Backspace'){if(edge)void deleteEdge();else void nodeAction('delete');return true}
+    if(edge&&(event.key==='Enter'||event.key==='F2')){editEdge(edge.id);return true}
     const chosen=selectedNode()
+    if(chosen?.kind==='mind'&&tool==='select'){
+      if(event.key==='Tab'&&!event.shiftKey){mindAction('child');return true}
+      if(event.key==='Enter'){mindAction('sibling');return true}
+      if(event.key==='F2'){mindAction('edit');return true}
+    }
     if(chosen&&tool==='select'&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
       const d=event.shiftKey?10:1
-      patch({...chosen,...moveBox(chosen,{x:event.key==='ArrowRight'?d:event.key==='ArrowLeft'?-d:0,y:event.key==='ArrowDown'?d:event.key==='ArrowUp'?-d:0})})
+      const pos=moveBox(chosen,{x:event.key==='ArrowRight'?d:event.key==='ArrowLeft'?-d:0,y:event.key==='ArrowDown'?d:event.key==='ArrowUp'?-d:0})
+      if(chosen.kind==='mind'){if(chosen.parentId===null)safeMind(()=>mindCommand(mindMoveRoot(scene.nodes,chosen.id,pos)));else if(event.key==='ArrowUp'||event.key==='ArrowDown')safeMind(()=>mindCommand(mindReorder(scene.nodes,chosen.id,event.key==='ArrowUp'?-1:1)))}
+      else patch({...chosen,...pos})
       return true
     }
-    const shortcut:Record<string,CanvasTool>={v:'select',h:'hand',t:'text',n:'note',s:'rectangle',i:'image'}
+    const shortcut:Record<string,CanvasTool>={v:'select',h:'hand',t:'text',n:'note',s:'rectangle',i:'image',l:'line',m:'mind'}
     const next=shortcut[event.key.toLowerCase()];if(next){activate(next);return true}
     return false
   }
   const viewport = useCanvasViewport({ initialView: session.view, onChange: changed, onCommit: commit,
     elements:{
-      getTool:()=>tool,getSelected:()=>scene.selected,nodes:()=>scene.nodes,onSelect:select,commit:create,edit:editNode,keyboard:key,
-      canStart:()=>!locked(),contextMenu:(id)=>{select(id);if(id)setMenu(true)},escape:()=>{if(menu||properties||shapeMenu){setMenu(false);setProperties(false);setShapeMenu(false);return true}return false}
+      getTool:()=>tool,getSelected:()=>scene.selected,nodes:()=>inputNodes,onSelect:select,commit:create,edit:editNode,keyboard:key,edges:()=>inputEdges,getSelectedEdge:()=>scene.selectedEdge,onSelectEdge:selectEdge,commitEdge,editEdge,onEdgeError:setNotice,edgeContextMenu:id=>selectEdge(id),
+      canStart:()=>!locked(),contextMenu:(id)=>{select(id);if(id)setMenu(true)},escape:()=>{if(menu||properties||shapeMenu||targetMode){setMenu(false);setProperties(false);setShapeMenu(false);setTargetMode(null);return true}if(scene.selected||scene.selectedEdge){select(null);viewport.surfaceRef.current?.focus({preventScroll:true});return true}return false}
     }})
   useLayoutEffect(()=>{importViewport.current={size:viewport.size,view:viewport.view}},[viewport.size,viewport.view])
+  useLayoutEffect(()=>{
+    const id=focusAfterEdit.current
+    if(!id||scene.state?.busy||scene.edit)return
+    const element=viewport.surfaceRef.current?.querySelector<HTMLElement>('[data-canvas-node-id="'+CSS.escape(id)+'"].canvas-node')
+    if(!element)return
+    focusAfterEdit.current=null;element.focus({preventScroll:true})
+    const box=element.getBoundingClientRect(),surface=viewport.surfaceRef.current?.getBoundingClientRect()
+    if(surface&&(box.left<surface.left+8||box.right>surface.right-8||box.top<surface.top+64||box.bottom>surface.bottom-8)){
+      const n=scene.nodes.find(n=>n.id===id);if(n)viewport.centerOn({x:n.x+n.width/2,y:n.y+n.height/2})
+    }
+  })
   const editorViewport=useRef(viewport)
   useLayoutEffect(()=>{editorViewport.current=viewport})
   const editId=scene.edit?.node.id
@@ -241,19 +401,28 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
   },[editId])
   function canLeave() {
     if (name.blocked()) { setNotice('名称尚未保存。请先确认、取消或处理名称冲突，再离开画布。'); return false }
+    if(edgeEdit){setNotice('连线标签仍未提交，请完成或取消。');return false}
+    if(deletePrompt){setNotice('请先完成或取消删除确认。');return false}
     if(scene.edit){scene.flushDraft();setNotice('正文仍是草稿，请完成或取消编辑后离开。');return false}
-    if(scene.hasUnsaved()||imports.locked()||actionLock.current||viewport.gestureActive){setNotice('画布仍有未保存内容或进行中的操作。请完成保存、重试或明确取消后离开。');return false}
+    if(scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||imports.locked()||actionLock.current||viewport.gestureActive){setNotice('画布仍有未保存内容或进行中的操作。请完成保存、重试或明确取消后离开。');return false}
     if (saver.current?.dirty()) {setNotice('正在保护尚未保存的视角。保存后请再次离开；若保存失败，可点击重试。');void saver.current.flush();return false}
     return true
   }
-  useCanvasGuard(registerLeaveGuard, () => name.blocked() || !!saver.current?.dirty()||scene.hasUnsaved()||imports.locked()||actionLock.current||viewport.gestureActive, canLeave)
+  useCanvasGuard(registerLeaveGuard, () => name.blocked() || !!saver.current?.dirty()||scene.hasUnsaved()||!!edgeEdit||!!deletePrompt||imports.locked()||actionLock.current||viewport.gestureActive, canLeave)
   const saveFailed = save === 'failed' || !!name.error||!!scene.state?.error
   const isSaving = name.busy || save === 'saving'||!!scene.state?.busy||imports.busy
-  const status = saveFailed ? '保存失败' : isSaving ? '保存中' : scene.readError?'读取失败':!scene.state?'读取中': name.dirty ? '名称待确认' : scene.edit?(scene.draftBusy?'草稿保存中':'正文待提交') : '已保存'
-  const uiLocked=!scene.state||!!scene.state.busy||!!scene.state.error||!!scene.edit||name.busy||!!name.editing||imports.busy||ratioBusy
-  const selectLive=useLive(select),editLive=useLive(editNode),textLive=useLive(scene.changeText),commitLive=useLive(()=>void scene.commitEdit()),cancelLive=useLive(scene.cancelEdit)
+  const status = saveFailed ? '保存失败' : isSaving ? '保存中' : scene.readError?'读取失败':!scene.state?'读取中': name.dirty ? '名称待确认' : scene.edit?(scene.draftBusy?'草稿保存中':'正文待提交') : edgeEdit?'标签待提交':'已保存'
+  const uiLocked=!scene.state||!!scene.state.busy||!!scene.state.error||!!scene.edit||!!edgeEdit||!!deletePrompt||name.busy||!!name.editing||imports.busy||ratioBusy
+  const selectLive=useLive(select),editLive=useLive(editNode),textLive=useLive(scene.changeText),commitLive=useLive(()=>void commitEditor()),cancelLive=useLive(scene.cancelEdit)
   const preview=viewport.preview
-  const previewNodes=preview&&preview.type!=='create'? scene.nodes.map(n=>n.id===preview.id?{...n,...preview.box}:n):scene.nodes
+  const rootMove=preview?.type==='move'&&preview.node.kind==='mind'&&preview.node.parentId===null?preview:null
+  const previewRoot=rootMove?.node??null
+  const movingIds=useMemo(()=>previewRoot?new Set([previewRoot.id,...mindDescendants(graphNodes,previewRoot.id).map(n=>n.id)]):null,[previewRoot,graphNodes])
+  const previewNodes=preview&&preview.type!=='create'?inputNodes.map(n=>movingIds?.has(n.id)&&previewRoot?{...n,x:n.x+preview.box.x-previewRoot.x,y:n.y+preview.box.y-previewRoot.y}:n.id===preview.id&&n.kind!=='mind'?{...n,...preview.box}:n):inputNodes
+  const treeLines=useMemo(()=>mindTreeLines(movingIds&&rootMove&&previewRoot?graphNodes.map(n=>movingIds.has(n.id)?{...n,x:n.x+rootMove.box.x-previewRoot.x,y:n.y+rootMove.box.y-previewRoot.y}:n):graphNodes),[graphNodes,movingIds,rootMove,previewRoot])
+  const chosenEdge=selectedEdge()
+  const edgeMiddle=chosenEdge?edgeGeometry(chosenEdge,previewNodes,viewport.view.scale)?.label:null
+  const edgeAnchor=edgeMiddle?worldToScreen(edgeMiddle,viewport.view,viewport.size):null
   const selected=previewNodes.find(n=>n.id===scene.selected)
   const keep=new Set([scene.selected,scene.edit?.node.id,preview&&preview.type!=='create'?preview.id:null].filter((x):x is string=>!!x))
   const bounds=visibleBounds(viewport.view,viewport.size)
@@ -261,9 +430,22 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
   const selectionTop=selected&&worldToScreen({x:selected.x,y:selected.y},viewport.view,viewport.size)
   const selectionBottom=selected&&worldToScreen({x:selected.x+selected.width,y:selected.y+selected.height},viewport.view,viewport.size)
   const isSelectedVisible=selectionTop&&selectionBottom&&selectionBottom.x>=0&&selectionBottom.y>=0&&selectionTop.x<=viewport.size.width&&selectionTop.y<=viewport.size.height
+  const hiddenCounts=useMemo(()=>new Map(graphNodes.filter((n):n is MindNode=>n.kind==='mind'&&n.collapsed).map(n=>[n.id,mindDescendants(graphNodes,n.id).length])),[graphNodes])
+  const foldLive=useLive(foldMind)
+  const selectedId=selected?.id
+  const targetNodes=useMemo(()=>{
+    if(!selectedId||!targetMode)return []
+    if(targetMode==='connect')return inputNodes.filter(n=>n.id!==selectedId)
+    const selected=graphNodes.find(n=>n.id===selectedId)
+    if(selected?.kind!=='mind')return []
+    const blocked=new Set([selected.id,...mindDescendants(graphNodes,selected.id).map(n=>n.id)])
+    const root=mindRoot(graphNodes,selected.id)
+    const eligible=new Set(root?[root.id,...mindDescendants(graphNodes,root.id).map(n=>n.id)]:[])
+    return inputNodes.filter(n=>n.kind==='mind'&&eligible.has(n.id)&&!blocked.has(n.id))
+  },[selectedId,targetMode,inputNodes,graphNodes])
   const center=()=>{const v=viewport.getView();return {x:v.cx,y:v.cy}}
   function filesAt(files:File[],p:Point){if(files.length&&!locked()){imports.add(files,p);showHelp(false)}}
-  return <section className="canvas-editor canvas-v2" aria-label="无限画布工作区" data-board-id={board.id} data-tool={tool} data-editing={!!editId}>
+  return <section className="canvas-editor canvas-v2" aria-label="无限画布工作区" data-board-id={board.id} data-tool={tool} data-editing={!!editId||!!edgeEdit}>
     <div className="canvas-surface" ref={viewport.surfaceRef} tabIndex={0} aria-label="画布交互区" role="region"
       aria-describedby={helpOpen ? 'canvas-gesture-help' : undefined}
       data-panning={viewport.interacting || viewport.spaceHeld} style={viewport.gridStyle}
@@ -271,14 +453,16 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
       onDrop={e=>{e.preventDefault();const p=viewport.worldFromClient({x:e.clientX,y:e.clientY});if(p)filesAt(localImageFiles(e.dataTransfer),p)}}
       onPaste={e=>{if(editable(e.target))return;const files=localImageFiles(e.clipboardData);if(files.length){e.preventDefault();filesAt(files,center())}}}>
       <div className="canvas-world" style={{ transform: worldTransform(viewport.view, viewport.size) }}>
+        <CanvasEdges nodes={previewNodes} edges={inputEdges} view={viewport.view} size={viewport.size} preview={viewport.edgePreview} selectedId={scene.selectedEdge} treeLines={treeLines}/>
         {visible.map((node,index)=><CanvasElement key={node.id} node={node} layer={index} selected={node.id===scene.selected} scale={node.kind==='image'?viewport.view.scale:1} edit={scene.edit?.node.id===node.id?scene.edit:null}
-          onSelect={selectLive} onEdit={editLive} onTextChange={textLive} onTextCommit={commitLive} onTextCancel={cancelLive} disabled={!!scene.state?.busy||!!scene.state?.error} pendingAsset={node.kind==='image'?scene.pendingAssets?.find(a=>a.id===node.assetId):undefined}/>)}
+          onSelect={selectLive} onEdit={editLive} onTextChange={textLive} onTextCommit={commitLive} onTextCancel={cancelLive} disabled={!!scene.state?.busy||!!scene.state?.error} pendingAsset={node.kind==='image'?scene.pendingAssets?.find(a=>a.id===node.assetId):undefined} hiddenCount={hiddenCounts.get(node.id)} onFold={foldLive} dropTarget={(preview?.type==='move'&&preview.targetId===node.id)||viewport.edgePreview?.snapNodeId===node.id} dropPlacement={preview?.type==='move'&&preview.targetId===node.id?preview.placement:undefined}/>)}
         {preview?.type==='create'&&<div className="canvas-create-preview" style={{left:preview.box.x,top:preview.box.y,width:preview.box.width,height:preview.box.height,borderWidth:1/viewport.view.scale}}/>}
       </div>
       {selected&&isSelectedVisible&&selectionTop&&selectionBottom&&!scene.edit&&<div className="canvas-selection-outline" data-selection-id={selected.id} data-canvas-node-id={selected.id}
         style={{left:selectionTop.x,top:selectionTop.y,width:selectionBottom.x-selectionTop.x,height:selectionBottom.y-selectionTop.y}}>
-        {(['tl','tr','bl','br','ml','mr'] as const).filter(h=>selected.kind==='text'||selected.kind==='note'?h==='ml'||h==='mr':selected.kind==='image'?!h.startsWith('m'):true).map(h=><span key={h} data-canvas-resize={h} data-canvas-node-id={selected.id} className={'canvas-handle handle-'+h}/>)}
+        {(['tl','tr','bl','br','ml','mr'] as const).filter(h=>selected.kind==='mind'?false:selected.kind==='text'||selected.kind==='note'?h==='ml'||h==='mr':selected.kind==='image'?!h.startsWith('m'):true).map(h=><span key={h} data-canvas-resize={h} data-canvas-node-id={selected.id} className={'canvas-handle handle-'+h}/>)}
       </div>}
+      {!scene.edit&&!edgeEdit&&<CanvasEdgeControls nodes={previewNodes} edges={inputEdges} view={viewport.view} size={viewport.size} preview={viewport.edgePreview} selectedId={scene.selectedEdge} selectedNodeId={scene.selected} hoverNodeId={viewport.hoverNodeId} tool={tool} onSelectEdge={selectEdge}/>}
     </div>
     <div className="canvas-hud">
       <div className="canvas-top-row">
@@ -287,7 +471,7 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
         <div className="canvas-title-slot">{name.editing ? <CanvasNameInput name={name} /> : <CanvasTitleButton board={currentBoard} onClick={() => {if(!locked())name.begin(currentBoard)}} />}</div>
         <div className="canvas-save" data-failed={saveFailed}>
           <span role="status">{status === '已保存' && <Check aria-hidden="true" />}{status}</span>
-          {saveFailed && !name.conflict && <Tool label="重试保存" action={() => { if (name.error) void name.act(); if (saver.current?.dirty()) void saver.current.flush();if(scene.state?.error)void scene.retry() }}><RotateCw /></Tool>}
+          {saveFailed && !name.conflict && <Tool label="重试保存" action={() => { if (name.error) void name.act(); if (saver.current?.dirty()) void saver.current.flush();if(scene.state?.error)void retryScene() }}><RotateCw /></Tool>}
         </div>
       </div>
       <div className="canvas-history canvas-float" role="group" aria-label="撤销历史（离开或刷新后清空）">
@@ -297,7 +481,7 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
       {scene.readError&&<div className="canvas-message canvas-float" role="alert">{scene.readError}<button onClick={scene.reload}>重试读取画布</button></div>}
       {!!scene.state?.error&&<div className="canvas-message canvas-float canvas-command-error" role="alert">
         {canvasErrorMessage(scene.state.error)}。未确认的操作仍保留。<button onClick={scene.discard}>撤销失败的操作</button>
-        <button disabled={!!scene.edit} onClick={scene.reload}>重新加载画布</button>
+        <button disabled={!!scene.edit||!!edgeEdit} onClick={scene.reload}>重新加载画布</button>
       </div>}
       {scene.draftWarning&&<div className="canvas-message canvas-float" role="status">{scene.draftWarning}</div>}
       {saveError && <p className="canvas-message canvas-float" role="alert">{saveError}。当前视角仍保留，请重试保存。</p>}
@@ -311,17 +495,22 @@ export function CanvasWorkspace({ session, editOnOpen, onExit, registerLeaveGuar
       {shapeMenu&&<div className="canvas-shape-menu canvas-float">{(['rectangle','ellipse','diamond'] as const).map((shape,i)=><button key={shape} onClick={()=>{setTool(shape);setShapeMenu(false);viewport.surfaceRef.current?.focus()}}>{['矩形','椭圆','菱形'][i]}</button>)}</div>}
     </div>
     <div id="canvas-gesture-help" inert={!helpOpen} className="canvas-help canvas-float">
-      <p><strong>移动与缩放</strong><br/>选择对象，拖动空白处平移。H 抓手、V 选择、T 文字、N 便签、S 形状、I 图片。滚轮缩放；触控板双指滚动平移、捏合缩放。Shift + 滚轮横移，Ctrl + 滚轮缩放。图片支持本地静态 PNG、JPEG、WebP，单图 20 MiB、3200 万像素以内。撤销历史仅在本次打开时有效。</p>
+      <p><strong>移动与缩放</strong><br/>选择对象，拖动空白处平移。H 抓手、V 选择、T 文字、N 便签、S 形状、I 图片、L 连线、M 导图。导图节点 Tab 新增子项，Enter 新增同级。滚轮缩放；触控板双指滚动平移、捏合缩放。Shift + 滚轮横移，Ctrl + 滚轮缩放。图片支持本地静态 PNG、JPEG、WebP，单图 20 MiB、3200 万像素以内。撤销历史仅在本次打开时有效。</p>
       <Tool label="关闭操作提示" action={() => showHelp(false)}><X /></Tool>
     </div>
-    {selected&&!scene.edit&&isSelectedVisible&&selectionTop&&<CanvasSelectionBar anchor={selectionTop} size={viewport.size} node={selected} enabled={!uiLocked} menu={menu} setMenu={setMenu} panel={properties} setPanel={setProperties} run={nodeAction}/>}
-    {selected&&properties&&!scene.edit&&<CanvasProperties key={selected.id} node={selected} enabled={!uiLocked} onPatch={patch} onAction={nodeAction} onClose={()=>setProperties(false)}/>}
-    {scene.edit&&<CanvasEditActions onCommit={()=>void scene.commitEdit()} onCancel={scene.cancelEdit} busy={!!scene.state?.busy}/>}
+    {selected?.kind==='mind'&&!scene.edit&&isSelectedVisible&&selectionTop&&<MindControls node={selected} anchor={selectionTop} bottom={selectionBottom??undefined} size={viewport.size} menu={menu} onMenu={setMenu} hiddenCount={hiddenCounts.get(selected.id)??0} hasChildren={mindChildren(graphNodes,selected.id).length>0} enabled={!uiLocked} action={mindAction}/>}
+    {selected&&selected.kind!=='mind'&&!scene.edit&&isSelectedVisible&&selectionTop&&<CanvasSelectionBar anchor={selectionTop} bottom={selectionBottom??undefined} size={viewport.size} node={selected} enabled={!uiLocked} menu={menu} setMenu={setMenu} panel={properties} setPanel={setProperties} run={nodeAction}/>}
+    {selected&&selected.kind!=='mind'&&properties&&!scene.edit&&<CanvasProperties key={selected.id} node={selected} enabled={!uiLocked} onPatch={patch} onAction={nodeAction} onClose={()=>setProperties(false)}/>}
+    {targetMode&&selected&&!scene.edit&&<CanvasTargetPanel key={targetMode+selected.id} kind={targetMode} targets={targetNodes} onClose={()=>setTargetMode(null)} onConfirm={confirmTarget} enabled={!uiLocked}/>}
+    {chosenEdge&&edgeAnchor&&!scene.edit&&<EdgeControls key={chosenEdge.id} edge={chosenEdge} anchor={edgeAnchor} size={viewport.size} enabled={!uiLocked} onStyle={v=>void patchEdge(v)} onEdit={()=>editEdge(chosenEdge.id)} onDelete={()=>void deleteEdge()} editing={edgeEdit?.text??null} onLabel={text=>setEdgeEdit(old=>old?{...old,text}:old)} onSubmit={()=>void submitEdge()} onCancel={cancelEdge} editingBusy={!!scene.state?.busy} editingReadOnly={!!scene.state?.busy||!!scene.state?.error}/>}
+    {deletePrompt&&<MindDeleteDialog prompt={deletePrompt} onClose={()=>{focusNode(deletePrompt.node.id);setDeletePrompt(null)}} onConfirm={strategy=>void confirmDelete(strategy)} busy={!!scene.state?.busy}/>}
+    {scene.edit&&<CanvasEditActions onCommit={()=>void commitEditor()} onCancel={scene.cancelEdit} busy={!!scene.state?.busy}/>}
     <div className="canvas-zoom canvas-float" role="group" aria-label="视角控制">
       <Tool label="缩小" action={() => viewport.zoomBy(1 / 1.25)} disabled={viewport.view.scale <= 0.1}><Minus /></Tool>
       <Tool label="恢复 100% 缩放" action={viewport.resetScale}>{Math.round(viewport.view.scale * 100)}%</Tool>
       <Tool label="放大" action={() => viewport.zoomBy(1.25)} disabled={viewport.view.scale >= 4}><Plus /></Tool>
       <Tool label="回到原点" action={viewport.resetOrigin}><Crosshair /></Tool>
+      <Tool label="适应全部" action={()=>fitNodes(inputNodes,true)}><Maximize/></Tool>
     </div>
   </section>
 }

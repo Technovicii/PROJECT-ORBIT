@@ -2,8 +2,8 @@ import { maxNodeCoordinate, maxNodeSize, minNodeSize, orderNodes } from './nodes
 import type { CanvasNode, NodeKind, NodeBox } from './nodes.ts'
 import type { Point, Size } from './viewport.ts'
 
-export type CanvasTool = 'select' | 'hand' | 'text' | 'note' | 'rectangle' | 'ellipse' | 'diamond' | 'image'
-export type CreateTool = Exclude<CanvasTool, 'select' | 'hand' | 'image'>
+export type CanvasTool = 'select' | 'hand' | 'text' | 'note' | 'rectangle' | 'ellipse' | 'diamond' | 'image' | 'line' | 'mind'
+export type CreateTool = Exclude<CanvasTool, 'select' | 'hand' | 'image' | 'line'>
 export type { NodeBox } from './nodes.ts'
 export type ResizeHandle = 'tl' | 'tr' | 'bl' | 'br' | 'ml' | 'mr' | 'tm' | 'bm'
 export type WorldBounds = { left: number; top: number; right: number; bottom: number }
@@ -14,10 +14,11 @@ const dim = (v: number) => clamp(v, minNodeSize, maxNodeSize)
 export const bounds = (node: NodeBox): WorldBounds => ({ left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height })
 export const boxOf = (node: NodeBox): NodeBox => ({ x: node.x, y: node.y, width: node.width, height: node.height })
 export const isResizeHandle = (v: string | undefined): v is ResizeHandle => !!v && ['tl','tr','bl','br','ml','mr','tm','bm'].includes(v)
-export const createTool = (v: CanvasTool): v is CreateTool => v !== 'select' && v !== 'hand' && v !== 'image'
+export const createTool = (v: CanvasTool): v is CreateTool => v !== 'select' && v !== 'hand' && v !== 'image' && v !== 'line'
 
 export function defaultNodeSize(tool: CreateTool | NodeKind): Size {
   if (tool === 'text') return { width: 260, height: 48 }
+  if (tool === 'mind') return { width: 168, height: 64 }
   if (tool === 'note') return { width: 240, height: 180 }
   if (tool === 'image') return { width: 320, height: 240 }
   return { width: 180, height: 120 }
@@ -26,7 +27,7 @@ export function defaultNodeSize(tool: CreateTool | NodeKind): Size {
 export function createBox(tool: CreateTool, from: Point, to: Point, dragged: boolean, square = false): NodeBox {
   if (!dragged) return { x: coord(from.x), y: coord(from.y), ...defaultNodeSize(tool) }
   const dx = to.x - from.x, dy = to.y - from.y
-  const equal = square && tool !== 'text' && tool !== 'note'
+  const equal = square && tool !== 'text' && tool !== 'note' && tool !== 'mind'
   const width = dim(equal ? Math.max(Math.abs(dx), Math.abs(dy)) : Math.abs(dx))
   const height = tool === 'text' ? defaultNodeSize(tool).height : dim(equal ? Math.max(Math.abs(dx), Math.abs(dy)) : Math.abs(dy))
   return { x: coord(dx < 0 ? from.x - width : from.x), y: coord(dy < 0 && tool !== 'text' ? from.y - height : from.y), width, height }

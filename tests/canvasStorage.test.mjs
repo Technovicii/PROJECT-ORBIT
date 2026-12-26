@@ -39,7 +39,7 @@ test('同名板按 ID 隔离：视角不改内容时间及顺序，独立标签 
   assert.deepEqual(await op(q,'loadBoard',b.id),{board:b,view:originView,viewReset:false})
   await p.reload(); await p.addScriptTag({content:source})
   assert.deepEqual((await op(p,'loadBoard',a.id)).view,view(9))
-  assert.deepEqual(await p.evaluate(async () => (await indexedDB.databases()).map(v => [v.name,v.version])),[['orbit.canvas',20]])
+  assert.deepEqual(await p.evaluate(async () => (await indexedDB.databases()).map(v => [v.name,v.version])),[['orbit.canvas',30]])
 })
 
 test('异常视角仅回正显示：读取不重写；异常内容行拒绝覆盖（包含缺少索引字段）', async t => {
@@ -76,8 +76,26 @@ test('旧连接阻塞会立即报告且不会晚写，释放后仅显式重试�
     req.onsuccess=()=>{globalThis.held=req.result;ok()};req.onerror=()=>no(req.error)
   }))
   await assert.rejects(()=>op(q,'createBoard','不能晚写'), /旧页面阻塞/)
-  await p.evaluate(()=>held.close())
-  await assert.doesNotReject(async()=>{await q.waitForFunction(async()=>{try{return (await repo.listBoards()).length===0}catch{return false}})})
+  // A native open queued after close is a deterministic barrier behind the
+  // blocked upgrade. Playwright's waitForFunction(async()=>false) may make
+  // the Promise itself truthy before resolving the boolean, so inspect actual
+  // IDB state instead of that driver predicate.
+  const released=await p.evaluate(()=>new Promise((ok,no)=>{
+    held.close()
+    const req=indexedDB.open('orbit.canvas')
+    req.onsuccess=()=>{const db=req.result;ok({version:db.version,names:[...db.objectStoreNames]});db.close()}
+    req.onerror=()=>no(req.error)
+  }))
+  assert.deepEqual(released,{version:30,names:['assets','boards','edges','nodes','views']})
+  // The native DB can be ready just before the Dexie wrapper's ready event.
+  // Poll only the actual repository response; no retried mutation.
+  let before
+  const until=Date.now()+15000
+  while(before===undefined){
+    try{before=await op(q,'listBoards')}
+    catch(e){if(Date.now()>=until||!/旧页面阻塞/.test(String(e)))throw e;await q.waitForTimeout(30)}
+  }
+  assert.deepEqual(before,[],'releasing the old connection must not resume the rejected write')
   const b=await op(q,'createBoard','明确重试')
   assert.deepEqual((await op(q,'listBoards')).map(v=>v.id),[b.id])
 })
@@ -85,7 +103,7 @@ test('旧连接阻塞会立即报告且不会晚写，释放后仅显式重试�
 test('未来数据库被拒绝读写：旧客户端不修复也不删除数据',async t=>{
   const {page:p}=await profile(t,1100,false);await load(p)
   await p.evaluate(()=>new Promise((ok,no)=>{
-    const req=indexedDB.open('orbit.canvas',30)
+    const req=indexedDB.open('orbit.canvas',40)
     req.onupgradeneeded=()=>req.result.createObjectStore('future').put('保留','marker')
     req.onsuccess=()=>{req.result.close();ok()};req.onerror=()=>no(req.error)
   }))
@@ -99,7 +117,7 @@ test('未来数据库被拒绝读写：旧客户端不修复也不删除数据',
       tx.onabort=()=>no(tx.error)
     };req.onerror=()=>no(req.error)
   }))
-  assert.deepEqual(snapshot,[30,['future'],'保留'])
+  assert.deepEqual(snapshot,[40,['future'],'保留'])
 })
 
 test('初始读连接故障可重试；新建第二表空间不足时整笔回滚，显式重试后才新增',async t=>{
@@ -130,7 +148,7 @@ test('初始读连接故障可重试；新建第二表空间不足时整笔回�
   assert.deepEqual((await op(p,'listBoards')).map(x=>x.id).sort(),[old.id,added.id].sort())
 })
 
-test('真实 V1 native10 迁移到 V2 native20 保留原板、名称、版本、视角，新增两表空，旧客户端误写被拒绝', async t=>{
+test('真实 V1 native10 直接迁移到 V3 native30 保留原板、名称、版本、视角，新增三表空，旧客户端误写被拒绝', async t=>{
   const {page:p,tab}=await profile(t,1100,false);await load(p)
   const legacyBoard={id:'legacy-board-v1',title:'升级前画板',createdAt:100,updatedAt:987654,revision:'legacy-revision-v1'}
   const legacyView={boardId:legacyBoard.id,cx:-1234.25,cy:789.5,scale:.25,updatedAt:1234567,writer:'legacy-window'}
@@ -145,7 +163,7 @@ test('真实 V1 native10 迁移到 V2 native20 保留原板、名称、版本、
   }),[legacyBoard,legacyView])
   assert.deepEqual(await op(p,'listBoards'),[legacyBoard])
   const scene=await op(p,'loadScene',legacyBoard.id)
-  assert.deepEqual(scene.board,legacyBoard);assert.deepEqual(scene.nodes,[])
+  assert.deepEqual(scene.board,legacyBoard);assert.deepEqual(scene.nodes,[]);assert.deepEqual(scene.edges,[])
   assert.deepEqual(await op(p,'loadBoard',legacyBoard.id),{board:legacyBoard,view:{cx:-1234.25,cy:789.5,scale:.25},viewReset:false})
   const rows=await p.evaluate(async()=>{
     const req=q=>new Promise((r,j)=>{q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})
@@ -154,10 +172,54 @@ test('真实 V1 native10 迁移到 V2 native20 保留原板、名称、版本、
       return {names,version:db.version,rows:await Promise.all(names.map(n=>req(tx.objectStore(n).getAll())))}
     }finally{db.close()}
   })
-  assert.deepEqual(rows,{names:['assets','boards','nodes','views'],version:20,rows:[[],[legacyBoard],[],[legacyView]]})
+  assert.deepEqual(rows,{names:['assets','boards','edges','nodes','views'],version:30,rows:[[],[legacyBoard],[],[],[legacyView]]})
   const stale=await tab({enterApp:false});await load(stale)
   const error=await stale.evaluate(()=>new Promise(resolve=>{
     const q=indexedDB.open('orbit.canvas',10);q.onsuccess=()=>{q.result.close();resolve(null)};q.onerror=()=>resolve(q.error.name)
   }))
   assert.equal(error,'VersionError');assert.deepEqual(await op(p,'listBoards'),[legacyBoard])
+})
+
+test('精确 V2 native20 混合素材与 Blob 原样升级到 V3，旧 V2 客户端拒绝降级，没有自动创建关系',async t=>{
+  const {page:p,tab}=await profile(t,1100,false);await load(p)
+  const legacy={id:'legacy-20',title:'V2 混合灵感板',createdAt:111,updatedAt:999,revision:'board20rev'}
+  const view={boardId:legacy.id,cx:-112.25,cy:33.5,scale:1.25,updatedAt:987,writer:'v2-writer'}
+  const base={boardId:legacy.id,x:-10,y:20,width:240,height:160}
+  const make=(i,kind,extra)=>({...base,id:'old-node-'+i,revision:'node-'+i+'-rev',z:i,x:base.x+i*33,kind,...extra})
+  const records=[make(0,'text',{text:'中文原文😀\n第二行',fontSize:24,bold:true,color:'#334455',align:'left'}),make(1,'note',{text:'旧便签',fontSize:18,fill:'#fff1b5',align:'right'}),make(2,'shape',{text:'旧菱形',shape:'diamond',fill:'transparent',stroke:'#4b85db',strokeWidth:2}),make(3,'image',{assetId:'old-image',alt:'旧图',width:40,height:30})]
+  const before=await p.evaluate(async ({legacy,view,records})=>{
+    // Real decodable fixture; original and preview intentionally separate Blob values.
+    const c=document.createElement('canvas');c.width=40;c.height=30
+    const g=c.getContext('2d');g.fillStyle='#759ab8';g.fillRect(0,0,40,30)
+    const blob=await new Promise(r=>c.toBlob(r,'image/png'))
+    const p=document.createElement('canvas');p.width=20;p.height=15;p.getContext('2d').drawImage(c,0,0,20,15)
+    const preview=await new Promise(r=>p.toBlob(r,'image/png'))
+    const asset={id:'old-image',boardId:legacy.id,blob,preview,mime:'image/png',width:40,height:30,bytes:blob.size}
+    await new Promise((r,j)=>{
+      const q=indexedDB.open('orbit.canvas',20);q.onerror=()=>j(q.error)
+      q.onupgradeneeded=()=>{
+        const d=q.result,b=d.createObjectStore('boards',{keyPath:'id'});b.createIndex('updatedAt','updatedAt');b.put(legacy)
+        d.createObjectStore('views',{keyPath:'boardId'}).put(view)
+        const n=d.createObjectStore('nodes',{keyPath:'id'});n.createIndex('boardId','boardId');n.createIndex('assetId','assetId');for(const rec of records)n.put(rec)
+        const a=d.createObjectStore('assets',{keyPath:'id'});a.createIndex('boardId','boardId');a.put(asset)
+      };q.onsuccess=()=>{q.result.close();r()}
+    })
+    return {...asset,blob:[...new Uint8Array(await blob.arrayBuffer())],preview:[...new Uint8Array(await preview.arrayBuffer())]}
+  },{legacy,view,records})
+  const loaded=await op(p,'loadScene',legacy.id);assert.deepEqual(loaded,{board:legacy,nodes:records,edges:[]})
+  assert.deepEqual((await op(p,'loadBoard',legacy.id)).view,{cx:view.cx,cy:view.cy,scale:view.scale})
+  const persisted=await p.evaluate(async()=>{
+    const req=q=>new Promise((r,j)=>{q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})
+    const d=await req(indexedDB.open('orbit.canvas'))
+    try{const version=d.version,names=[...d.objectStoreNames],tx=d.transaction(names)
+      const [assets,rawBoards,edges,nodes,views]=await Promise.all(names.map(n=>req(tx.objectStore(n).getAll())))
+      const a=assets[0];return {version,names,rawBoards,edges,nodes,views,asset:{...a,blob:[...new Uint8Array(await a.blob.arrayBuffer())],preview:[...new Uint8Array(await a.preview.arrayBuffer())]}}
+    }finally{d.close()}
+  })
+  assert.deepEqual(persisted,{version:30,names:['assets','boards','edges','nodes','views'],rawBoards:[legacy],edges:[],nodes:records,views:[view],asset:before})
+  const stale=await tab({enterApp:false});await load(stale)
+  assert.equal(await stale.evaluate(()=>new Promise(resolve=>{
+    const q=indexedDB.open('orbit.canvas',20);q.onsuccess=()=>{q.result.close();resolve(null)};q.onerror=()=>resolve(q.error.name)
+  })),'VersionError')
+  assert.deepEqual(await op(p,'loadScene',legacy.id),loaded)
 })

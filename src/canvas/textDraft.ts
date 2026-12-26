@@ -4,11 +4,13 @@ export interface TextDraft {
   boardId: string
   node: CanvasNode
   baseRevision: string | null
+  boardRevision?: string
   text: string
 }
 const keyFor = (id: string) => 'orbit.canvas.draft.' + id
 function validated(boardId: string, draft: TextDraft) {
   if (!draft || draft.boardId !== boardId || draft.node?.boardId !== boardId || draft.node.kind === 'image' ||
+      (draft.boardRevision !== undefined && (typeof draft.boardRevision !== 'string' || !draft.boardRevision)) ||
       typeof draft.text !== 'string' || [...draft.text].length > maxTextLength ||
       (draft.baseRevision !== null && draft.baseRevision !== draft.node.revision))
     throw new CanvasError('文本草稿异常或超出限制；未覆盖现有草稿。')

@@ -3,3 +3,5 @@ export * from '../src/canvas/storage.ts'
 export * from '../src/canvas/nodes.ts'
 export * from '../src/canvas/commands.ts'
 export * from '../src/canvas/textDraft.ts'
+
+export * from '../src/canvas/edges.ts'

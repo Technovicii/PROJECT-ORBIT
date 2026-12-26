@@ -2,6 +2,8 @@ import { localPoint, panBy, pinchView, usableSize, wheelMotion, zoomAt } from '.
 import type { CanvasView, Point, Size } from './viewport'
 import { elementController } from './elementInteraction'
 import type { ElementInput, NodeGesture } from './elementInteraction'
+import { edgeController } from './edgeInteraction'
+import type { EdgePreview } from './edgeInteraction'
 
 const controls = 'input,textarea,select,button,a[href],summary,[contenteditable]:not([contenteditable="false"]),[data-canvas-interactive]'
 const modal = () => !!document.querySelector('dialog:modal,[aria-modal="true"]:not([hidden])')
@@ -11,6 +13,7 @@ type InputHost = {
   measure(size: Size): void
   indicate(dragging: boolean, spaceHeld: boolean): void
   gesture(active: boolean, preview: NodeGesture | null): void
+  edgeGesture(active:boolean,preview:EdgePreview|null,hoverNodeId:string|null):void
   elements(): ElementInput | undefined
   commit(): void
   zoomBy(factor: number): void
@@ -24,7 +27,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const opts = { signal: scope.signal }
   const points = new Map<number, Point>()
   const element = elementController(host.elements, host.gesture)
-  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' = 'pan'
+  const edge = edgeController(host.elements,host.edgeGesture)
+  let activeType = '', mouseMask = 0, space = false, wheelEnd: number | undefined, mode: 'pan' | 'element' | 'edge' | 'selectedEdge' = 'pan'
   let lastObjectDrag = -Infinity
   const indicate = () => host.indicate(points.size > 0 && mode === 'pan', space)
   const getRect = () => {
@@ -37,6 +41,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   const fromHandle = (e: Event) => e.target instanceof Element && !!e.target.closest('[data-canvas-resize]')
   function cancelElement() {
     if (element.active()) { lastObjectDrag = performance.now(); element.cancel() }
+    if (edge.active()) { lastObjectDrag=performance.now(); edge.cancel() }
   }
   function finishPointer(id: number) {
     if (!points.delete(id)) return
@@ -46,7 +51,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     indicate()
   }
   function reset(commit = true) {
-    cancelElement()
+    cancelElement();edge.leave()
     const ids = Array.from(points.keys())
     points.clear()
     for (const id of ids) if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id)
@@ -64,10 +69,12 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     // A capture failure for a live pointer must not leave an untracked drag active.
     try { surface.setPointerCapture(e.pointerId) } catch { return }
     if (!points.size) {
-      const intent = element.start(e,pos,host.view(),rect,e.button===1 || space)
+      const forceHand=e.button===1 || space
+      const edgeIntent=edge.start(e,pos,host.view(),rect,forceHand)
+      const intent=edgeIntent==='none'?element.start(e,pos,host.view(),rect,forceHand):edgeIntent
       if (intent === 'ignore') { surface.releasePointerCapture(e.pointerId); return }
       mode = intent
-    } else if (mode === 'element') {
+    } else if (mode !== 'pan') {
       // Rebase immediately on the latest positions, discarding only the uncommitted object preview.
       cancelElement(); mode = 'pan'
     }
@@ -78,9 +85,24 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   }, opts)
   function motion(e: PointerEvent) {
     const prior = points.get(e.pointerId)
-    if (!prior) return
+    if (!prior) {
+      if (e.type==='pointermove'&&!modal()&&!fromControl(e)){
+        const rect=getRect(),pos=localPoint(client(e),rect)
+        if(pos&&usableSize(rect))edge.move(e,pos,host.view(),rect)
+      }
+      return
+    }
     if (modal() || activeType !== 'touch' && !(e.buttons & mouseMask) && e.type === 'pointermove') { reset(); return }
     const next = client(e)
+    if (mode==='selectedEdge')return
+    if (mode==='edge'){
+      const rect=getRect(),pos=localPoint(next,rect)
+      if(!pos||!usableSize(rect)){reset();return}
+      points.set(e.pointerId,next)
+      if(e.type==='pointerup'){if(edge.finish(e,pos,host.view(),rect))lastObjectDrag=performance.now()}
+      else edge.move(e,pos,host.view(),rect)
+      return
+    }
     if (mode === 'element') {
       const rect=getRect(), pos=localPoint(next,rect)
       if (!pos || !usableSize(rect)) { reset(); return }
@@ -104,6 +126,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     }
   }
   surface.addEventListener('pointermove', motion, opts)
+  surface.addEventListener('pointerleave',()=>edge.leave(),opts)
   surface.addEventListener('pointerup', e => { motion(e); finishPointer(e.pointerId) }, opts)
   function interrupted(e: PointerEvent) {
     if (!points.has(e.pointerId)) return
@@ -116,18 +139,18 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   surface.addEventListener('dblclick', e => {
     if (e.defaultPrevented || fromControl(e) || modal() || performance.now()-lastObjectDrag<400) return
     const rect=getRect(), pos=localPoint(client(e),rect)
-    if (pos && element.doubleClick(pos,host.view(),rect)) e.preventDefault()
+    if (pos && (edge.doubleClick(e,pos,host.view(),rect)||element.doubleClick(pos,host.view(),rect))) e.preventDefault()
   }, opts)
   surface.addEventListener('contextmenu', e => {
     if (e.defaultPrevented || fromControl(e) || modal()) return
     const rect=getRect(), pos=localPoint(client(e),rect)
-    if (pos && element.contextMenu(pos,host.view(),rect)) e.preventDefault()
+    if (pos && (edge.menu(e,pos,host.view(),rect)||element.contextMenu(pos,host.view(),rect))) e.preventDefault()
   }, opts)
   surface.addEventListener('wheel', e => {
     if (e.defaultPrevented || fromControl(e) || modal() || e.metaKey || e.altKey) return
     const rect = getRect(), anchor = localPoint(client(e), rect), action = wheelMotion(e, rect)
     if (!anchor || !action) return
-    if (element.active()) reset()
+    if (element.active()||edge.active()) reset()
     e.preventDefault()
     host.change('pan' in action ? panBy(host.view(), action.pan) : zoomAt(host.view(), rect, anchor, action.factor))
     window.clearTimeout(wheelEnd)
@@ -136,20 +159,20 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   surface.addEventListener('keydown', e => {
     if (fromControl(e) || e.defaultPrevented || e.isComposing || e.keyCode === 229 || modal()) return
     const a = host.elements()
-    if (e.target !== surface && !(a && e.target instanceof Element && e.target.closest('[data-canvas-node-id]'))) return
+    if (e.target !== surface && !(a && e.target instanceof Element && e.target.closest('[data-canvas-node-id],[data-canvas-edge-id],[data-canvas-edge-hit-id]'))) return
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey
     if (plain && e.key === 'Escape') {
-      const pending=points.size>0 || element.active()
+      const pending=points.size>0 || element.active() || edge.active()
       reset()
-      if (!pending && !a?.escape?.(false)) a?.onSelect(null)
+      if (!pending && !a?.escape?.(false)) {a?.onSelect(null);a?.onSelectEdge?.(null)}
       e.preventDefault(); e.stopPropagation(); return
     }
     if (plain && (e.code === 'Space' || e.key === ' ')) {
-      if (element.active()) reset()
+      if (element.active()||edge.active()) reset()
       space = true; indicate(); e.preventDefault(); return
     }
     // The UI owns content commands and history. Don't invoke them during an uncommitted gesture.
-    if (element.active()) {
+    if (element.active()||edge.active()) {
       // Camera/command shortcuts must not perturb the transform used by a live object gesture.
       if (plain && (e.key.startsWith('Arrow') || ['+','=','-','0','Home','Delete','Backspace'].includes(e.key)) ||
         (e.ctrlKey || e.metaKey) && ['d','z','y'].includes(e.key.toLowerCase())) e.preventDefault()
@@ -174,6 +197,12 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (e.code === 'Space' || e.key === ' ') { space = false; indicate() }
     if (e.key.startsWith('Arrow')) host.commit()
   }, opts)
+  surface.addEventListener('focusin',e=>{
+    if(e.target instanceof Element){
+      const hit=e.target.closest('[data-canvas-edge-hit-id]')?.getAttribute('data-canvas-edge-hit-id')
+      if(hit)edge.focusLabel(hit)
+    }
+  },opts)
   surface.addEventListener('focusout', e => {
     if (!(e.relatedTarget instanceof Node && surface.contains(e.relatedTarget))) reset()
   }, opts)

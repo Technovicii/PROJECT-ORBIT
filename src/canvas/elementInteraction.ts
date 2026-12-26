@@ -1,12 +1,14 @@
 import { boxOf, createBox, createTool, hitNode, isResizeHandle, moveBox, resizeBox } from './nodeGeometry'
 import type { CanvasTool, CreateTool, NodeBox, ResizeHandle } from './nodeGeometry'
 import type { CanvasNode } from './nodes'
+import type { CanvasEdge } from './edges'
+import type { EdgeGesture } from './edgeInteraction'
 import { screenToWorld } from './viewport'
 import type { CanvasView, Point, Size } from './viewport'
 
 export type NodeGesture =
   | { type: 'create'; kind: CreateTool; box: NodeBox }
-  | { type: 'move' | 'resize'; id: string; node: CanvasNode; box: NodeBox }
+  | { type: 'move' | 'resize'; id: string; node: CanvasNode; box: NodeBox; targetId?:string|null;placement?:'child'|'before'|'after' }
 
 export type ElementInput = {
   getTool(): CanvasTool
@@ -17,6 +19,13 @@ export type ElementInput = {
   edit(id: string): void
   keyboard(event: KeyboardEvent): boolean
   contextMenu(id: string | null, local: Point): void
+  edges?(): readonly CanvasEdge[]
+  getSelectedEdge?(): string|null
+  onSelectEdge?(id:string|null):void
+  commitEdge?(gesture:EdgeGesture):void
+  editEdge?(id:string):void
+  onEdgeError?(message:string):void
+  edgeContextMenu?(id:string,local:Point):void
   canStart?(): boolean
   escape?(gestureActive: boolean): boolean
 }
@@ -45,7 +54,7 @@ export function elementController(
       const handle = handleTarget?.dataset.canvasResize
       const id = handleTarget?.closest<HTMLElement>('[data-canvas-node-id]')?.dataset.canvasNodeId
       const resizeNode = isResizeHandle(handle) ? a.nodes().find(n => n.id === (id ?? a.getSelected())) : undefined
-      if (resizeNode && isResizeHandle(handle)) {
+      if (resizeNode && resizeNode.kind!=='mind' && isResizeHandle(handle)) {
         active = { ...basis, kind: 'resize', node: resizeNode, handle }
         a.onSelect(resizeNode.id)
       } else {
@@ -57,6 +66,7 @@ export function elementController(
     } else {
       const tool = a.getTool()
       if (!createTool(tool)) return 'ignore'
+      if (tool==='mind'&&hitNode(a.nodes(),world,view.scale,e.pointerType==='touch'))return 'ignore'
       active = { ...basis, kind: 'create', tool }
     }
     next(null)
@@ -72,8 +82,15 @@ export function elementController(
     if (active.kind === 'create') {
       next({ type:'create', kind:active.tool, box:createBox(active.tool,active.world,world,true,shift) })
     } else {
+      const node=active.node
+      // A non-root mind-node release is a reparent/reorder intent, never a free move.
+      const reparent=node.kind==='mind'&&!!node.parentId&&active.kind==='move'
+      const target=reparent?hitNode(adapter()?.nodes()??[],world,view.scale):null
+      const targetId=reparent?target?.id??null:undefined
+      const placement=target?.kind==='mind'&&target.parentId?
+        world.y<target.y+target.height/3?'before':world.y>target.y+target.height*2/3?'after':'child':'child'
       next({
-        type:active.kind, id:active.node.id, node:active.node,
+        targetId, placement, type:active.kind, id:active.node.id, node:active.node,
         box:active.kind === 'move' ? moveBox(active.node,delta) : resizeBox(active.node,active.handle,delta,shift),
       })
     }
@@ -89,7 +106,7 @@ export function elementController(
     if (draft?.type === 'create') adapter()?.commit(draft)
     else if (draft) {
       const original = boxOf(draft.node), result = draft.box
-      if (original.x !== result.x || original.y !== result.y || original.width !== result.width || original.height !== result.height) adapter()?.commit(draft)
+      if (draft.targetId!==undefined || original.x !== result.x || original.y !== result.y || original.width !== result.width || original.height !== result.height) adapter()?.commit(draft)
     }
     return dragged
   }

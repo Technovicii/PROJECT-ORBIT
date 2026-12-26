@@ -4,7 +4,7 @@ import type { CanvasNode, CanvasAsset } from './nodes'
 import { useCanvasImage } from './useCanvasImage'
 
 function nodeLabel(node: CanvasNode) {
-  const name = node.kind === 'text' ? '文字' : node.kind === 'note' ? '便签' : node.kind === 'shape' ? '图形' : '图片'
+  const name = node.kind === 'text' ? '文字' : node.kind === 'note' ? '便签' : node.kind === 'shape' ? '图形' : node.kind === 'mind' ? '导图节点' : '图片'
   const text = node.kind === 'image' ? node.alt : node.text
   return name + (text ? '：' + text.slice(0, 100) : '')
 }
@@ -15,7 +15,7 @@ function readableInk(fill: string) {
   return .2126*r+.7152*g+.0722*b > .179 ? '#182431' : '#ffffff'
 }
 
-export type TextEdit = { node: Exclude<CanvasNode, {kind:'image'}>; isNew: boolean; text: string; height: number; baseRevision: string | null }
+export type TextEdit = { node: Exclude<CanvasNode, {kind:'image'}>; isNew: boolean; text: string; height: number; baseRevision: string | null; boardRevision?:string }
 
 function PendingImage({asset,alt}:{asset:CanvasAsset;alt:string}) {
   const ref=useRef<HTMLImageElement>(null)
@@ -42,6 +42,7 @@ function nodeTextStyle(node:Exclude<CanvasNode,{kind:'image'}>):CSSProperties {
   switch(node.kind) {
     case 'text': return {fontSize:node.fontSize,fontWeight:node.bold?700:400,color:node.color,textAlign:node.align}
     case 'note': return {fontSize:node.fontSize,color:readableInk(node.fill),textAlign:node.align}
+    case 'mind': return {fontSize:node.fontSize,color:node.color,textAlign:node.align,fontWeight:node.parentId===null?650:500}
     default: return {fontSize:18,color:node.fill==='transparent'?'var(--text)':readableInk(node.fill),textAlign:'center'}
   }
 }
@@ -65,24 +66,25 @@ function TextInput({edit,onChange,onCommit,onCancel,disabled}:{edit:TextEdit;onC
     onKeyDown={e=>{
       if(composition.current||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onCancel()}
-      if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();onCommit()}
+      if(e.key==='Enter'&&(e.ctrlKey||e.metaKey||(edit.node.kind==='mind'&&!e.shiftKey))){e.preventDefault();e.stopPropagation();onCommit()}
     }}/>
 }
 
-export const CanvasElement=memo(function CanvasElement({node,layer,selected,scale,edit,onSelect,onEdit,onTextChange,onTextCommit,onTextCancel,disabled,pendingAsset}: {
+export const CanvasElement=memo(function CanvasElement({node,layer,selected,scale,edit,onSelect,onEdit,onTextChange,onTextCommit,onTextCancel,disabled,pendingAsset,hiddenCount=0,onFold,dropTarget=false,dropPlacement}: {
   node:CanvasNode; layer:number; selected:boolean; scale:number; edit:TextEdit|null; onSelect:(id:string)=>void;onEdit:(id:string)=>void;
-  onTextChange:(text:string,height:number)=>void;onTextCommit:()=>void;onTextCancel:()=>void;disabled:boolean;pendingAsset?:CanvasAsset
+  onTextChange:(text:string,height:number)=>void;onTextCommit:()=>void;onTextCancel:()=>void;disabled:boolean;pendingAsset?:CanvasAsset;hiddenCount?:number;onFold?:(id:string)=>void;dropTarget?:boolean;dropPlacement?:'child'|'before'|'after'
 }) {
   const editing=edit?.node.id===node.id ? edit : null
-  return <div data-canvas-node-id={node.id} data-kind={node.kind} className={'canvas-node canvas-node-'+node.kind}
+  return <div data-canvas-node-id={node.id} data-kind={node.kind} data-drop-target={dropTarget||undefined} data-drop-placement={dropPlacement} data-mind-collapsed={node.kind==='mind'?node.collapsed:undefined} data-mind-parent={node.kind==='mind'?node.parentId??'':undefined} className={'canvas-node canvas-node-'+node.kind}
     role="button" tabIndex={editing?-1:0} aria-label={nodeLabel(node)} aria-pressed={selected} onFocus={e=>{if(e.target===e.currentTarget)onSelect(node.id)}}
-    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'){e.preventDefault();onEdit(node.id)}}}
-    style={{left:node.x,top:node.y,width:node.width,height:node.height,zIndex:layer,...(node.kind==='note'?{background:node.fill}:{})}}>
+    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&node.kind!=='image'&&node.kind!=='mind'){e.preventDefault();onEdit(node.id)}}}
+    style={{left:node.x,top:node.y,width:node.width,height:node.height,zIndex:layer,...(node.kind==='note'||node.kind==='mind'?{background:node.fill}:{})}}>
     {node.kind==='image'?(pendingAsset?<PendingImage asset={pendingAsset} alt={node.alt}/>:<ImageContent node={node} scale={scale}/>):<>
       {node.kind==='shape'&&shapeOutline(node)}
       {editing?<TextInput edit={editing} disabled={disabled} onChange={onTextChange} onCommit={onTextCommit} onCancel={onTextCancel}/>:
         <div className="canvas-object-text" style={nodeTextStyle(node)}>{node.text}</div>}
     </>}
+    {node.kind==='mind'&&node.collapsed&&hiddenCount>0&&<button className="canvas-mind-count" data-canvas-interactive aria-label={'展开 '+hiddenCount+' 个隐藏后代'} title={'展开 '+hiddenCount+' 个隐藏后代'} onClick={()=>onFold?.(node.id)}>{hiddenCount}</button>}
   </div>
 })
 
