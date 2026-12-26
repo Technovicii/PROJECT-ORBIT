@@ -39,7 +39,7 @@ test('生产界面：键盘菜单、中文组合输入、同名稳定排序；�
   await shot(p,'42-01-light-catalog')
   await more(p,a.id).focus();await p.keyboard.press('Enter')
   const menu=p.getByRole('menu')
-  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['重命名','创建副本','移入回收站'])
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['重命名','创建副本','保存可编辑副本','移入回收站'])
   assert.equal(await surface(p).count(),0)
   await shot(p,'42-02-card-menu')
   await p.keyboard.press('Escape');await menu.waitFor({state:'hidden'})

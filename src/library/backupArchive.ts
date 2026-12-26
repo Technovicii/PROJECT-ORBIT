@@ -83,14 +83,16 @@ export function encodeBackup(snapshot: LibraryBackupData, options: BackupOptions
 // Bound central-directory/header reads, before zip.js has had a chance to emit a single entry.
 export class BoundedArchiveReader extends Reader<Blob> {
   readonly source: Blob
-  constructor(source: Blob) {
+  private readonly maximumRead: number
+  constructor(source: Blob, maximumRead: number = L.manifestBytes) {
     super(source)
+    this.maximumRead = maximumRead
     this.source = source
     this.size = source.size
   }
   override async readUint8Array(index: number, length: number) {
     requireBackup(Number.isSafeInteger(index) && index >= 0 && Number.isSafeInteger(length)
-      && length >= 0 && length <= L.manifestBytes, 'ZIP 目录或单次读取范围超限。')
+      && length >= 0 && length <= this.maximumRead, 'ZIP 目录或单次读取范围超限。')
     return new Uint8Array(await this.source.slice(index, index + length).arrayBuffer())
   }
   // Reader.createReadable pulls bounded slices (16 KiB). BlobReader's faster native blob.stream()
@@ -98,14 +100,14 @@ export class BoundedArchiveReader extends Reader<Blob> {
 }
 
 /** V1 accepts ordinary, single-disk ZIP32 without archive comments, with a bounded central directory. */
-export async function directoryBounds(zip: Blob, archiveLimit: number = L.archiveBytes) {
+export async function directoryBounds(zip: Blob, archiveLimit: number = L.archiveBytes, maxEntries: number = L.files + 1, maxDirectory: number = L.manifestBytes) {
   requireBackup(zip.size >= 22 && zip.size <= archiveLimit, `ZIP 大小不合法或超过 ${archiveLimit / 1024 ** 2} MiB。`)
   const end = new DataView(await zip.slice(-22).arrayBuffer())
   const u16 = (n: number) => end.getUint16(n, true)
   const u32 = (n: number) => end.getUint32(n, true)
   const count = u16(10), start = u32(16), size = u32(12)
   requireBackup(u32(0) === 0x06054b50 && u16(4) === 0 && u16(6) === 0 && u16(20) === 0
-    && u16(8) === count && count >= 1 && count <= L.files + 1 && size <= L.manifestBytes
+    && u16(8) === count && count >= 1 && count <= maxEntries && size <= maxDirectory
     && size >= 46 * count && start + size === zip.size - 22,
   'ZIP 目录无效、条目过多，或不是受支持的单卷 ZIP32 归档。')
   return { count, start }

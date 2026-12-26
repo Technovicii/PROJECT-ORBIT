@@ -6,11 +6,14 @@ function checkAbort(signal?: AbortSignal) { if (signal?.aborted) throw new DOMEx
 const badDecode = () => new Error('浏览器无法完整解码这张图片，原画布未改动。')
 /** Upload-free image decoding. The original remains an independent Blob; only
  * the small thumbnail is rendered to a canvas. */
-export async function prepareCanvasImage(file: Blob, signal?: AbortSignal): Promise<PreparedImage> {
+export async function prepareCanvasImage(file: Blob, signal?: AbortSignal, expected?: {mime:CanvasImageMime;width:number;height:number}): Promise<PreparedImage> {
   checkAbort(signal)
   if (!file.size || file.size > maxCanvasImageBytes) throw new Error('图片必须非空且不超过 20 MiB。')
   const header = inspectCanvasImage(new Uint8Array(await file.arrayBuffer()))
   checkAbort(signal)
+  // Do not start native decoding against a forged smaller manifest pixel budget.
+  if(expected&&(expected.mime!==header.mime||!((expected.width===header.width&&expected.height===header.height)||
+      (expected.width===header.height&&expected.height===header.width))))throw new Error('图片类型或像素与工程清单不一致。')
   // MIME follows the actual file bytes, not a misleading extension or paste descriptor.
   const blob = file.slice(0, file.size, header.mime)
   let bitmap: ImageBitmap | undefined, img: HTMLImageElement | undefined, url: string | undefined

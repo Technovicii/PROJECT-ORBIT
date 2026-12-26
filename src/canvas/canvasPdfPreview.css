@@ -1,0 +1,15 @@
+.canvas-pdf-settings{display:grid;gap:9px;min-width:0;color:var(--text)}
+.canvas-pdf-fields{margin:0;padding:0;display:grid;gap:8px;border:0;min-width:0}
+.canvas-pdf-fields label{display:grid;grid-template-columns:minmax(80px,1fr) minmax(108px,1.3fr);align-items:center;gap:6px;font-size:12px}
+.canvas-pdf-fields input,.canvas-pdf-fields select{width:100%;min-width:0;box-sizing:border-box;min-height:36px;border:1px solid var(--edge);border-radius:7px;padding:5px;background:var(--input);color:var(--text)}
+.canvas-pdf-fields :is(input,select):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.canvas-pdf-note,.canvas-pdf-warning,.canvas-pdf-summary{font-size:12px;margin:0;line-height:1.45;overflow-wrap:anywhere}
+.canvas-pdf-note,.canvas-pdf-summary{color:var(--muted)}
+.canvas-pdf-warning{padding:7px;border:1px solid var(--amber);border-radius:7px;color:var(--text);background:var(--surface)}
+.canvas-pdf-pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(94px,1fr));gap:7px;max-height:235px;overflow:auto;padding:4px;border:1px solid var(--edge);border-radius:8px;background:var(--background)}
+.canvas-pdf-page-card{margin:0;padding:4px;min-width:0}
+.canvas-pdf-paper{position:relative;background:#fff;box-shadow:0 1px 3px #0004;overflow:hidden}
+.canvas-pdf-print{position:absolute;overflow:hidden;border:1px dashed #768696;box-sizing:border-box;background:#f5f6f8;color:#667788;font-size:10px;display:grid;place-items:center}
+.canvas-pdf-print img{position:absolute;max-width:none;max-height:none;display:block;object-fit:fill}
+.canvas-pdf-page-card figcaption{text-align:center;color:var(--muted);font-size:11px;margin-top:3px}
+@container(max-width:560px){.canvas-pdf-fields input,.canvas-pdf-fields select{min-height:44px}.canvas-pdf-pages{max-height:180px}}
