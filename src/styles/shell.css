@@ -248,6 +248,7 @@ dialog::backdrop { background: rgb(7 12 22 / 45%); }
 
 [data-module="tasks"] { --tint: var(--violet); }
 [data-module="knowledge"] { --tint: var(--blue); }
+[data-module="canvas"] { --tint: var(--accent); }
 [data-module="intelligence"] { --tint: var(--violet); }
 [data-module="assets"] { --tint: var(--amber); }
 [data-module="laboratory"] { --tint: var(--rose); }
