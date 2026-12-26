@@ -115,3 +115,53 @@ test('Projects 已移除：主页与桌面/移动导航无占位入口，剩余�
   await primary.locator('[data-module="tasks"]').click()
   await btn(p.locator('.task-heading'),'添加任务').waitFor()
 })
+
+test('Canvas 首页卡片：桌面/窄屏两种主题均绘出分层插图，键盘和指针态可辨识',async t=>{
+  const {page:p}=await profile(t,1440,false)
+  await p.emulateMedia({reducedMotion:'reduce'})
+  await p.goto(origin)
+  const card=p.locator('.module-grid.primary [data-module="canvas"]')
+  await card.waitFor()
+  for(const width of [1440,390]){
+    await p.setViewportSize({width,height:844})
+    const papers=[]
+    for(const [theme,label] of [['light','浅色'],['dark','深色']]){
+      await p.getByRole('button',{name:/^切换主题/}).click()
+      await btn(p.getByRole('group',{name:'外观'}),label).click()
+      await p.locator('html[data-theme="'+theme+'"]').waitFor()
+      await p.mouse.move(0,0)
+      const paint=await card.evaluate(el=>{
+        const style=getComputedStyle(el)
+        const rects=el.querySelectorAll('.workspace-art rect')
+        // Resolve actual SVG paint to RGBA rather than comparing browser-specific
+        // color-mix() serializations. The missing tint made both layers black.
+        const c=document.createElement('canvas');c.width=c.height=1
+        const ctx=c.getContext('2d')
+        const pixel=value=>{
+          ctx.clearRect(0,0,1,1);ctx.fillStyle='transparent';ctx.fillStyle=value
+          ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data]
+        }
+        return {back:pixel(getComputedStyle(rects[0]).fill),paper:pixel(getComputedStyle(rects[1]).fill),
+          ink:pixel(getComputedStyle(rects[1]).stroke),background:style.backgroundImage,border:style.borderTopColor}
+      })
+      for(const color of [paint.back,paint.paper,paint.ink]){
+        assert.equal(color[3],255)
+        assert.ok(color.slice(0,3).some(v=>v>0),theme+' '+width+': artwork must not fall back to black')
+      }
+      assert.notDeepEqual(paint.back,paint.paper)
+      assert.notDeepEqual(paint.paper,paint.ink)
+      assert.notEqual(paint.background,'none')
+      papers.push(paint.paper)
+      await card.hover()
+      const active=await card.evaluate(e=>getComputedStyle(e).borderTopColor)
+      assert.notEqual(active,paint.border)
+      await p.mouse.move(0,0)
+      await card.focus();await card.press('Shift+Tab');await p.keyboard.press('Tab')
+      assert.ok(await card.evaluate(e=>e.matches(':focus-visible')))
+      assert.equal(await card.evaluate(e=>getComputedStyle(e).borderTopColor),active)
+    }
+    assert.notDeepEqual(papers[0],papers[1])
+  }
+  await card.press('Enter')
+  await btn(p,'新建画布').first().waitFor()
+})
