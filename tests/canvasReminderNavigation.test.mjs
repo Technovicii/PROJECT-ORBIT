@@ -14,7 +14,7 @@ test('工作台的查看任务也受画布离开保护；保留当前位置和�
   const {page:p}=await profile(t,1440,false)
   await p.clock.setFixedTime(new Date('2030-05-06T17:10:00'));await fixturePage(p);await p.addScriptTag({content:helper})
   await p.evaluate(()=>qaCanvasReminder.taskService.create({title:'校核概念图',notes:'仅用于验收',dueDate:'2030-05-06',dueTime:'19:00',priority:'medium',reminder:{kind:'minutes',minutes:60}}))
-  await start(p);await create(p,'通知跳转实验');await enableViewFault(p,true);await drag(p,88,23)
+  await start(p);await create(p,'通知跳转实验');await enableViewFault(p,true);await drag(p,88,23,'middle')
   const draft=await pose(p);await button(p,'重试保存').waitFor()
   await p.clock.setFixedTime(new Date('2030-05-06T18:05:00'));await p.evaluate(()=>window.dispatchEvent(new Event('pageshow')))
   const bell=p.getByRole('button',{name:/^通知中心.*未读/});await bell.waitFor();await bell.click()

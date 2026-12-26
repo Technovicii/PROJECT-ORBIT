@@ -1,3 +1,4 @@
+import { validMember, type LayerMember } from './groups.ts'
 import { CanvasError, uniqueKey } from './model.ts'
 import { maxNodeCoordinate, type CanvasNode, type MindNode } from './nodes.ts'
 
@@ -6,7 +7,8 @@ export type Endpoint = { kind: 'node'; nodeId: string; anchor: Anchor } | { kind
 export type EdgeEndpoint = Endpoint
 export type EdgePath = 'straight' | 'elbow' | 'curve'
 export type EdgeArrow = 'none' | 'start' | 'end' | 'both'
-export interface CanvasEdge {
+export interface CanvasEdge extends LayerMember {
+  z?: number
   id: string
   boardId: string
   revision: string
@@ -36,7 +38,7 @@ export function edgeNodeIds(e: CanvasEdge): string[] {
   return [e.from,e.to].flatMap(p=>p.kind === 'node' ? [p.nodeId] : [])
 }
 export function checkedEdge(edge: CanvasEdge, boardId: string): CanvasEdge {
-  if (!edge || edge.boardId !== boardId || !idValid(edge.id) || !idValid(edge.revision) ||
+  if (!edge || !validMember(edge) || (edge.z !== undefined && !Number.isSafeInteger(edge.z)) || edge.boardId !== boardId || !idValid(edge.id) || !idValid(edge.revision) ||
       !endpointValid(edge.from) || !endpointValid(edge.to) ||
       !['straight','elbow','curve'].includes(edge.path) || !['none','start','end','both'].includes(edge.arrow) ||
       typeof edge.dash !== 'boolean' || typeof edge.stroke !== 'string' || !/^#[\da-f]{6}$/i.test(edge.stroke) ||
@@ -48,10 +50,11 @@ export function checkedEdge(edge: CanvasEdge, boardId: string): CanvasEdge {
     throw new CanvasError('不允许自连或零长度连线。')
   return edge
 }
-export function orderEdges(a:CanvasEdge,b:CanvasEdge):number { return a.id.localeCompare(b.id) }
+export function orderEdges(a:CanvasEdge,b:CanvasEdge):number { return (a.z??0)-(b.z??0) || a.id.localeCompare(b.id) }
 export function edgeEqual(a: CanvasEdge, b: CanvasEdge): boolean {
   return a.id===b.id&&a.boardId===b.boardId&&a.revision===b.revision&&
     endpointKey(a.from)===endpointKey(b.from)&&endpointKey(a.to)===endpointKey(b.to)&&
+    a.z===b.z&&a.groupId===b.groupId&&a.displayName===b.displayName&&a.hidden===b.hidden&&a.locked===b.locked&&
     a.path===b.path&&a.arrow===b.arrow&&a.dash===b.dash&&a.stroke===b.stroke&&a.strokeWidth===b.strokeWidth&&a.label===b.label
 }
 export function checkedEdgeChanges(boardId: string, changes: EdgeChange[]): EdgeChange[] {

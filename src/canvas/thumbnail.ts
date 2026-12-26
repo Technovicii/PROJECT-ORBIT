@@ -116,9 +116,9 @@ export async function renderBoardThumbnail(board: Board, signal: AbortSignal): P
       if(header.mime===cached.type&&header.width===thumbnailWidth&&header.height===thumbnailHeight)return cached
     } catch {check(signal)}
   }
-  const {nodes,edges} = await loadThumbnailScene(board)
+  const {nodes,edges,groups} = await loadThumbnailScene(board)
   check(signal)
-  const plan = thumbnailPlan(nodes,edges)
+  const plan = thumbnailPlan(nodes,edges,groups)
   const c=document.createElement('canvas');c.width=thumbnailWidth;c.height=thumbnailHeight
   const ctx=c.getContext('2d')
   if (!ctx) throw new Error('浏览器无法绘制预览')
