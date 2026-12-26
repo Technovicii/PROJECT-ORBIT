@@ -1,0 +1,144 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createSceneSession, type SceneState } from './commands'
+import { loadScene, canvasErrorMessage } from './storage'
+import type { Board } from './model'
+import type { CanvasAsset, CanvasNode } from './nodes'
+import { loadTextDraft, saveTextDraft, clearTextDraft } from './textDraft'
+import type { TextEdit } from './CanvasElements'
+
+type Change={before:CanvasNode|null;after:CanvasNode|null}
+type Command={changes:Change[];assets?:CanvasAsset[]}
+function asEditable(node:CanvasNode):node is TextEdit['node'] { return node.kind!=='image' }
+function mergeChanges(nodes:readonly CanvasNode[],changes:Change[]) {
+  const map=new Map(nodes.map(n=>[n.id,n]))
+  for(const c of changes) {if(c.after)map.set(c.after.id,c.after);else if(c.before)map.delete(c.before.id)}
+  return [...map.values()]
+}
+export function useCanvasScene(board:Board) {
+  const service=useRef<ReturnType<typeof createSceneSession>|null>(null)
+  const [state,setState]=useState<SceneState|null>(null)
+  const currentState=useRef<SceneState|null>(null)
+  function updateState(value:SceneState|null){currentState.current=value;setState(value)}
+  const [readError,setReadError]=useState('')
+  const [draftWarning,setDraftWarning]=useState('')
+  const [selected,setSelected]=useState<string|null>(null)
+  const [edit,setEdit]=useState<TextEdit|null>(null)
+  const editRef=useRef<TextEdit|null>(null)
+  const [pending,setPending]=useState<Command|null>(null)
+  const pendingRef=useRef<Command|null>(null)
+  const committedEdit=useRef(false)
+  const draftTimer=useRef<number|undefined>(undefined)
+  const draftDeadline=useRef<number|undefined>(undefined)
+  const [draftBusy,setDraftBusy]=useState(false)
+  const [attempt,retryLoad]=useState(0)
+  function putEdit(value:TextEdit|null) {editRef.current=value; setEdit(value)}
+  function clearTimers(){window.clearTimeout(draftTimer.current);window.clearTimeout(draftDeadline.current);draftTimer.current=undefined;draftDeadline.current=undefined}
+  function flushDraft() {
+    clearTimers()
+    const d=editRef.current
+    if(!d)return
+    try {saveTextDraft(board.id,{boardId:board.id,node:{...d.node,height:d.height},text:d.text,baseRevision:d.baseRevision});setDraftWarning('');setDraftBusy(false)}
+    catch(e){setDraftWarning(canvasErrorMessage(e));setDraftBusy(false)}
+  }
+  function forgetDraft() {
+    clearTimers()
+    try{clearTextDraft(board.id);setDraftWarning('')}
+    catch(e){setDraftWarning(canvasErrorMessage(e))}
+    setDraftBusy(false)
+  }
+  useEffect(()=>{
+    let live=true
+    loadScene(board.id).then(scene=>{
+      if(!live)return
+      const s=createSceneSession(scene, value=>{if(live)updateState(value)})
+      service.current=s;updateState(s.snapshot());setReadError('')
+      try{
+        const d=loadTextDraft(board.id)
+        if(d&&asEditable(d.node)){
+          const actual=scene.nodes.find(n=>n.id===d.node.id)
+          if((d.baseRevision===null&&!actual)||(actual&&actual.revision===d.baseRevision&&asEditable(actual))){
+            putEdit({node:d.node,text:d.text,height:d.node.height,isNew:d.baseRevision===null,baseRevision:d.baseRevision});setSelected(d.node.id)
+            setDraftWarning('已恢复本标签页未提交的正文草稿，请完成或取消。')
+          }else{
+            putEdit({node:d.node,text:d.text,height:d.node.height,isNew:d.baseRevision===null,baseRevision:d.baseRevision})
+            setSelected(d.node.id);setDraftWarning('草稿的原对象已在其他页面修改。请复制所需文字后取消，再重新编辑原对象。')
+          }
+        }
+      }catch(e){setDraftWarning(canvasErrorMessage(e))}
+    },e=>{if(live)setReadError(canvasErrorMessage(e))})
+    const hidden=()=>{if(document.hidden)flushDraft()}
+    window.addEventListener('pagehide',flushDraft);document.addEventListener('visibilitychange',hidden)
+    return()=>{live=false;service.current?.dispose();service.current=null;currentState.current=null;clearTimers();window.removeEventListener('pagehide',flushDraft);document.removeEventListener('visibilitychange',hidden)}
+    // This editor is keyed by board.id. Read only on initial open or an explicit reload.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[board.id,attempt])
+  function snapshot(){return currentState.current}
+  function locked(){const s=snapshot();return !s||s.busy||!!s.error}
+  function begin(node:CanvasNode,isNew=false) {
+    if(!asEditable(node)||locked()||editRef.current)return
+    const d={node,text:node.text,height:node.height,isNew,baseRevision:isNew?null:node.revision}
+    putEdit(d);setSelected(node.id);flushDraft()
+  }
+  function changeText(text:string,height:number) {
+    const old=editRef.current
+    if(!old)return
+    // Notes grow without clipping; plain text may shrink as text is shortened.
+    const h=old.node.kind==='shape'?old.node.height:Math.min(100000,Math.max(old.node.kind==='note'?old.node.height:30,height))
+    putEdit({...old,text,height:h});setDraftBusy(true)
+    window.clearTimeout(draftTimer.current);draftTimer.current=window.setTimeout(flushDraft,300)
+    draftDeadline.current??=window.setTimeout(flushDraft,1500)
+  }
+  function finishEdit() {putEdit(null);forgetDraft();committedEdit.current=false}
+  async function execute(cmd:Command,fromEdit=false) {
+    if(locked())return false
+    pendingRef.current=cmd;setPending(cmd);committedEdit.current=fromEdit
+    const ok=await service.current!.execute(cmd)
+    if(ok){pendingRef.current=null;setPending(null);if(fromEdit)finishEdit()}
+    return ok
+  }
+  async function retry() {
+    const ok=await service.current?.retry()
+    if(ok){pendingRef.current=null;setPending(null);if(committedEdit.current)finishEdit()}
+    return !!ok
+  }
+  function cancelEdit() {
+    if(snapshot()?.busy)return
+    if(committedEdit.current&&snapshot()?.error){service.current?.discard();pendingRef.current=null;setPending(null)}
+    if(editRef.current?.isNew)setSelected(null)
+    finishEdit()
+  }
+  async function commitEdit() {
+    const d=editRef.current
+    if(!d||locked())return false
+    const n=snapshot()?.nodes.find(n=>n.id===d.node.id)
+    if((d.baseRevision===null&&n)||(d.baseRevision!==null&&n?.revision!==d.baseRevision)){
+      setDraftWarning('对象已改变，草稿不能覆盖新版本。请复制草稿正文后取消。');return false
+    }
+    if(d.isNew&&d.node.kind==='text'&&!d.text.trim()){cancelEdit();return true}
+    const result={...d.node,text:d.text,height:d.height}
+    if(n&&'text' in n&&n.text===result.text&&n.height===result.height){finishEdit();return true}
+    flushDraft()
+    return execute({changes:[{before:n??null,after:result}]},true)
+  }
+  function discard(){
+    if(snapshot()?.busy)return
+    service.current?.discard();pendingRef.current=null;setPending(null);committedEdit.current=false
+  }
+  function reload(){
+    if(snapshot()?.busy||editRef.current)return
+    discard();setSelected(null);updateState(null);retryLoad(x=>x+1)
+  }
+  function adoptBoard(next:Board){service.current?.adoptBoard(next)}
+  const nodes=useMemo(()=>{
+    const result=state?mergeChanges(state.nodes,pending?.changes??[]):[]
+    if(edit){
+      const node={...edit.node,text:edit.text,height:edit.height}
+      const i=result.findIndex(n=>n.id===node.id);if(i<0)result.push(node);else result[i]=node
+    }
+    return result
+  },[state,pending,edit])
+  return {state,nodes,pendingAssets:pending?.assets,selected,setSelected,edit,draftWarning,draftBusy,readError,reload,discard,execute,retry,
+    undo:()=>service.current?.undo(),redo:()=>service.current?.redo(),adoptBoard,locked,begin,changeText,cancelEdit,commitEdit,flushDraft,
+    hasUnsaved:()=>!!editRef.current||!!pendingRef.current||!!snapshot()?.busy||!!snapshot()?.error}
+}
+export type CanvasSceneController=ReturnType<typeof useCanvasScene>

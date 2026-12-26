@@ -39,7 +39,7 @@ test('同名板按 ID 隔离：视角不改内容时间及顺序，独立标签 
   assert.deepEqual(await op(q,'loadBoard',b.id),{board:b,view:originView,viewReset:false})
   await p.reload(); await p.addScriptTag({content:source})
   assert.deepEqual((await op(p,'loadBoard',a.id)).view,view(9))
-  assert.deepEqual(await p.evaluate(async () => (await indexedDB.databases()).map(v => [v.name,v.version])),[['orbit.canvas',10]])
+  assert.deepEqual(await p.evaluate(async () => (await indexedDB.databases()).map(v => [v.name,v.version])),[['orbit.canvas',20]])
 })
 
 test('异常视角仅回正显示：读取不重写；异常内容行拒绝覆盖（包含缺少索引字段）', async t => {
@@ -71,7 +71,8 @@ test('异常视角仅回正显示：读取不重写；异常内容行拒绝覆�
 test('旧连接阻塞会立即报告且不会晚写，释放后仅显式重试执行',async t=>{
   const {page:p,tab}=await profile(t,1100,false),q=await tab({enterApp:false});await load(p);await load(q)
   await p.evaluate(()=>new Promise((ok,no)=>{
-    const req=indexedDB.open('orbit.canvas',1)
+    const req=indexedDB.open('orbit.canvas',10)
+    req.onupgradeneeded=()=>{const db=req.result;db.createObjectStore('boards',{keyPath:'id'}).createIndex('updatedAt','updatedAt');db.createObjectStore('views',{keyPath:'boardId'})}
     req.onsuccess=()=>{globalThis.held=req.result;ok()};req.onerror=()=>no(req.error)
   }))
   await assert.rejects(()=>op(q,'createBoard','不能晚写'), /旧页面阻塞/)
@@ -84,7 +85,7 @@ test('旧连接阻塞会立即报告且不会晚写，释放后仅显式重试�
 test('未来数据库被拒绝读写：旧客户端不修复也不删除数据',async t=>{
   const {page:p}=await profile(t,1100,false);await load(p)
   await p.evaluate(()=>new Promise((ok,no)=>{
-    const req=indexedDB.open('orbit.canvas',20)
+    const req=indexedDB.open('orbit.canvas',30)
     req.onupgradeneeded=()=>req.result.createObjectStore('future').put('保留','marker')
     req.onsuccess=()=>{req.result.close();ok()};req.onerror=()=>no(req.error)
   }))
@@ -98,7 +99,7 @@ test('未来数据库被拒绝读写：旧客户端不修复也不删除数据',
       tx.onabort=()=>no(tx.error)
     };req.onerror=()=>no(req.error)
   }))
-  assert.deepEqual(snapshot,[20,['future'],'保留'])
+  assert.deepEqual(snapshot,[30,['future'],'保留'])
 })
 
 test('初始读连接故障可重试；新建第二表空间不足时整笔回滚，显式重试后才新增',async t=>{
@@ -127,4 +128,36 @@ test('初始读连接故障可重试；新建第二表空间不足时整笔回�
   await p.evaluate(()=>{globalThis.quotaFault=false})
   const added=await op(p,'createBoard','正常重试')
   assert.deepEqual((await op(p,'listBoards')).map(x=>x.id).sort(),[old.id,added.id].sort())
+})
+
+test('真实 V1 native10 迁移到 V2 native20 保留原板、名称、版本、视角，新增两表空，旧客户端误写被拒绝', async t=>{
+  const {page:p,tab}=await profile(t,1100,false);await load(p)
+  const legacyBoard={id:'legacy-board-v1',title:'升级前画板',createdAt:100,updatedAt:987654,revision:'legacy-revision-v1'}
+  const legacyView={boardId:legacyBoard.id,cx:-1234.25,cy:789.5,scale:.25,updatedAt:1234567,writer:'legacy-window'}
+  await p.evaluate(([board,view])=>new Promise((r,j)=>{
+    const q=indexedDB.open('orbit.canvas',10)
+    q.onupgradeneeded=()=>{
+      const db=q.result,b=db.createObjectStore('boards',{keyPath:'id'})
+      b.createIndex('updatedAt','updatedAt');b.put(board)
+      db.createObjectStore('views',{keyPath:'boardId'}).put(view)
+    }
+    q.onsuccess=()=>{q.result.close();r()};q.onerror=()=>j(q.error)
+  }),[legacyBoard,legacyView])
+  assert.deepEqual(await op(p,'listBoards'),[legacyBoard])
+  const scene=await op(p,'loadScene',legacyBoard.id)
+  assert.deepEqual(scene.board,legacyBoard);assert.deepEqual(scene.nodes,[])
+  assert.deepEqual(await op(p,'loadBoard',legacyBoard.id),{board:legacyBoard,view:{cx:-1234.25,cy:789.5,scale:.25},viewReset:false})
+  const rows=await p.evaluate(async()=>{
+    const req=q=>new Promise((r,j)=>{q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})
+    const db=await req(indexedDB.open('orbit.canvas'))
+    try{const names=[...db.objectStoreNames],tx=db.transaction(names)
+      return {names,version:db.version,rows:await Promise.all(names.map(n=>req(tx.objectStore(n).getAll())))}
+    }finally{db.close()}
+  })
+  assert.deepEqual(rows,{names:['assets','boards','nodes','views'],version:20,rows:[[],[legacyBoard],[],[legacyView]]})
+  const stale=await tab({enterApp:false});await load(stale)
+  const error=await stale.evaluate(()=>new Promise(resolve=>{
+    const q=indexedDB.open('orbit.canvas',10);q.onsuccess=()=>{q.result.close();resolve(null)};q.onerror=()=>resolve(q.error.name)
+  }))
+  assert.equal(error,'VersionError');assert.deepEqual(await op(p,'listBoards'),[legacyBoard])
 })

@@ -106,3 +106,102 @@
   .canvas-tools { top: auto; bottom: var(--cs-bottom); transform: none; flex-direction: row; }
   .canvas-help { top: auto; bottom: calc(var(--cs-bottom) + 54px); transform: none; left: var(--cs-left); max-height: 45cqh; overflow: auto; }
 }
+
+/* V2 uses one transformed world and a separate screen-space selection overlay. */
+.canvas-v2 .canvas-surface {cursor:default}
+.canvas-v2[data-tool="hand"] .canvas-surface {cursor:grab}
+.canvas-v2[data-tool="text"] .canvas-surface,
+.canvas-v2[data-tool="note"] .canvas-surface,
+.canvas-v2[data-tool="rectangle"] .canvas-surface,
+.canvas-v2[data-tool="ellipse"] .canvas-surface,
+.canvas-v2[data-tool="diamond"] .canvas-surface {cursor:crosshair}
+.canvas-v2 .canvas-surface[data-panning="true"] {cursor:grabbing}
+.canvas-node {position:absolute; box-sizing:border-box; line-height:1.4; outline:none; overflow:visible}
+.canvas-node:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.canvas-node .canvas-object-text {position:relative;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;padding:4px;min-height:100%;pointer-events:none}
+.canvas-node-text .canvas-object-text {color:var(--text)}
+.canvas-node-note {border-radius:6px;box-shadow:0 2px 7px #00000018;}
+.canvas-node-note .canvas-object-text {padding:15px}
+.canvas-node-image img {width:100%;height:100%;display:block;object-fit:contain;pointer-events:none}
+.canvas-node-shape>svg {position:absolute;inset:0;overflow:visible;pointer-events:none}
+.canvas-node-shape .canvas-object-text {display:grid;align-content:center;min-height:100%;text-align:center}
+.canvas-image-state {height:100%;width:100%;overflow:hidden;background:var(--surface);color:var(--muted);padding:8px;display:grid;align-content:center;justify-items:center;gap:3px;font-size:12px}
+.canvas-node textarea.canvas-object-editor {position:absolute;inset:0;background:color-mix(in srgb,var(--surface) 10%,transparent);width:100%;height:100%;resize:none;outline:2px solid var(--accent);outline-offset:0;border:0;padding:4px;font:inherit;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;touch-action:auto}
+.canvas-node-note textarea.canvas-object-editor {padding:15px}
+.canvas-node-shape textarea.canvas-object-editor {background:var(--surface);color:var(--text)!important}
+.canvas-selection-outline {position:absolute;pointer-events:none;border:1px solid var(--accent);box-sizing:border-box;z-index:1}
+.canvas-handle {position:absolute;pointer-events:auto;width:18px;height:18px;display:grid;place-items:center;z-index:1}
+.canvas-handle::after {content:'';width:9px;height:9px;border:1.5px solid var(--accent);background:var(--surface);border-radius:2px}
+.handle-tl {left:0;top:0;transform:translate(-50%,-50%);cursor:nwse-resize}.handle-tr {right:0;top:0;transform:translate(50%,-50%);cursor:nesw-resize}
+.handle-bl {left:0;bottom:0;transform:translate(-50%,50%);cursor:nesw-resize}.handle-br {right:0;bottom:0;transform:translate(50%,50%);cursor:nwse-resize}
+.handle-ml {left:0;top:50%;transform:translate(-50%,-50%);cursor:ew-resize}.handle-mr {right:0;top:50%;transform:translate(50%,-50%);cursor:ew-resize}
+.canvas-create-preview {position:absolute;pointer-events:none;border:1px dashed var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.canvas-v2 .canvas-hud {grid-template-columns:minmax(0,max-content) auto;justify-content:start}
+.canvas-v2 .canvas-hud>*:not(.canvas-top-strip):not(.canvas-history) {grid-column:1/-1}
+.canvas-history {display:flex;padding:4px;align-self:start}
+.canvas-v2 .canvas-tools button[aria-pressed="true"] {background:var(--selected);color:var(--accent-text);outline:1px solid var(--accent);outline-offset:-1px}
+.canvas-v2 .canvas-tools {z-index:2}
+.canvas-shape-menu {position:absolute;left:calc(100% + 6px);top:0;padding:5px;display:grid;min-width:90px;box-shadow:var(--panel-shadow)}
+.canvas-shape-menu button {white-space:nowrap}
+.canvas-selection-bar {z-index:2;position:absolute;padding:3px;display:flex;gap:3px}
+.canvas-node-menu {position:absolute;top:calc(100% + 4px);left:0;min-width:128px;padding:4px;display:grid;max-height:40cqh;overflow:auto}
+.canvas-node-menu button {justify-content:flex-start;gap:5px;white-space:nowrap;font-size:12px}
+.canvas-property-panel {position:absolute;z-index:5;top:calc(var(--cs-top) + 60px);right:var(--cs-right);width:min(250px,calc(100% - 24px));max-height:calc(100% - 133px);overflow:auto;padding:10px;color:var(--text);box-shadow:var(--panel-shadow)}
+.canvas-property-panel header {display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.canvas-property-panel header span {display:flex;align-items:center;gap:5px;font-weight:650}
+.canvas-property-panel fieldset {margin:0;padding:0;border:none;display:grid;gap:6px;min-inline-size:0}
+.canvas-property-panel fieldset:disabled {opacity:.7}
+.canvas-property-field {display:flex;align-items:center;justify-content:space-between;gap:7px;font-size:13px}
+.canvas-property-field>span {flex:0 0 auto;color:var(--muted)}
+.canvas-property-field :is(input:not([type=checkbox]),select,textarea) {width:112px;min-width:0;max-width:65%;padding:6px;border:1px solid var(--edge);border-radius:6px;background:var(--input);color:var(--text);font:inherit}
+.canvas-property-panel fieldset>button {background:var(--input);color:var(--accent-text)}
+.canvas-command-error {display:flex;flex-wrap:wrap}
+.canvas-command-error button,.canvas-image-failures button {text-decoration:underline;color:var(--accent-text)}
+.canvas-image-failures {max-width:min(400px,100%);padding:8px;font-size:13px}
+.canvas-image-failures ul {max-height:100px;overflow:auto;margin:4px 0;padding-inline-start:20px;overflow-wrap:anywhere}
+.canvas-edit-actions {position:absolute;z-index:6;left:50%;bottom:calc(var(--cs-bottom) + 52px);transform:translateX(-50%);display:flex;gap:4px;padding:4px;white-space:nowrap}
+.canvas-edit-actions button {gap:3px;color:var(--accent-text)}
+@media(pointer:coarse) {
+  .canvas-handle {width:44px;height:44px}
+  .canvas-handle::after {width:11px;height:11px}
+}
+@container(max-width:720px) {
+  .canvas-v2 .canvas-tools {top:auto;left:var(--cs-left);bottom:calc(var(--cs-bottom) + 52px);right:auto;transform:none;flex-direction:row;max-width:calc(100% - 18px);flex-wrap:wrap}
+  .canvas-shape-menu {left:auto;right:0;top:auto;bottom:calc(100% + 4px)}
+  .canvas-v2 .canvas-help {top:auto;bottom:calc(var(--cs-bottom) + 106px);left:var(--cs-left);transform:none;max-height:45cqh;overflow:auto}
+  .canvas-v2 .canvas-hud {grid-template-columns:minmax(0,1fr);justify-items:start}
+  .canvas-history {grid-column:1}
+  .canvas-selection-bar {max-width:calc(100% - 16px)}
+  .canvas-property-panel {top:auto;bottom:calc(var(--cs-bottom) + 102px);right:var(--cs-right);width:calc(100% - var(--cs-left) - var(--cs-right));max-height:45cqh}
+  .canvas-edit-actions {bottom:calc(var(--cs-bottom) + 104px)}
+}
+.canvas-edit-actions { bottom: max(calc(var(--cs-bottom) + 52px),calc(var(--canvas-keyboard-inset,0px) + 9px)); }
+@container(max-width:720px) {
+  .canvas-edit-actions { bottom:max(calc(var(--cs-bottom) + 104px),calc(var(--canvas-keyboard-inset,0px) + 9px)); }
+}
+.canvas-node-shape .canvas-object-text {overflow-wrap:anywhere}
+.canvas-v2 .canvas-hud {grid-template-columns:minmax(0,1fr)}
+.canvas-v2 .canvas-top-row {display:flex;align-items:flex-start;gap:5px;max-width:100%;flex-wrap:wrap}
+.canvas-v2 .canvas-top-row .canvas-top-strip {min-width:0}
+.canvas-v2 .canvas-history {flex:none}
+.canvas-command-error {display:block}
+.canvas-command-error button,.canvas-message button:not([aria-label="关闭提示消息"]) {width:auto;min-width:0;height:auto;min-height:30px;white-space:normal;padding:4px 9px}
+@container(max-width:720px) {
+  .canvas-v2 .canvas-tools button {min-width:33px}
+}
+@media (pointer:coarse) {
+  .canvas-v2 .canvas-tools button,.canvas-selection-bar button,.canvas-edit-actions button {min-width:44px;height:44px}
+  .canvas-v2 .canvas-tools {max-width:calc(100% - var(--cs-left) - var(--cs-right))}
+}
+.canvas-node textarea.canvas-object-editor {
+  max-height:var(--canvas-editor-max-height,none);
+  overflow:auto;
+}
+@container (max-width:720px) {
+  /* During editing the content and completion controls take priority over
+     the inactive tool strip. The stored canvas object is unchanged. */
+  .canvas-v2[data-editing="true"] :is(.canvas-tools,.canvas-history,.canvas-zoom,.canvas-help) {visibility:hidden;pointer-events:none}
+  .canvas-v2[data-editing="true"] .canvas-edit-actions {
+    bottom:max(var(--cs-bottom),calc(var(--canvas-keyboard-inset,0px) + 9px));
+  }
+}

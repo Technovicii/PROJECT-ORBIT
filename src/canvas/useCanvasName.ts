@@ -3,7 +3,7 @@ import { canvasErrorMessage, CanvasConflictError, createBoard, loadBoard, rename
 import type { Board } from './model'
 
 /** A draft holds its original CAS token even when the library is refreshed elsewhere. */
-export function useCanvasName(onBoard: (board: Board) => void, onCopy: (board: Board) => void, initial: Board | null = null) {
+export function useCanvasName(onBoard: (board: Board) => void, onCopy: (board: Board) => void, initial: Board | null = null, onReload = onBoard) {
   const [editing, setEditing] = useState<Board | null>(initial)
   const [draft, setDraft] = useState(initial?.title ?? '')
   const [error, setError] = useState('')
@@ -23,7 +23,7 @@ export function useCanvasName(onBoard: (board: Board) => void, onCopy: (board: B
     try {
       if (mode === 'reload') {
         const { board } = await loadBoard(editing.id)
-        onBoard(board); close()
+        onReload(board); close()
       } else if (mode === 'copy') {
         const copy = await createBoard(draft)
         close(); onCopy(copy)

@@ -1,25 +1,27 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { attachCanvasInput } from './input'
-import { gridMetrics, INITIAL_VIEW, sameView, usableSize, usableView, zoomAt } from './viewport'
-import type { CanvasView, Size } from './viewport'
+import type { ElementInput, NodeGesture } from './elementInteraction'
+import { gridMetrics, INITIAL_VIEW, localPoint, sameView, screenToWorld, usableSize, usableView, zoomAt } from './viewport'
+import type { CanvasView, Point, Size } from './viewport'
 
 type Options = {
   initialView: CanvasView
   onChange(view: CanvasView): void
   onCommit(): void
+  elements?: ElementInput
 }
-type Frame = { view: CanvasView; size: Size; interacting: boolean; spaceHeld: boolean }
-type Commands = { zoomBy(factor: number): void; resetScale(): void; resetOrigin(): void; flush(): void }
+type Frame = { view: CanvasView; size: Size; interacting: boolean; spaceHeld: boolean; gestureActive: boolean; preview: NodeGesture | null }
+type Commands = { zoomBy(factor: number): void; resetScale(): void; resetOrigin(): void; flush(): void; cancelGesture(): void; centerOn(point: Point): void }
 
 // Mount a fresh hook per board ID; updates to callback identity never detach active pointers.
-export function useCanvasViewport({ initialView, onChange, onCommit }: Options) {
+export function useCanvasViewport({ initialView, onChange, onCommit, elements }: Options) {
   const surfaceRef = useRef<HTMLDivElement>(null)
   const commands = useRef<Commands | null>(null)
-  const callbacks = useRef({ onChange, onCommit })
-  useLayoutEffect(() => { callbacks.current = { onChange, onCommit } }, [onChange, onCommit])
+  const callbacks = useRef({ onChange, onCommit, elements })
+  useLayoutEffect(() => { callbacks.current = { onChange, onCommit, elements } }, [onChange, onCommit, elements])
   const [frame, render] = useState<Frame>(() => ({
     view: usableView(initialView) ? { ...initialView } : { ...INITIAL_VIEW },
-    size: { width: 0, height: 0 }, interacting: false, spaceHeld: false,
+    size: { width: 0, height: 0 }, interacting: false, spaceHeld: false, gestureActive: false, preview: null,
   }))
   const latest = useRef(frame)
   useLayoutEffect(() => {
@@ -47,13 +49,17 @@ export function useCanvasViewport({ initialView, onChange, onCommit }: Options) 
         const { view, size } = latest.current
         change(zoomAt(view, size, { x: size.width / 2, y: size.height / 2 }, factor)); flush()
       },
+      centerOn(point) { change({ ...latest.current.view, cx: point.x, cy: point.y }); flush() },
       resetScale() { change({ ...latest.current.view, scale: 1 }); flush() },
       resetOrigin() { change({ ...INITIAL_VIEW }); flush() },
       flush,
+      cancelGesture: () => input.cancel(),
     }
     commands.current = api
-    const detach = attachCanvasInput(el, {
+    const input = attachCanvasInput(el, {
       ...api, commit: flush, change, view: () => latest.current.view,
+      elements: () => callbacks.current.elements,
+      gesture(gestureActive, preview) { update({ gestureActive, preview }) },
       measure(s) {
         const { size } = latest.current
         if (size.width !== s.width || size.height !== s.height) update({ size: { width: s.width, height: s.height } })
@@ -67,17 +73,25 @@ export function useCanvasViewport({ initialView, onChange, onCommit }: Options) 
     return () => {
       mounted = false
       commands.current = null
-      detach()
+      input.detach()
       if (raf !== null) cancelAnimationFrame(raf)
     }
   }, [])
   const grid = gridMetrics(frame.view, frame.size)
   return {
     ...frame, surfaceRef,
+    getView: () => latest.current.view,
+    worldFromClient: (point: Point) => {
+      const rect=surfaceRef.current?.getBoundingClientRect()
+      const local=rect && localPoint(point,rect)
+      return local && rect ? screenToWorld(local,latest.current.view,rect) : null
+    },
     zoomBy: (factor: number) => commands.current?.zoomBy(factor),
     resetScale: () => commands.current?.resetScale(),
     resetOrigin: () => commands.current?.resetOrigin(),
     flush: () => commands.current?.flush(),
+    cancelGesture: () => commands.current?.cancelGesture(),
+    centerOn: (point: Point) => commands.current?.centerOn(point),
     gridStyle: grid ? {
       backgroundSize: `${grid.spacing}px ${grid.spacing}px`,
       backgroundPosition: `${grid.x - grid.spacing / 2}px ${grid.y - grid.spacing / 2}px`,

@@ -3,10 +3,11 @@ import {
   CanvasError, CanvasConflictError, checkedBoard, defaultView, normalizedTitle, uniqueKey, validView,
   type Board, type CanvasView,
 } from './model'
+import { checkedAsset, checkedChanges, checkedNode, nodeEqual, orderNodes, type CanvasAsset, type CanvasNode, type NodeChange } from './nodes'
 export { CanvasConflictError }
 
 const name = 'orbit.canvas'
-const nativeVersion = 10 // Dexie v1
+const nativeVersion = 20 // Dexie v2
 const futureError = () => new CanvasError('画布数据库版本已变化，本页已停止读写。请使用最新页面，不要清除站点数据。')
 const blockedError = () => new CanvasError('画布数据库升级被旧页面阻塞。请关闭同站点的旧页面后重试，不要清除站点数据。')
 let stale = false, blocked = false, reconnectOnRetry = false, generation = 0
@@ -20,12 +21,17 @@ const db = new Dexie(name, { autoOpen: false, indexedDB: factory && {
   },
   ...(typeof factory.databases === 'function' ? { databases: () => factory.databases() } : {}),
 } })
-db.version(1).stores({ boards: 'id,updatedAt', views: 'boardId' })
+const v1 = { boards: 'id,updatedAt', views: 'boardId' }
+db.version(1).stores(v1)
+// No migration rewrite of V1 records (including their view timestamps).
+db.version(2).stores({ ...v1, nodes: 'id,boardId,assetId', assets: 'id,boardId' })
 
 export interface Interaction { updatedAt: number; writer: string }
 interface ViewRow extends CanvasView, Interaction { boardId: string }
 const boards: Table<Board, string> = db.table('boards')
 const views: Table<ViewRow, string> = db.table('views')
+const nodes: Table<CanvasNode, string> = db.table('nodes')
+const assets: Table<CanvasAsset, string> = db.table('assets')
 const waiters = new Set<(e: Error) => void>()
 db.on('blocked', () => { blocked = true; for (const reject of waiters) reject(blockedError()) })
 db.on('ready', () => { blocked = false }, true)
@@ -155,5 +161,91 @@ export function persistView(boardId: string, view: CanvasView, stamp: Interactio
     }
     await views.put({ boardId, cx: view.cx, cy: view.cy, scale: view.scale, ...stamp })
     return true
+  })
+}
+
+
+export interface CanvasScene { board: Board; nodes: CanvasNode[] }
+export function loadScene(boardId: string): Promise<CanvasScene> {
+  return transaction('r', [boards, nodes, assets], async () => {
+    const board = checkedBoard(await boards.get(boardId))
+    const rows = await nodes.where('boardId').equals(boardId).toArray()
+    const known = new Set(await assets.where('boardId').equals(boardId).primaryKeys())
+    return { board, nodes: rows.map(row => checkReference(row, boardId, known)).sort(orderNodes) }
+  })
+}
+function checkReference(node: CanvasNode, boardId: string, known: Set<string>): CanvasNode {
+  const checked = checkedNode(node, boardId)
+  if (checked.kind === 'image' && !known.has(checked.assetId))
+    throw new CanvasError('图片资源已缺失或归属异常，请重新加载画布，不要清除数据。')
+  return checked
+}
+export function loadAsset(id: string, boardId?: string): Promise<CanvasAsset> {
+  return transaction('r', [assets], async () => {
+    const asset = await assets.get(id)
+    if (!asset) throw new CanvasError('找不到图片资源，请重新加载画布。')
+    return checkedAsset(asset, boardId ?? asset.boardId)
+  })
+}
+export interface SceneMutation {
+  changes: NodeChange[]
+  assets?: CanvasAsset[]
+}
+export interface SceneReceipt { board: Board; changes: NodeChange[] }
+
+/** Apply only validated deltas against a board revision. Board token + individual
+ * node tokens guard both concurrent content edits and stale undo receipts.
+ * Unreferenced assets may be pruned only after a successful CAS, and only if
+ * excluded from that live writer's prospective undo/redo history.
+ */
+export function commitScene(boardId: string, expectedRevision: string, mutation: SceneMutation, retain: string[] = []): Promise<SceneReceipt> {
+  const changes = checkedChanges(boardId, mutation.changes)
+  const inserts = mutation.assets ?? []
+  return transaction('rw', [boards, nodes, assets], async () => {
+    const previous = checkedBoard(await boards.get(boardId))
+    if (previous.revision !== expectedRevision) throw new CanvasConflictError()
+    const applied: NodeChange[] = []
+    // Preflight all expected records before any mutation.
+    for (const {before,after} of changes) {
+      const id = (before ?? after)!.id
+      const current = await nodes.get(id)
+      if (before ? !current || !nodeEqual(before, checkedNode(current, boardId)) : !!current) throw new CanvasConflictError()
+      applied.push({ before, after: after ? { ...after, revision: uniqueKey() } : null })
+    }
+    const required = new Set(applied.flatMap(({after}) => after?.kind === 'image' ? [after.assetId] : []))
+    const known = new Set(await assets.where('boardId').equals(boardId).primaryKeys())
+    const current = new Map((await nodes.where('boardId').equals(boardId).toArray()).map(row => [row.id, checkReference(row, boardId, known)]))
+    for (const asset of inserts) {
+      checkedAsset(asset, boardId)
+      if (!required.has(asset.id) || known.has(asset.id)) throw new CanvasError('图片资源与本次变更不一致，未修改原数据。')
+      await assets.add(asset)
+      known.add(asset.id)
+    }
+    for (const id of required) {
+      if (!known.has(id)) throw new CanvasError('图片资源已缺失，请重新加载画布，旧撤销不能覆盖现有内容。')
+    }
+    for (const {before,after} of applied) {
+      if (after) {
+        if (before) await nodes.put(after)
+        else await nodes.add(after)
+        current.set(after.id, after)
+      } else if (before) {
+        await nodes.delete(before.id)
+        current.delete(before.id)
+      }
+    }
+    // Read metadata only, not Blob values. Current references plus prospective
+    // history retention keep shared assets alive. Other-board assets never enter
+    // the candidate set. An old page's undo must CAS the board before it can
+    // touch a now-expired reference.
+    const keep = new Set(retain)
+    for (const node of current.values()) {
+      const checked = checkReference(node, boardId, known)
+      if (checked.kind === 'image') keep.add(checked.assetId)
+    }
+    for (const id of known) if (!keep.has(id)) await assets.delete(id)
+    const board = { ...previous, updatedAt: Math.max(Date.now(), previous.updatedAt + 1), revision: uniqueKey() }
+    await boards.put(board)
+    return { board, changes: applied }
   })
 }
