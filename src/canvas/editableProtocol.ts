@@ -81,7 +81,7 @@ const member=['groupId','hidden','locked','displayName']
 const v2GroupFields=['rotation','flipX','flipY','pivotX','pivotY']
 const v2Fields:Partial<Record<NodeKind,string[]>>={
   text:['showBorder','showBackground','borderColor','borderWidth','borderOpacity','backgroundColor','backgroundOpacity','textOpacity'],
-  note:['fillOpacity'],shape:['fillOpacity','strokeOpacity'],
+  note:['fillOpacity'],shape:['fillOpacity','strokeOpacity'],stroke:['basePaths'],
   mind:['mindShape','fillEnabled','fillOpacity','stroke','strokeWidth','strokeOpacity','textOpacity'],
 }
 const v2EdgeFields=['opacity']
@@ -123,7 +123,10 @@ export function checkScene(value:unknown,m:FileManifest,l:ArchiveLimits){
     requireArchive(n&&typeof n==='object'&&typeof n.kind==='string'&&Object.hasOwn(spec,n.kind)&&(m.formatVersion===2||n.kind!=='geometry')&&fields(n,[...common,...spec[n.kind as NodeKind]],m.formatVersion===2?[...member,...v2NodeFields(n.kind as NodeKind)]:member),'工程节点包含缺少或不支持的数据字段。')
     own(n.id,'n')
     const row=checkedNode({...n,...base} as CanvasNode,sceneBoard)
-    if(row.kind==='stroke')for(const part of row.paths)points+=part.length
+    if(row.kind==='stroke'){
+      for(const part of row.paths)points+=part.length
+      for(const part of row.basePaths??[])points+=part.length
+    }
     if(row.kind==='geometry')points+=row.points.length
     requireArchive(points<=l.points,'工程几何与笔迹总点数超过限额。')
     return row

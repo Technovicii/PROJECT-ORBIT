@@ -7,6 +7,7 @@ import { geometryNames } from './usePrecisionEditor'
 import { customMindAppearance, mindTextFrame, outlineDetails, outlinePath } from './outline'
 import { nodeCssTransform } from './nodeTransform'
 import type { WorldBounds } from './nodeGeometry'
+import { strokeArtId } from './inkDom'
 import { inkPaths } from './inkGeometry'
 import './canvasInk.css'
 
@@ -65,7 +66,7 @@ function TextArt({node}:{node:Extract<CanvasNode,{kind:'text'}>}) {
 function InkContent({node}:{node:Extract<CanvasNode,{kind:'stroke'}>}) {
   const paths=inkPaths(node)
   return <svg className="canvas-ink-stroke" width={node.width} height={node.height} viewBox={`0 0 ${node.width} ${node.height}`} aria-hidden="true" focusable="false">
-    <g opacity={node.brush.opacity}>
+    <g id={strokeArtId(node)} opacity={node.brush.opacity}>
       <path data-ink-outline="" d={paths.outline} fill={node.brush.color} fillRule="nonzero"/>
       {paths.texture&&<path data-ink-texture="" d={paths.texture} fill="#ffffff" fillOpacity=".32" fillRule="nonzero"/>}
     </g>

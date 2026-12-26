@@ -1,6 +1,8 @@
 import { useContext, useState, type ReactNode } from 'react'
 import { ChevronDown, Copy, Edit3, Ellipsis, Settings2, Trash2, X, ArrowUpToLine, ArrowDownToLine, Link2 } from 'lucide-react'
 import { GeometryDimensions, TransformFields } from './CanvasPrecisionTools'
+import { CanvasStrokeProperties } from './CanvasStrokeProperties'
+import type { StrokeEditor } from './useStrokeEditor'
 import { CanvasPalette } from './CanvasPalette'
 import { PaletteContext } from './paletteContext'
 import { validHex } from './palettePrefs'
@@ -25,7 +27,7 @@ function NumberEntry({label,value,min=1,max=100000,onChange}:{label:string;value
 function Action({name,icon,run,disabled}:{name:string;icon:ReactNode;run:()=>void;disabled?:boolean}) {
   return <button aria-label={name} title={name} disabled={disabled} onClick={run}>{icon}<span>{name}</span></button>
 }
-export function CanvasProperties({node,enabled,onPatch,onAction,onClose,onTransform}:{onTransform:(op:{rotate?:number;flip?:'x'|'y';reset?:boolean})=>void;node:CanvasNode;enabled:boolean;onPatch:(node:CanvasNode)=>void;onAction:(action:NodeAction)=>void;onClose:()=>void}) {
+export function CanvasProperties({node,enabled,onPatch,onAction,onClose,onTransform,strokeEditor}:{strokeEditor:StrokeEditor;onTransform:(op:{rotate?:number;flip?:'x'|'y';reset?:boolean})=>void;node:CanvasNode;enabled:boolean;onPatch:(node:CanvasNode)=>void;onAction:(action:NodeAction)=>void;onClose:()=>void}) {
   const [expanded,setExpanded]=useState(false)
   function patch(p:Record<string,unknown>){onPatch({...node,...p} as CanvasNode)}
   return <div className="canvas-property-panel canvas-float" data-canvas-interactive>
@@ -52,7 +54,7 @@ export function CanvasProperties({node,enabled,onPatch,onAction,onClose,onTransf
           onBlur={e=>{if(e.currentTarget.value!==node.alt)patch({alt:e.currentTarget.value})}}/></label>
         <button aria-label="恢复原比例" onClick={()=>onAction('ratio')}>恢复原比例</button>
       </>}
-      {node.kind==='stroke'?<p className="canvas-ink-readonly">可编辑笔迹：通过橡皮擦、移动与编组调整。原始笔宽、压力及点列保留；首期不支持拖拽缩放。</p>:node.kind==='geometry'?null:<><button aria-label="尺寸设置" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)} className="canvas-property-more"><ChevronDown/>尺寸设置</button>
+      {node.kind==='stroke'?<CanvasStrokeProperties node={node} editor={strokeEditor}/>:node.kind==='geometry'?null:<><button aria-label="尺寸设置" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)} className="canvas-property-more"><ChevronDown/>尺寸设置</button>
       {expanded&&<>
         <NumberEntry label="宽度" value={node.width} min={24} onChange={width=>patch({width,...node.kind==='image'?{height:node.height*width/node.width}:{}})}/>
         {node.kind==='shape'||node.kind==='image'?<NumberEntry label="高度" value={node.height} min={24} onChange={height=>patch({height,...node.kind==='image'?{width:node.width*height/node.height}:{}})}/>:null}

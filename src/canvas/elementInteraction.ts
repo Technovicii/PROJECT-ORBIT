@@ -1,9 +1,10 @@
 import type { PrecisionInput } from './usePrecisionEditor'
+import { resizeStroke, resizeStrokeBox } from './inkEdit'
 import type { InkInput } from './inkInput'
 import type { SelectionInput } from './selectionInteraction'
 import { boxOf, createBox, createTool, hitNode, isResizeHandle, moveBox, resizeBox } from './nodeGeometry'
 import type { CanvasTool, CreateTool, NodeBox, ResizeHandle } from './nodeGeometry'
-import type { CanvasNode } from './nodes'
+import type { CanvasNode, StrokeNode } from './nodes'
 import type { CanvasEdge } from './edges'
 import type { EdgeGesture } from './edgeInteraction'
 import { screenToWorld } from './viewport'
@@ -11,10 +12,11 @@ import type { CanvasView, Point, Size } from './viewport'
 
 export type NodeGesture =
   | { type: 'create'; kind: CreateTool; box: NodeBox }
-  | { type: 'move' | 'resize'; id: string; node: CanvasNode; box: NodeBox; targetId?:string|null;placement?:'child'|'before'|'after' }
+  | { type: 'move' | 'resize'; id: string; node: CanvasNode; box: NodeBox; stroke?:StrokeNode; targetId?:string|null;placement?:'child'|'before'|'after' }
 
 export type ElementInput = {
   paint?:{active():boolean;hover?(p:Point|null,nodeId?:string,edgeId?:string):void;apply(point:Point,scale:number,touch:boolean,edgeId?:string):void}
+  strokeResize?():{equal:boolean;scaleWidth:boolean}
   precision?:PrecisionInput
   ink?:InkInput
   selection?: SelectionInput
@@ -96,6 +98,14 @@ export function elementController(
       const targetId=reparent?target?.id??null:undefined
       const placement=target?.kind==='mind'&&target.parentId?
         world.y<target.y+target.height/3?'before':world.y>target.y+target.height*2/3?'after':'child':'child'
+      if(active.kind==='resize'&&node.kind==='stroke'){
+        const a=adapter(),options=a?.strokeResize?.(),uniform=shift||options?.equal!==false
+        const raw=resizeStrokeBox(node,active.handle,delta,uniform),box=a?.selection?.snapResize?.(node,raw,active.handle,alt,uniform)??raw
+        const stroke=resizeStroke(node,box,{scaleWidth:!!options?.scaleWidth})
+        if(stroke)next({type:'resize',id:node.id,node,box:boxOf(stroke),stroke})
+        else next(null)
+        return
+      }
       next({
         targetId, placement, type:active.kind, id:active.node.id, node:active.node,
         box:active.kind === 'move' ? moveBox(active.node,delta) : adapter()?.selection?.snapResize?.(active.node,resizeBox(active.node,active.handle,delta,shift),active.handle,alt,shift)??resizeBox(active.node,active.handle,delta,shift),
@@ -132,5 +142,5 @@ export function elementController(
     a.onSelect(node?.id ?? null); a.contextMenu(node?.id ?? null,local)
     return true
   }
-  return { start, move, finish, cancel: clear, active: () => !!active, doubleClick, contextMenu }
+  return { start, move, finish, cancel: clear, strokeResize:()=>active?.kind==='resize'&&active.node.kind==='stroke',active: () => !!active, doubleClick, contextMenu }
 }

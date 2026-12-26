@@ -4,7 +4,7 @@ import type { WorldBounds } from './nodeGeometry.ts'
 import {worldToLocal,worldBox, type Orientation} from './nodeTransform.ts'
 import { contactInterval } from './inkContact.ts'
 
-export type InkGeometry = NodeBox & { paths:InkPoint[][] }
+export type InkGeometry = NodeBox & { paths:InkPoint[][]; basePaths?:InkPoint[][] }
 export type InkShape = InkGeometry & Orientation & { brush:InkBrush }
 export type InkPaths = {outline:string;texture:string}
 const clamp=(n:number,l:number,h:number)=>Math.max(l,Math.min(h,n))
@@ -14,19 +14,29 @@ const linePoint=(a:InkPoint,b:InkPoint,t:number):InkPoint=>({x:a.x+(b.x-a.x)*t,y
 export { linePoint }
 
 // One pass over editable points, independent of CSS pixels, viewport or DPR.
-export function frameInk(world:InkPoint[][],brush:InkBrush):InkGeometry|null {
-  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity,count=0
-  if(!world.length||world.length>4096)return null
-  for(const path of world){
-    if(!path.length)return null
-    for(const q of path){
-      if(++count>65536||!Number.isFinite(q.x)||!Number.isFinite(q.y)||!Number.isFinite(q.p))return null
-      const r=inkRadius(brush,q.p)
-      left=Math.min(left,q.x-r);top=Math.min(top,q.y-r);right=Math.max(right,q.x+r);bottom=Math.max(bottom,q.y+r)
+export function frameInk(world:InkPoint[][],brush:InkBrush,baseline?:InkPoint[][]):InkGeometry|null {
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity
+  if(!Number.isFinite(brush.width)||brush.width<.25||brush.width>128)return null
+  const accumulate=(paths:InkPoint[][])=>{
+    if(!paths.length||paths.length>4096)return false
+    let count=0
+    for(const path of paths){
+      if(!path.length)return false
+      for(const q of path){
+        if(++count>65536||!Number.isFinite(q.x)||!Number.isFinite(q.y)||!Number.isFinite(q.p)||q.p<0||q.p>1)return false
+        const r=inkRadius(brush,q.p)
+        left=Math.min(left,q.x-r);top=Math.min(top,q.y-r);right=Math.max(right,q.x+r);bottom=Math.max(bottom,q.y+r)
+      }
     }
+    return true
   }
+  if(!accumulate(world))return null
+  if(baseline!==undefined&&(!accumulate(baseline)||baseline.length!==world.length||baseline.some((part,i)=>part.length!==world[i].length||
+    part.some((q,j)=>q.p!==world[i][j].p)||
+    [0,part.length-1].some(j=>Math.hypot(part[j].x-world[i][j].x,part[j].y-world[i][j].y)>1e-7))))return null
   if(Math.abs(left)>1e7||Math.abs(top)>1e7||right-left>1e5||bottom-top>1e5||!(right>left&&bottom>top))return null
-  return {x:left,y:top,width:right-left,height:bottom-top,paths:world.map(path=>path.map(q=>({x:q.x-left,y:q.y-top,p:q.p})))}
+  const local=(paths:InkPoint[][])=>paths.map(path=>path.map(q=>({x:q.x-left,y:q.y-top,p:q.p})))
+  return {x:left,y:top,width:right-left,height:bottom-top,paths:local(world),...(baseline!==undefined?{basePaths:local(baseline)}:{})}
 }
 
 function sampleDistanceSquared(a:InkPoint,b:InkPoint,c:InkPoint,width:number) {
@@ -53,7 +63,29 @@ function simplify(points:InkPoint[],width:number,tolerance:number){
   for(let start=0;start<points.length-1;start+=96)reduce(start,Math.min(start+96,points.length-1))
   return out
 }
-export function finalizeInk(samples:readonly InkPoint[],brush:InkBrush,pointerType='pen'):InkGeometry|null{
+/** One-to-one, absolute smoothing of effective baseline samples. Use an
+ * axis-normalized metric from each island, independent of its frame or world
+ * scale, so smooth → affine scale → smooth again never accumulates drift.
+ * Endpoints, zero-length pressure changes and sharp reversals are pinned. */
+export function smoothInkPaths(base:readonly InkPoint[][],strength:number):InkPoint[][]{
+  if(!strength)return base.map(part=>part.map(q=>({...q})))
+  return base.map(part=>{
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity
+    for(const p of part){left=Math.min(left,p.x);right=Math.max(right,p.x);top=Math.min(top,p.y);bottom=Math.max(bottom,p.y)}
+    const sx=right-left||1,sy=bottom-top||1
+    return part.map((q,i)=>{
+      if(!i||i===part.length-1)return {...q}
+      const a=part[i-1],b=part[i+1],ax=(q.x-a.x)/sx,ay=(q.y-a.y)/sy,bx=(b.x-q.x)/sx,by=(b.y-q.y)/sy
+      const la=Math.hypot(ax,ay),lb=Math.hypot(bx,by)
+      if(!la||!lb||(ax*bx+ay*by)/(la*lb)<.78)return {...q}
+      // A convex weighted point on the neighbouring secant. Uneven collinear
+      // sampling does not move the sample; strength 0 is the exact baseline.
+      const wa=lb/(la+lb),wb=la/(la+lb),w=clamp(strength,0,1)*.48
+      return {x:q.x+w*((a.x-q.x)*wa+(b.x-q.x)*wb),y:q.y+w*((a.y-q.y)*wa+(b.y-q.y)*wb),p:q.p}
+    })
+  })
+}
+export function finalizeInk(samples:readonly InkPoint[],brush:InkBrush,pointerType='pen',keepBase=true):InkGeometry|null{
   if(!samples.length||samples.length>65536)return null
   const pts:InkPoint[]=[]
   let min=1,max=0
@@ -65,32 +97,23 @@ export function finalizeInk(samples:readonly InkPoint[],brush:InkBrush,pointerTy
     pts.push({x:s.x,y:s.y,p})
   }
   if(!pts.length)return null
-  // A release at zero is not a pressure reading. Treat both endpoints as their
+  // A release at zero is not a pressure reading. Treat endpoints as their
   // nearest contact pressure, not an artificial width spike for fixed devices.
   if(pts.length>1){if(pts[0].p===0)pts[0].p=pts[1].p;if(pts.at(-1)!.p===0)pts.at(-1)!.p=pts.at(-2)!.p}
   for(const q of pts){min=Math.min(min,q.p);max=Math.max(max,q.p)}
   if(pointerType!=='pen'||!brush.pressure||brush.kind==='highlighter'||max-min<.025)for(const q of pts)q.p=.5
   const distinct=pts.filter((q,i)=>!i||q.x!==pts[i-1].x||q.y!==pts[i-1].y||q.p!==pts[i-1].p)
-  const src=simplify(distinct,brush.width,Math.max(.035,Math.min(.45,.09+brush.smoothing*.24)))
-  const filtered=src.map((q,i)=>{
-    if(!i||i===src.length-1||!brush.smoothing)return q
-    const a=src[i-1],b=src[i+1],ax=q.x-a.x,ay=q.y-a.y,bx=b.x-q.x,by=b.y-q.y
-    const la=Math.hypot(ax,ay),lb=Math.hypot(bx,by)
-    if(!la||!lb||(ax*bx+ay*by)/(la*lb)<.78)return q // corners + reversals are pinned
-    const w=brush.smoothing*.24*Math.min(la,lb,3)
-    return {x:q.x+w*(bx/lb-ax/la),y:q.y+w*(by/lb-ay/la),p:q.p}
-  })
-  // Restore an explicit upper bound on editable centreline spacing even when
-  // events were far apart or RDP reduced a straight sweep to its endpoints.
-  const spaced:InkPoint[]=[filtered[0]]
-  for(let i=1;i<filtered.length;i++){
-    const a=filtered[i-1],b=filtered[i]
-    const steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/32))
+  // The effective sample baseline is independent of the original smoothing
+  // selection: simplify under a fixed geometric/pressure error, then space.
+  const src=simplify(distinct,brush.width,.09),spaced:InkPoint[]=[src[0]]
+  for(let i=1;i<src.length;i++){
+    const a=src[i-1],b=src[i],steps=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/16))
     if(spaced.length+steps>65536)return null
     for(let j=1;j<steps;j++)spaced.push(linePoint(a,b,j/steps))
     spaced.push(b)
   }
-  return frameInk([spaced],brush)
+  const base=[spaced],paths=smoothInkPaths(base,brush.smoothing)
+  return frameInk(paths,brush,keepBase?base:undefined)
 }
 
 const n=(x:number)=>String(Math.round(x*10000)/10000)

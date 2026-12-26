@@ -4,12 +4,15 @@ import {vectorPdfPage} from '../src/canvas/exportPdfVector.ts'
 import {defaultPdfOptions,planPdf} from '../src/canvas/exportPdfPlan.ts'
 import {createGeometry} from '../src/canvas/preciseGeometry.ts'
 import {createNode} from '../src/canvas/nodes.ts'
+import {cloneCanvasNode,nodeEqual} from '../src/canvas/nodes.ts'
 import {createEdge} from '../src/canvas/edges.ts'
 import {mindShapes,outlinePath,outlineDetails} from '../src/canvas/outline.ts'
 import {createGroup} from '../src/canvas/groups.ts'
 import {sceneVersion,encodeScene,checkScene,effectiveLimits,archiveFormat} from '../src/canvas/editableProtocol.ts'
 import {remapScene} from '../src/canvas/sceneRemap.ts'
 import {buildExportScene} from '../src/canvas/exportScene.ts'
+import {buildExportSceneAsync} from '../src/canvas/exportSceneAsync.ts'
+import {editStrokeBrush} from '../src/canvas/inkEdit.ts'
 
 const scene=(nodes,groups=[])=>({nodes,edges:[],groups})
 const view={cx:-9,cy:88,scale:.1},limits=effectiveLimits()
@@ -85,4 +88,56 @@ test('全部 15 种导图形状、独立文字开关与各绘制透明度保真�
    if(detail)assert.ok(v2.commands.some(op=>op.kind==='path'&&op.d===detail))
  }
  assert.equal(vectorPdfPage(v2,planPdf(v2.bounds,defaultPdfOptions()).pages[0]),null,'translucent shape cannot be flattened to opaque PDF vector')
+})
+
+test('笔迹双套点列严格 V2：压感、分段、点数预算、旧笔迹 V1 与克隆所有权',()=>{
+ const n={...createNode('stroke','b',{x:15,y:-20,width:98,height:76}),
+   brush:{kind:'pen',version:1,width:6,color:'#258060',opacity:.75,smoothing:.2,sensitivity:.8,pressure:true,seed:17111},
+   paths:[[{x:8,y:8,p:.2},{x:20,y:14,p:.62},{x:34,y:19,p:.9}],[{x:49,y:23,p:.75},{x:58,y:28,p:.4},{x:72,y:28,p:.55}]]}
+ const raw=structuredClone(n)
+ raw.basePaths=n.paths.map(part=>part.map((p,i)=>({...p,y:p.y+(i===1?2:0)})))
+ const old=scene([n]),modern=scene([raw])
+ assert.equal(sceneVersion(old),1);assert.equal(sceneVersion(modern),2)
+ assert.equal(sceneVersion(scene([editStrokeBrush(n,{color:'#123456',opacity:.7})])),1)
+ const v1=encodeScene(remapScene(old,'scene',true),view),v2=encodeScene(remapScene(modern,'scene',true),view),m=manifest(2,modern)
+ assert.equal(checkScene(v1,manifest(1,old),limits).nodes[0].basePaths,undefined)
+ assert.throws(()=>checkScene(v2,manifest(1,modern),limits),/字段/)
+ const checked=checkScene(v2,m,effectiveLimits({points:12})).nodes[0]
+ assert.deepEqual(checked.basePaths,raw.basePaths);assert.deepEqual(checked.paths,raw.paths)
+ assert.throws(()=>checkScene(v2,m,effectiveLimits({points:11})),/点数/)
+ for(const mut of [r=>r.basePaths=null,r=>r.basePaths=[],r=>r.basePaths[0]=[],r=>r.basePaths[0].pop(),r=>r.basePaths[0][1].p=.1,
+   r=>r.basePaths[0][0].x=Infinity,r=>r.basePaths[0][0].x=-5,r=>r.basePaths[0][0].x++,r=>r.basePaths[0][0].p=2,r=>r.basePaths[0][0].script='no',
+   r=>r.basePaths=[r.basePaths[0]]]){
+   const bad=structuredClone(v2);mut(bad.nodes[0]);assert.throws(()=>checkScene(bad,m,limits))
+ }
+ const clone=cloneCanvasNode(raw),duplicate=cloneCanvasNode(clone)
+ assert.ok(Object.isFrozen(clone.basePaths)&&Object.isFrozen(clone.basePaths[0])&&Object.isFrozen(clone.basePaths[0][0]))
+ raw.basePaths[0][1].y+=5;assert.notEqual(clone.basePaths[0][1].y,raw.basePaths[0][1].y)
+ assert.ok(nodeEqual(clone,duplicate));assert.equal(nodeEqual(clone,raw),false)
+ const remap=remapScene(scene([clone]),'independent')
+ assert.notEqual(remap.nodes[0].id,clone.id);assert.deepEqual(remap.nodes[0].basePaths,clone.basePaths)
+ // The share stream uses displayed paths, not editing-only coordinates.
+ assert.deepEqual(buildExportScene(scene([n]),{kind:'whole'}),buildExportScene(scene([clone]),{kind:'whole'}))
+})
+
+test('后台绘制消息边界只发送当前笔迹坐标，不复制可编辑基准（拦截测试替身）',async()=>{
+ const before={Worker:globalThis.Worker,OffscreenCanvas:globalThis.OffscreenCanvas}
+ let posted,terminated=false
+ try{
+   globalThis.Worker=class{
+     postMessage(v){posted=structuredClone(v);queueMicrotask(()=>this.onmessage({data:{scene:buildExportScene(v.snapshot,v.scope)}}))}
+     terminate(){terminated=true}
+   }
+   globalThis.OffscreenCanvas=class{}
+   const paths=[Array.from({length:105},(_,i)=>({x:i+4,y:10,p:.5}))],basePaths=paths.map(p=>p.map((q,i)=>({...q,y:i===53?25:q.y})))
+   const n={...createNode('stroke','b',{x:0,y:0,width:120,height:40}),paths,basePaths}
+   const actual=await buildExportSceneAsync(scene([n]),{kind:'whole'})
+   assert.ok(posted&&terminated)
+   assert.equal(Object.hasOwn(posted.snapshot.nodes[0],'basePaths'),false)
+   assert.deepEqual(posted.snapshot.nodes[0].paths,paths)
+   assert.deepEqual(n.basePaths,basePaths)
+   assert.deepEqual(actual,buildExportScene(scene([n]),{kind:'whole'}))
+ }finally{
+   for(const key of Object.keys(before)){if(before[key]===undefined)delete globalThis[key];else globalThis[key]=before[key]}
+ }
 })

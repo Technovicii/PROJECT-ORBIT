@@ -19,7 +19,13 @@ export async function buildExportSceneAsync(snapshot:ExportSnapshot,scope:Export
         if(scene.extensionClip)Object.freeze(scene.extensionClip)
         Object.freeze(scene.commands);Object.freeze(scene.bounds);resolve(Object.freeze(scene))
       }
-      try{worker.postMessage({snapshot:{nodes,edges,groups},scope})}catch(error){cleanup();reject(error)}
+      // Editable raw baseline points are never part of a visible export.
+      // Exclude them before structured-cloning the render-only worker input.
+      const rendered=nodes.map(n=>{
+        if(n.kind!=='stroke'||!n.basePaths)return n
+        const copy={...n};delete copy.basePaths;return copy
+      })
+      try{worker.postMessage({snapshot:{nodes:rendered,edges,groups},scope})}catch(error){cleanup();reject(error)}
     })
   }
   if(large){

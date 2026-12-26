@@ -45,7 +45,12 @@ export interface InkBrush {
 }
 /** Points are local world units (not pixels); translate via the node's x/y.
  * Disjoint subpaths are islands after a partial erase, never reconnect them. */
-export interface StrokeNode extends NodeBase { kind:'stroke'; brush:InkBrush; paths:InkPoint[][] }
+export interface StrokeNode extends NodeBase {
+  kind:'stroke'; brush:InkBrush; paths:InkPoint[][]
+  /** Effective samples before smoothing, same local frame/topology/pressure.
+   * Missing on legacy strokes; first smoothing/resize establishes the base. */
+  basePaths?:InkPoint[][]
+}
 export const maxInkPoints = 65_536
 export const maxInkPaths = 4_096
 export type CanvasNode = TextNode | NoteNode | ShapeNode | ImageNode | MindNode | StrokeNode | GeometryNode
@@ -102,16 +107,29 @@ function validInk(n:StrokeNode):boolean {
       !range(b.smoothing,0,1) || !range(b.sensitivity,0,1) || typeof b.pressure!=='boolean' ||
       !Number.isInteger(b.seed) || !range(b.seed,0,0xffffffff) || Object.keys(b).length!==9 ||
       !Array.isArray(n.paths) || !n.paths.length || n.paths.length>maxInkPaths) return false
-  let count=0
-  for(const part of n.paths) {
-    if(!Array.isArray(part) || !part.length || (count+=part.length)>maxInkPoints)return false
-    for(const point of part) {
-      // Tiny tolerance accounts for cancellation when rebasing negative world coordinates.
-      if(!point || !range(point.x,-1e-7,n.width+1e-7) || !range(point.y,-1e-7,n.height+1e-7) ||
-         !range(point.p,0,1) || Object.keys(point).length!==3)return false
-      const r=inkRadius(b,point.p)
-      if(point.x-r < -1e-7 || point.y-r < -1e-7 ||
-         point.x+r > n.width+1e-7 || point.y+r > n.height+1e-7)return false
+  function validPaths(paths:InkPoint[][]):boolean{
+    if(!Array.isArray(paths)||!paths.length||paths.length>maxInkPaths)return false
+    let count=0
+    for(const part of paths) {
+      if(!Array.isArray(part)||!part.length||(count+=part.length)>maxInkPoints)return false
+      for(const point of part) {
+        // Tiny tolerance accounts for cancellation when rebasing negative world coordinates.
+        if(!point||!range(point.x,-1e-7,n.width+1e-7)||!range(point.y,-1e-7,n.height+1e-7)||
+          !range(point.p,0,1)||Object.keys(point).length!==3)return false
+        const r=inkRadius(b,point.p)
+        if(point.x-r < -1e-7 || point.y-r < -1e-7 || point.x+r > n.width+1e-7 || point.y+r > n.height+1e-7)return false
+      }
+    }
+    return true
+  }
+  if(!validPaths(n.paths))return false
+  if(n.basePaths!==undefined){
+    if(!validPaths(n.basePaths)||n.basePaths.length!==n.paths.length)return false
+    for(let i=0;i<n.paths.length;i++){
+      const rendered=n.paths[i],base=n.basePaths[i]
+      if(rendered.length!==base.length||rendered.some((p,j)=>p.p!==base[j].p))return false
+      // Smoothing pins both ends of every island, including cut boundaries.
+      for(const j of [0,rendered.length-1])if(Math.hypot(rendered[j].x-base[j].x,rendered[j].y-base[j].y)>1e-7)return false
     }
   }
   return true
@@ -128,18 +146,17 @@ export function cloneCanvasNode(n:CanvasNode):CanvasNode {
     return {...n,points}
   }
   if(n.kind!=='stroke')return {...n}
-  let {brush,paths}=n
+  let {brush}=n
   if(!ownedBrushes.has(brush)) {
     brush={...brush}; Object.freeze(brush); ownedBrushes.add(brush)
   }
-  if(!ownedPaths.has(paths)) {
-    paths=paths.map(part=>{
-      const copy=part.map(p=>Object.freeze({...p}))
-      Object.freeze(copy);return copy
-    })
-    Object.freeze(paths);ownedPaths.add(paths)
-  }
-  return {...n,brush,paths}
+  const paths=ownInkPaths(n.paths)
+  return {...n,brush,paths,...(n.basePaths!==undefined?{basePaths:n.basePaths===n.paths?paths:ownInkPaths(n.basePaths)}:{})}
+}
+function ownInkPaths(paths:InkPoint[][]){
+  if(ownedPaths.has(paths))return paths
+  const copy=paths.map(part=>{const points=part.map(p=>Object.freeze({...p}));Object.freeze(points);return points})
+  Object.freeze(copy);ownedPaths.add(copy);return copy
 }
 function inkPointsEqual(a:InkPoint[][],b:InkPoint[][]) {
   return a===b || a.length===b.length && a.every((part,i)=>part.length===b[i].length &&
@@ -213,10 +230,12 @@ export function nodeEqual(a: CanvasNode, b: CanvasNode): boolean {
     return shallowRecordEqual({...a,points:b.points},b)
   }
   if (a.kind!=='stroke' || b.kind!=='stroke')return shallowRecordEqual(a,b)
-  if(!inkPointsEqual(a.paths,b.paths) || !(a.brush===b.brush || shallowRecordEqual(a.brush,b.brush)))return false
+  if(!inkPointsEqual(a.paths,b.paths) || !(a.brush===b.brush || shallowRecordEqual(a.brush,b.brush)) ||
+    ((a.basePaths===undefined)!==(b.basePaths===undefined)) ||
+    (a.basePaths!==undefined&&b.basePaths!==undefined&&!inkPointsEqual(a.basePaths,b.basePaths)))return false
   const left=Object.entries(a), right=b as unknown as Record<string,unknown>
   return left.length===Object.keys(b).length && left.every(([key,v])=>Object.hasOwn(b,key) &&
-    (key==='paths' || key==='brush' || v===right[key]))
+    (key==='paths' || key==='basePaths'|| key==='brush' || v===right[key]))
 }
 export interface NodeChange { before: CanvasNode | null; after: CanvasNode | null }
 export function checkedChanges(boardId: string, changes: NodeChange[]): NodeChange[] {

@@ -65,12 +65,12 @@ export function createInkPainter(el:HTMLCanvasElement,read:()=>InkFrame){
       // Build immutable chunks just once; only the live tail is finalized each frame.
       // A single compound fill avoids dark seams in translucent highlighter ink.
       while(cur.points.length-used>385){
-        const chunk=finalizeInk(cur.points.slice(used,used+385),cur.brush,cur.pointerType)
+        const chunk=finalizeInk(cur.points.slice(used,used+385),cur.brush,cur.pointerType,false)
         if(chunk)addOutline(fixed,texture,chunk,cur.brush)
         used+=384
       }
       const p=new Path2D(fixed),grain=new Path2D(texture)
-      const tail=finalizeInk(cur.points.slice(used),cur.brush,cur.pointerType)
+      const tail=finalizeInk(cur.points.slice(used),cur.brush,cur.pointerType,false)
       if(tail)addOutline(p,grain,tail,cur.brush)
       ink(p,grain,cur.brush)
     } else if(cur?.points.length){

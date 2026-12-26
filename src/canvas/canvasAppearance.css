@@ -24,3 +24,11 @@
 .canvas-property-panel .ca-shapes button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;min-width:0;min-height:45px;height:auto;padding:3px 0;line-height:1.15}
 .ca-shapes button>span{font-size:10px;white-space:nowrap}
 .ca-targets label>span{white-space:nowrap}.ca-targets label>input[type=search]{width:0;flex:1;box-sizing:border-box}
+.cs-stroke-properties{display:grid;gap:7px}.cs-stroke-properties small{font-size:11px;color:var(--muted)}.cs-stroke-range{display:grid;grid-template-columns:65px minmax(0,1fr) 35px;gap:4px;align-items:center;font-size:12px}.cs-stroke-range input{width:100%;margin:0;accent-color:var(--accent)}.cs-stroke-range output{text-align:right;font-variant-numeric:tabular-nums}.cs-stroke-properties .ca-toggles{font-size:12px}
+.cs-stroke-swatch{display:none}
+@container(max-width:720px){
+  /* A bottom drawer can overlap the selected artwork. This shows the same
+     cached pressure paths without moving the camera or adding scene objects. */
+  .cs-stroke-swatch{position:sticky;top:-10px;z-index:2;display:flex;align-items:center;gap:6px;min-height:38px;background:var(--surface);border-bottom:1px solid var(--edge)}
+  .cs-stroke-swatch span{color:var(--muted);font-size:10px;flex:none}.cs-stroke-swatch svg{height:38px;width:100%;min-width:0}
+}

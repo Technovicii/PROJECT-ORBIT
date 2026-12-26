@@ -6,6 +6,8 @@ import type { CanvasGroup } from './groups.ts'
 import { sceneVisibility } from './selectionGeometry.ts'
 import { edgeGeometry } from './edgeGeometry.ts'
 import { mindTreeLines } from './mindmap.ts'
+import { inkRadius } from './inkGeometry.ts'
+import { nodeMatrix } from './nodeTransform.ts'
 
 export const thumbnailWidth = 320, thumbnailHeight = 180
 const padding = 12
@@ -23,7 +25,19 @@ export function thumbnailPlan(nodes: readonly CanvasNode[], edges: readonly Canv
     left = Math.min(left, l); top = Math.min(top, t)
     right = Math.max(right, r); bottom = Math.max(bottom, b)
   }
-  for (const n of visible) {const b=bounds(n);include(b.left,b.top,b.right,b.bottom)}
+  for (const n of visible) {
+    if(n.kind==='stroke'&&n.basePaths){
+      // New editable strokes can retain a larger logical frame for their
+      // raw baseline. The thumbnail fits painted pressure paths, not
+      // invisible baseline samples or their extent.
+      if(n.brush.opacity===0)continue
+      const [a,b,c,d,e,f]=nodeMatrix(n)
+      for(const part of n.paths)for(const p of part){
+        const x=a*p.x+c*p.y+e,y=b*p.x+d*p.y+f,r=inkRadius(n.brush,p.p)
+        include(x-r,y-r,x+r,y+r)
+      }
+    }else{const b=bounds(n);include(b.left,b.top,b.right,b.bottom)}
+  }
   for (const { geometry: g } of ordinary) include(g.bounds.left, g.bounds.top, g.bounds.right, g.bounds.bottom)
   for (const t of trees) include(Math.min(t.from.x,t.to.x),Math.min(t.from.y,t.to.y),Math.max(t.from.x,t.to.x),Math.max(t.from.y,t.to.y))
   if (!Number.isFinite(left)) return { visible, ordinary, trees, empty: true, scale: 1, tx: 0, ty: 0 }

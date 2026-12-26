@@ -198,3 +198,71 @@ test('半透明普通连线的箭头和线体作为同一绘制层，不在重�
  assert.equal(new Set(r.groups).size,2)
  assert.equal((r.src.match(/<g opacity="0.5">/g)||[]).length,2)
 })
+
+test('外部 Python 旧笔迹工程：无基准 v1 原样打开，实际平滑编辑后 v2 保留旧压感与分段；两套点列的预算和全板原子副本',async t=>{
+ const p=await page(t),fixture=(await readFile(new URL('./fixtures/editable-v1-ink-deflate.base64',import.meta.url),'utf8')).trim()
+ const result=await p.evaluate(async fixture=>{
+  const blob=new Blob([Uint8Array.from(atob(fixture),c=>c.charCodeAt(0))])
+  const inspected=await v61.inspectEditableArchive(blob),oldBoard=await v61.importEditableArchive(inspected),old=(await v61.loadScene(oldBoard.id)).nodes[0]
+  const untouched=await v61.inspectEditableArchive(await v61.saveEditableArchive(oldBoard))
+  let oldDenied='NO_REJECTION'
+  try{await v61.saveEditableArchive(oldBoard,{limits:{points:5}})}catch(e){oldDenied=e.message}
+  const edited=v61.editStrokeBrush(old,{smoothing:.8,width:7})
+  if(!edited?.basePaths)throw Error('old stroke did not establish baseline on first smoothing edit')
+  const receipt=await v61.commitScene(oldBoard.id,oldBoard.revision,{changes:[{before:old,after:edited}]})
+  const data=await v61.loadScene(oldBoard.id),stroke=data.nodes[0],points=[...stroke.paths,...stroke.basePaths].reduce((s,p)=>s+p.length,0)
+  let saveDenied='NO_REJECTION',inspectDenied='NO_REJECTION'
+  try{await v61.saveEditableArchive(data.board,{limits:{points:points-1}})}catch(e){saveDenied=e.name+':'+e.message+':'+String(e)}
+  const updated=await v61.saveEditableArchive(receipt.board,{limits:{points}}),checked=await v61.inspectEditableArchive(updated,{limits:{points}})
+  try{await v61.inspectEditableArchive(updated,{limits:{points:points-1}})}catch(e){inspectDenied=e.name+':'+e.message+':'+String(e)}
+  const imported=await v61.importEditableArchive(checked)
+  const copied=await v61.copyBoard(oldBoard.id,data.board.revision),deleted=await v61.trashBoard(copied.id,copied.revision),restored=await v61.restoreBoard(copied.id,deleted.revision)
+  const all=await Promise.all([oldBoard.id,imported.id,restored.id].map(id=>v61.loadScene(id)))
+  const world=(n,paths)=>paths.map(part=>part.map(p=>[n.x+p.x,n.y+p.y,p.p]))
+  return {versions:[inspected.info.formatVersion,untouched.info.formatVersion,checked.info.formatVersion],oldHadBase:Object.hasOwn(old,'basePaths'),
+   oldWorld:world(old,old.paths),baseWorld:world(stroke,stroke.basePaths),paths:stroke.paths,base:stroke.basePaths,points,oldDenied,saveDenied,inspectDenied,
+   records:all.map(s=>s.nodes[0])}
+ },fixture)
+ assert.deepEqual(result.versions,[1,1,2]);assert.equal(result.oldHadBase,false)
+ assert.equal(result.points,12);assert.match(result.oldDenied,/点数/);assert.match(result.saveDenied,/点数/);assert.match(result.inspectDenied,/点数/)
+ for(let i=0;i<result.oldWorld.length;i++)for(let j=0;j<result.oldWorld[i].length;j++)
+   assert.ok(result.oldWorld[i][j].every((v,k)=>Math.abs(v-result.baseWorld[i][j][k])<=1e-7))
+ assert.deepEqual(result.paths.map(p=>p.map(q=>q.p)),result.base.map(p=>p.map(q=>q.p)))
+ assert.equal(new Set(result.records.map(r=>r.id)).size,3)
+ for(const row of result.records)for(const k of ['x','y','width','height','brush','paths','basePaths'])assert.deepEqual(row[k],result.records[0][k])
+})
+
+test('保留的基准坐标不会进入 PNG/JPG/SVG/PDF 或缩略图边界；基准独占区域不能分享',async t=>{
+ const p=await page(t)
+ const result=await p.evaluate(async()=>{
+  const b=await v61.createBoard('合成未平滑基准保护'),n={...v61.createNode('stroke',b.id,{x:0,y:0,width:1000,height:900}),
+   brush:{kind:'highlighter',version:1,color:'#00bb00',width:8,opacity:.6,smoothing:.8,sensitivity:.5,pressure:true,seed:170},
+   paths:[[{x:20,y:30,p:.3},{x:50,y:30,p:.4},{x:80,y:30,p:.5}],[{x:20,y:60,p:.8},{x:50,y:60,p:.85},{x:80,y:60,p:.9}]],
+   basePaths:[[{x:20,y:30,p:.3},{x:820,y:730,p:.4},{x:80,y:30,p:.5}],[{x:20,y:60,p:.8},{x:880,y:760,p:.85},{x:80,y:60,p:.9}]]}
+  const copy={...n};delete copy.basePaths
+  const snap=node=>({nodes:[node],edges:[],groups:[]}),read=async()=>null
+  const a=v61.buildExportScene(snap(n),{kind:'whole'}),d=v61.buildExportScene(snap(copy),{kind:'whole'})
+  const render=async scene=>Promise.all([
+   v61.renderRaster(scene,read,{width:140,height:100},'png'),
+   v61.renderRaster(scene,read,{width:140,height:100},'jpg'),
+   v61.renderSvg(scene,read,{width:140,height:100}),
+   v61.renderPdf(scene,read,{...v61.defaultPdfOptions(),dpi:144})
+  ])
+  const files=await render(a),clean=await render(d)
+  const identical=await Promise.all(files.map(async(f,i)=>{
+   const x=new Uint8Array(await f.arrayBuffer()),y=new Uint8Array(await clean[i].arrayBuffer());return x.length===y.length&&x.every((v,j)=>v===y[j])
+  }))
+  let denied=false
+  try{v61.buildExportScene(snap(n),{kind:'region',bounds:{left:810,top:720,right:900,bottom:780}})}catch(e){denied=/没有可见内容/.test(e.message)}
+  const receipt=await v61.commitScene(b.id,b.revision,{changes:[{before:null,after:n}]})
+  const plan=v61.thumbnailPlan([n],[],[]),thumb=await v61.renderBoardThumbnail(receipt.board,new AbortController().signal),im=await createImageBitmap(thumb),ctx=new OffscreenCanvas(im.width,im.height).getContext('2d')
+  ctx.drawImage(im,0,0);im.close();const rgba=ctx.getImageData(0,0,320,180).data
+  let green=0;for(let i=0;i<rgba.length;i+=4)if(rgba[i+1]-rgba[i]>40&&rgba[i+1]-rgba[i+2]>45)green++
+  const src=await files[2].text()
+  return {identical,denied,bounds:a.bounds,scale:plan.scale,green,source:src.replace(/data:image[^"]+/g,'data:GENERATED')}
+ })
+ assert.deepEqual(result.identical,[true,true,true,true]);assert.ok(result.denied)
+ assert.deepEqual(result.bounds,{left:16,top:26,right:84,bottom:64})
+ assert.ok(result.scale>2&&result.green>100,JSON.stringify(result))
+ assert.doesNotMatch(result.source,/basePaths|820|880|730|760/)
+})

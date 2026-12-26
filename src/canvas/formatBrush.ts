@@ -3,8 +3,7 @@ import { checkedEdge, edgeEqual, validateGraph, type CanvasEdge, type EdgeChange
 import { defaultMindAppearances, mindStyleChanges } from './mindmap.ts'
 import { textStyleDefaults, mindStyleDefaults, customMindAppearance } from './outline.ts'
 import { checkLayerLocks } from './layerProtection.ts'
-import { frameInk } from './inkGeometry.ts'
-import { reframeLocal } from './nodeTransform.ts'
+import {editStrokeBrush} from './inkEdit.ts'
 import type { SelectionIndex } from './selectionGeometry.ts'
 import type { SceneMutation } from './storage.ts'
 import { CanvasError } from './model.ts'
@@ -107,19 +106,9 @@ function styledNode(n:CanvasNode,a:Attrs):CanvasNode{
     case 'geometry':
       copyIf(out,'stroke',a.stroke);copyIf(out,'strokeWidth',a.strokeWidth);copyIf(out,'opacity',a.strokeOpacity);return out
     case 'stroke':{
-      const brush={...out.brush}
-      copyIf(brush,'kind',a.brushKind);copyIf(brush,'color',a.stroke);copyIf(brush,'width',a.strokeWidth);copyIf(brush,'opacity',a.strokeOpacity)
-      // Pressure settings, smoothing, version and PRNG seed are per-stroke
-      // and stay owned by the target, not its source.
-      const styled={...out,brush}
-      // A wider/narrower style should not resize an existing frame when its
-      // original margins already contain the new outline.
-      try{checkedNode(styled,styled.boardId);return styled}catch{/* expand only as needed */}
-      const framed=frameInk(out.paths,brush)
-      if(!framed)throw new CanvasError('调整笔宽后的笔迹超出允许范围，未修改任何对象。')
-      const x=Math.min(0,framed.x),y=Math.min(0,framed.y),width=Math.max(out.width,framed.x+framed.width)-x,height=Math.max(out.height,framed.y+framed.height)-y
-      const box={x,y,width,height},paths=out.paths.map(part=>part.map(q=>({...q,x:q.x-x,y:q.y-y})))
-      return {...out,...reframeLocal(out,box),paths,brush}
+      const next=editStrokeBrush(out,{kind:a.brushKind,color:a.stroke,width:a.strokeWidth,opacity:a.strokeOpacity})
+      if(!next)throw new CanvasError('调整笔宽后的笔迹超出允许范围或样式无效，未修改任何对象。')
+      return next
     }
   }
 }

@@ -141,7 +141,7 @@ export function useCanvasSelection({scene,sourceNodes,scale,getView,notice,busy,
     },previewBox:setMarquee,clear:()=>{setMarquee(null);setGuides([]);setMove(null);resizeMemory.current=undefined},
     snapResize:(n:CanvasNode,box:NodeBox,handle:ResizeHandle,alt,square)=>{
       const refs=snapReferences(index,keys)
-      if(hasTransform(n)){
+      if(hasTransform(n)||n.kind==='stroke'){
         const result=rotatedResizeSnap(n,box,handle,square,refs,getView().scale,{alt,grid,smart,previous:resizeMemory.current})
         resizeMemory.current=result.memory;setGuides(result.guides);return result.box
       }

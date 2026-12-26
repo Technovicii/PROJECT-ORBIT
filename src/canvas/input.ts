@@ -175,8 +175,10 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       if (!pos || !usableSize(rect)) { reset(); return }
       points.set(e.pointerId,next)
       if (e.type === 'pointerup') {
+        cancelPrecisionFrame()
         if (element.finish(pos,host.view(),rect,e.shiftKey,e.altKey)) lastObjectDrag = performance.now()
-      } else element.move(pos,host.view(),rect,e.shiftKey,e.altKey)
+      } else if(element.strokeResize())animatePrecision(()=>element.move(pos,host.view(),rect,e.shiftKey,e.altKey))
+      else element.move(pos,host.view(),rect,e.shiftKey,e.altKey)
       return
     }
     if (next.x === prior.x && next.y === prior.y) return
