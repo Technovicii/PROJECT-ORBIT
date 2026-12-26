@@ -141,7 +141,7 @@ test('Tasks 入口、中文选词/长按、快速添加三条、写入去重和�
   for (const r of rows) assert.deepEqual(
     [r.priority,r.dueDate,r.dueTime,r.projectId,r.completedAt,r.deletedAt,r.revision],
     ['medium',null,null,null,null,null,1])
-  await nav(page,/Projects/); await hidden(q)
+  await nav(page,/Settings/); await hidden(q)
   await nav(page,/Tasks/); await visible(row(page,'模拟图纸校对'))
   await nav(page,/Library/); await visible(button(page,'备份与恢复'))
 })
@@ -214,7 +214,7 @@ test('标题、纯文本备注与日期编辑，冲突/切换模块不丢草稿�
   await field(page,'备注').fill('本页未保存的版本')
   let declined = false
   page.once('dialog', async dialog => { declined = true; await dialog.dismiss() })
-  await nav(page,/Projects/)
+  await nav(page,/Settings/)
   assert.ok(declined)
   assert.equal(await field(page,'备注').inputValue(),'本页未保存的版本')
   await row(other,'虚构协调会').click()
@@ -735,13 +735,13 @@ test('原生日期选择和应用离开保护优先于关闭或提交；二者�
   assert.equal(await date.evaluate(el=>el.validity.badInput),false)
   // Physical clicks outside are inert; invoke the real navigation control's handler
   // programmatically to exercise the application's registered module-leave guard.
-  const projects=page.locator('nav[aria-label="主导航"] button.nav-link').filter({hasText:/Projects/}).first()
-  await projects.evaluate(el=>el.click()); await visible(button(page,'继续编辑'))
+  const settings=page.locator('nav[aria-label="主导航"] button.nav-link').filter({hasText:/Settings/}).first()
+  await settings.evaluate(el=>el.click()); await visible(button(page,'继续编辑'))
   await button(page,'继续编辑').click()
   assert.equal(await titleInput(page).inputValue(),'条目中的草稿')
-  await projects.evaluate(el=>el.click()); await button(page,'放弃草稿').click()
+  await settings.evaluate(el=>el.click()); await button(page,'放弃草稿').click()
   await hidden(creator(page))
-  await nav(page,/Projects/); await hidden(trigger(page))
+  await nav(page,/Settings/); await hidden(trigger(page))
   await nav(page,/Tasks/); await openCreate(page)
   assert.equal(await titleInput(page).inputValue(),''); assert.deepEqual((await stores(page)).rows,[])
 })

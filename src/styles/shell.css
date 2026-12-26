@@ -247,7 +247,6 @@ dialog::backdrop { background: rgb(7 12 22 / 45%); }
 .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 [data-module="tasks"] { --tint: var(--violet); }
-[data-module="projects"] { --tint: var(--accent); }
 [data-module="knowledge"] { --tint: var(--blue); }
 [data-module="intelligence"] { --tint: var(--violet); }
 [data-module="assets"] { --tint: var(--amber); }
@@ -362,10 +361,10 @@ dialog::backdrop { background: rgb(7 12 22 / 45%); }
 @keyframes reveal { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes slide { from { transform: translateX(-100%); } }
 
-/* Four workspace modules form two balanced rows; use four columns only
-   when enough screen space remains for text and illustrations. */
-@media (width >= 1600px) {
-  .module-grid.primary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* Three workspace entries fit side by side on wide screens; narrower screens
+   retain the existing two- and one-column breakpoints. */
+@media (width >= 1180px) {
+  .module-grid.primary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (width < 1200px) {
