@@ -1,0 +1,50 @@
+.canvas-failure {
+  height: 100%;
+  overflow: auto;
+  padding: var(--gutter);
+  display: grid;
+  justify-items: center;
+  align-items: safe center;
+  background: radial-gradient(ellipse at 50% 0%, var(--banner), transparent 70%);
+}
+.canvas-failure > div {
+  width: min(100%, 540px);
+  min-width: 0;
+  padding: clamp(18px, 4vw, 36px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.canvas-failure > div > svg {
+  color: var(--accent-text);
+  background: var(--selected);
+  padding: 11px;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--compact-radius);
+}
+.canvas-failure h2 { margin: 16px 0 6px; font-size: var(--heading-size); }
+.canvas-failure p, .canvas-failure details { color: var(--muted); }
+.canvas-failure > div > div { display: flex; flex-wrap: wrap; gap: 10px; margin: 24px 0; }
+.canvas-failure button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 12px;
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: var(--control-radius);
+}
+.canvas-failure button svg { width: 16px; height: 16px; }
+.canvas-failure > div > div button:first-child { background: var(--selected); color: var(--accent-text); border-color: var(--accent); }
+.canvas-failure button:hover { border-color: var(--accent); background: var(--hover); }
+.canvas-failure details { border-top: 1px solid var(--border); padding-top: 14px; font-size: 13px; }
+.canvas-failure summary { cursor: pointer; }
+.canvas-failure details p { margin: 10px 0; user-select: all; }
+.canvas-failure [role=status] { display: block; }
+@media (max-width: 540px) {
+  .canvas-failure button { width: 100%; }
+}

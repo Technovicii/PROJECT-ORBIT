@@ -77,7 +77,7 @@ export function useCanvasScene(board:Board, onExpired: (reason: string, draft?: 
           }
         }
       }catch(e){setDraftWarning(canvasErrorMessage(e))}
-    },e=>{if(live)setReadError(canvasErrorMessage(e))})
+    }).catch(e=>{if(live)setReadError(canvasErrorMessage(e))})
     const hidden=()=>{if(document.hidden)flushDraft()}
     window.addEventListener('pagehide',flushDraft);document.addEventListener('visibilitychange',hidden)
     return()=>{live=false;service.current?.dispose();service.current=null;currentState.current=null;clearTimers();window.removeEventListener('pagehide',flushDraft);document.removeEventListener('visibilitychange',hidden)}

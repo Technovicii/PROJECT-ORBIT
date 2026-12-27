@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArchiveRestore, ArrowUpRight, FileArchive, FolderOpen, Copy, Ellipsis, Frame, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { canvasModule } from './canvasModule'
 import type { RegisterLeaveGuard } from '../navigation'
 import type { Board } from './model'
 import { canvasErrorMessage, copyBoard, createBoard, purgeBoard, restoreBoard, subscribeBoards, trashBoard } from './storage'
@@ -11,7 +12,7 @@ import { BoardMenu, BoardPurgeDialog, BoardTime, type MenuChoice } from './Canva
 import { newCatalogView, sortBoards, sortOptions, trashSort, type Sort, type Tab } from './catalogView'
 import './canvasCatalog.css'
 import './canvasExport.css'
-const CanvasTransferDialog=lazy(()=>import('./CanvasTransferDialog').then(m=>({default:m.CanvasTransferDialog})))
+const loadTransferDialog=canvasModule(()=>import('./CanvasTransferDialog').then(m=>({default:m.CanvasTransferDialog})))
 
 type Note = { text: string; board?: Board; copy?: boolean }
 type Undo = { board: Board; expires: number }
@@ -23,6 +24,7 @@ const folded = (s: string) => s.trim().toLocaleLowerCase('zh-CN')
 export function CanvasCatalog({ open, registerLeaveGuard, view, initialMessage }: {
   open: (id: string, edit: boolean) => void; registerLeaveGuard: RegisterLeaveGuard; view: ReturnType<typeof newCatalogView>; initialMessage: string
 }) {
+  const [CanvasTransferDialog] = useState(() => lazy(loadTransferDialog))
   const [transfer,setTransfer]=useState<Board|'import'|null>(null)
   const [boards, setBoards] = useState<Board[] | null>(null), [readError, setReadError] = useState(''), [attempt, reload] = useState(0)
   const [tab, setTab] = useState<Tab>(view.currentTab), [search, setSearch] = useState(() => view.filters(tab).search), [query, setQuery] = useState(search)
