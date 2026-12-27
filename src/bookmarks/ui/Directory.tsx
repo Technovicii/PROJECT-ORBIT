@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Archive, Bookmark, Clock3, Folder as FolderIcon, FolderPlus, Hash, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { Archive, Bookmark, ChevronRight, Link2, Clock3, Folder as FolderIcon, FolderPlus, Hash, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react'
 import type { BookmarkSnapshot, CollectionFilter, Folder, Tag } from '../model'
 import { deleteFolder, mergeTags, moveFolderBefore, renameTag, saveFolder } from '../repository'
 import { Modal, FolderOptions, errorText, orderedFolders } from './shared'
@@ -7,15 +7,29 @@ import { Modal, FolderOptions, errorText, orderedFolders } from './shared'
 export type Location = {view:NonNullable<CollectionFilter['view']>;id?:string}
 export type Manage = {kind:'folder';folder?:Folder;parentId?:string|null}|{kind:'tag';tag:Tag}
 const roots=[['all','全部收藏',Bookmark],['unfiled','未分类',Archive],['recent','最近访问',Clock3],['trash','回收站',Trash2]] as const
-export function Directory({snapshot,location,onSelect,onManage}:{snapshot:BookmarkSnapshot;location:Location;onSelect:(l:Location)=>void;onManage:(m:Manage)=>void}) {
+export function Directory({snapshot,location,onSelect,onManage,onDropFolder,onReview,onOpenFolder}:{snapshot:BookmarkSnapshot;location:Location;onSelect:(l:Location)=>void;onManage:(m:Manage)=>void;onDropFolder:(id:string|null,e:DragEvent)=>void;onReview:()=>void;onOpenFolder:(id:string)=>void}) {
   const rows=orderedFolders(snapshot.folders)
+  const [closed,fold]=useState<Set<string>>(()=>new Set()),[hover,H]=useState<string|undefined>()
+  const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+  useEffect(()=>()=>clearTimeout(timer.current),[])
+  const hide=new Set<string>(),parents=new Set(snapshot.folders.map(f=>f.parentId))
+  const visible=rows.filter(({folder:f})=>{if(f.parentId&&(closed.has(f.parentId)||hide.has(f.parentId))){hide.add(f.id);return false}return true})
+  function dropProps(id:string|null){const key=id??'unfiled'
+    return {className:hover===key?'bm-drop-target':undefined,onDragOver:(e:DragEvent<HTMLElement>)=>{if(!e.dataTransfer.types.includes('application/x-orbit-bookmarks'))return
+      e.preventDefault();e.dataTransfer.dropEffect='move';if(hover!==key){H(key);clearTimeout(timer.current);if(id&&closed.has(id))timer.current=setTimeout(()=>fold(old=>{const next=new Set(old);next.delete(id);return next}),450)}
+      const nav=e.currentTarget.closest('nav');if(nav){const r=nav.getBoundingClientRect();if(e.clientY<r.top+38)nav.scrollBy(0,-20);else if(e.clientY>r.bottom-38)nav.scrollBy(0,20)}
+    },onDragLeave:(e:DragEvent<HTMLElement>)=>{if(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget))return;H(undefined);clearTimeout(timer.current)},onDrop:(e:DragEvent)=>{H(undefined);clearTimeout(timer.current);onDropFolder(id,e)}}
+  }
   return <nav className="bm-directory" aria-label="收藏目录">
     <h3>浏览</h3>
-    {roots.map(([view,title,Icon])=><button key={view} aria-current={location.view===view?'page':undefined} onClick={()=>onSelect({view})}><Icon/>{title}</button>)}
+    {roots.map(([view,title,Icon])=><button key={view} {...(view==='unfiled'?dropProps(null):{})} aria-current={location.view===view?'page':undefined} onClick={()=>onSelect({view})}><Icon/>{title}</button>)}
+    <button onClick={onReview}><Link2/>链接检查</button>
     <div className="bm-dir-title"><h3>文件夹</h3><button className="bm-icon" aria-label="新建文件夹" title="新建文件夹" onClick={()=>onManage({kind:'folder',parentId:location.view==='folder'?location.id:null})}><FolderPlus size={16}/></button></div>
     {!rows.length&&<small>还没有文件夹</small>}
-    {rows.map(({folder:f,depth})=><div className="bm-dir-row" key={f.id} style={{paddingInlineStart:Math.min(depth,4)*8}}>
-      <button title={f.name} aria-current={location.view==='folder'&&location.id===f.id?'page':undefined} onClick={()=>onSelect({view:'folder',id:f.id})}><FolderIcon/><span>{f.name}</span></button>
+    {visible.map(({folder:f,depth})=><div {...dropProps(f.id)} className={'bm-dir-row'+(hover===f.id?' bm-drop-target':'')} key={f.id} style={{paddingInlineStart:Math.min(depth,4)*8}}>
+      {parents.has(f.id)&&<button className="bm-folder-toggle" aria-label={(closed.has(f.id)?'展开 ':'折叠 ')+f.name} aria-expanded={!closed.has(f.id)} onClick={()=>fold(old=>{const next=new Set(old);if(next.has(f.id))next.delete(f.id);else next.add(f.id);return next})}><ChevronRight size={13}/></button>}
+      <button className="bm-folder-link" title={f.name} aria-current={location.view==='folder'&&location.id===f.id?'page':undefined} onClick={()=>onSelect({view:'folder',id:f.id})}><FolderIcon/><span>{f.name}</span></button>
+      <button className="bm-icon" title={'打开此文件夹网站：'+f.name} aria-label={'打开此文件夹网站：'+f.name} onClick={()=>onOpenFolder(f.id)}><Link2 size={14}/></button>
       <button className="bm-icon" title={'管理文件夹 '+f.name} aria-label={'管理文件夹 '+f.name} onClick={()=>onManage({kind:'folder',folder:f})}><Pencil size={14}/></button>
     </div>)}
     <h3>标签</h3>

@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BookmarkPlus, FolderPlus, Link2, X } from 'lucide-react'
-import { DuplicateBookmarkError, normalizeUrl, type Bookmark, type BookmarkSnapshot, type Draft } from '../model'
+import { DuplicateBookmarkError, effectiveCoverId, normalizeUrl, type Bookmark, type BookmarkSnapshot, type Draft, type Selection } from '../model'
 import { applyBulk, saveBookmark, saveFolder } from '../repository'
+import { PastePanel } from '../transferUi/PastePanel'
 import { ImageFields } from '../transferUi'
 import { errorText, FolderOptions, Modal, pathOf, selectionOf } from './shared'
 
 function names(items:string[], pending:string) { return [...new Set([...items,...(pending.trim()?[pending.trim()]:[])])] }
-type Props = {snapshot:BookmarkSnapshot; record:Bookmark|null; folderId:string|null; onDirty:(yes:boolean)=>void;onClose:()=>void; onLocate:(id:string)=>void; onSave:(b:Bookmark,queueIcon:boolean)=>void;notify:(s:string)=>void}
-export function BookmarkEditor({snapshot,record,folderId,onDirty,onClose,onLocate,onSave,notify}:Props) {
+type Props = {snapshot:BookmarkSnapshot; record:Bookmark|null; folderId:string|null; onDirty:(yes:boolean)=>void;onClose:()=>void; onLocate:(id:string)=>void; onSave:(b:Bookmark,queueIcon:boolean)=>void;notify:(s:string)=>void;onClassify?:(rows:Selection[])=>void}
+export function BookmarkEditor(props:Props){
+  const [batch,setBatch]=useState(false)
+  return !props.record&&batch?<PastePanel {...props} onSingle={()=>setBatch(false)}/>:<SingleEditor {...props} onBatch={()=>setBatch(true)}/>
+}
+function SingleEditor({snapshot,record,folderId,onDirty,onClose,onLocate,onSave,notify,onBatch}:Props&{onBatch:()=>void}) {
   const [initial]=useState(()=>({url:record?.url??'',title:record?.title??'',note:record?.note??'',folder:(record?record.folderId:folderId)??'',tags:record?.tagIds.map(id=>snapshot.tags.find(t=>t.id===id)?.name).filter((n):n is string=>!!n)??[]}))
   const [url,U]=useState(initial.url),[title,T]=useState(initial.title),[note,N]=useState(initial.note),[folder,F]=useState(initial.folder)
   const [tags,S]=useState(initial.tags),[pending,P]=useState(''),[newFolder,NF]=useState(''),[showFolder,SF]=useState(false)
@@ -48,6 +53,7 @@ export function BookmarkEditor({snapshot,record,folderId,onDirty,onClose,onLocat
   }
   const liveDup=dup&&snapshot.bookmarks.find(b=>b.id===dup.id)
   return <Modal title={record?'编辑收藏':'添加收藏'} onClose={close} busy={busy}>
+    {!record&&<div className="bm-guide-tabs" aria-label="添加方式" role="group"><button type="button" className="bm-btn" aria-pressed>单条添加</button><button type="button" className="bm-btn" disabled={busy} onClick={()=>{if(!lock.current&&(!dirty||window.confirm('放弃未保存的收藏草稿？')))onBatch()}}>批量添加</button></div>}
     <form onSubmit={submit}>
       <p className="bm-kicker"><Link2 size={15}/> 仅保存在本机</p>
       <label>网址<input ref={field} data-initial-focus type="text" inputMode="url" autoComplete="off" spellCheck={false} required value={url} onChange={e=>patchURL(e.target.value)} placeholder="https://example.com"/></label>
@@ -61,7 +67,7 @@ export function BookmarkEditor({snapshot,record,folderId,onDirty,onClose,onLocat
       {!!tags.length&&<div className="bm-tags">{tags.map(tag=><button className="bm-chip" type="button" key={tag} aria-label={'移除标签 '+tag} onClick={()=>S(tags.filter(t=>t!==tag))}>{tag}<X size={14}/></button>)}</div>}
       <details className="bm-details"><summary>更多选项：备注、图标与封面</summary>
         <label>备注<textarea value={note} onChange={e=>N(e.target.value)} rows={3}/></label>
-        <div key={imageKey}><ImageFields kind="icon" value={icon} hasExisting={!!record?.iconId} onChange={I} onPendingChange={setIconPending}/><ImageFields kind="cover" value={cover} hasExisting={!!record?.coverId} onChange={C} onPendingChange={setCoverPending}/></div>
+        <div key={imageKey}><ImageFields kind="icon" value={icon} hasExisting={!!record?.iconId} onChange={I} onPendingChange={setIconPending}/><ImageFields kind="cover" value={cover} hasExisting={!!record&&!!effectiveCoverId(record)} onChange={C} onPendingChange={setCoverPending}/></div>
       </details>
       {liveDup&&<section className="bm-notice" aria-label="重复收藏" role="alert"><strong>这个网址已经收藏</strong><p>{liveDup.deletedAt?'回收站 · ':''}{pathOf(liveDup.folderId,snapshot.folders).map(f=>f.name).join(' / ')||'未分类'} · {liveDup.title}</p>
         <div className="bm-actions"><button type="button" className="bm-btn" onClick={()=>{onClose();onLocate(liveDup.id)}}>查看已有</button>

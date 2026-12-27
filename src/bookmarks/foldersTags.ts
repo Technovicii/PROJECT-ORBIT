@@ -5,8 +5,11 @@ export async function requireFolder(id:string|null) {
   if(id!==null && !await rows.folders.get(id))throw new Error('目标文件夹不存在，请重新选择。')
 }
 export function saveFolder(input:{name:string;parentId:string|null},id?:string,expectedRevision?:string):Promise<Folder> {
-  const name=normalizeName(input.name,LIMITS.folder),parentId=input.parentId
-  return tx('rw',async()=>{
+  return tx('rw',async()=>{const f=await putFolderInTransaction(input,id,expectedRevision);await bump();return f},false)
+}
+/** Caller owns the metadata write transaction and its one generation bump. */
+export async function putFolderInTransaction(input:{name:string;parentId:string|null},id?:string,expectedRevision?:string):Promise<Folder>{
+    const name=normalizeName(input.name,LIMITS.folder),parentId=input.parentId
     const folders=await rows.folders.toArray(),map=new Map(folders.map(f=>[f.id,f]))
     const old=id?map.get(id):undefined
     if(id && (!old||old.revision!==expectedRevision))throw conflict()
@@ -35,8 +38,7 @@ export function saveFolder(input:{name:string;parentId:string|null},id?:string,e
     if(depth+height>LIMITS.folderDepth)throw new Error('文件夹层级不能超过 '+LIMITS.folderDepth+' 层。')
     const f:Folder={id:old?.id??entityId(),name,parentId,revision:entityId(),
       order:old && old.parentId===parentId ? old.order : folders.reduce((v,r)=>r.parentId===parentId?Math.max(v,r.order+1):v,0)}
-    await rows.folders.put(f);await bump();return f
-  },false)
+    await rows.folders.put(f);return f
 }
 export function moveFolderBefore(id:string,beforeId:string|null) {
   return tx('rw',async()=>{
