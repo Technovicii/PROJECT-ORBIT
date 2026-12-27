@@ -68,7 +68,13 @@ export default function LaboratoryPage({registerLeaveGuard}: {registerLeaveGuard
     source.current = id; pendingFocus.current = 'heading'
     jump({id,tab:tab.id})
   }
-  function back() { pendingFocus.current = 'source'; jump(null) }
+  function back() {
+    if (active && (active.id==='image' || active.id==='pdf')) {
+      if (session.get(active.id)?.dirty && !window.confirm('离开此工作台将清除本次素材、操作和结果。确定离开吗？')) return
+      session.delete(active.id)
+    }
+    pendingFocus.current = 'source'; jump(null)
+  }
   function selectTab(tab: string) {
     if (!tool || active?.tab === tab) return
     lastTabs.set(tool.id, tab); jump({id:tool.id, tab})

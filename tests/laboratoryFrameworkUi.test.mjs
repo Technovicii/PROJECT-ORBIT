@@ -32,7 +32,8 @@ test('#53 三个真实入口、搜索别名、常用最近、键盘页签及 899
     assert.equal(await p.locator('[data-tool-entry='+id+']').count(),1)
   }
   await search.fill('没有这个合成工具');await btn(p,'清除搜索').click()
-  assert.equal(await p.locator('.lab-card').count(),3)
+  assert.equal(await p.locator('.lab-card').count(),5)
+  for (const id of ['qr','math','text','image','pdf']) assert.equal(await p.locator('[data-tool-entry='+id+']').count(),1)
   await btn(p,'设为常用：数学工具').click()
   await btn(p,'单位换算').click();await p.getByLabel('换算数值',{exact:true}).waitFor()
   await tab(p,'单位换算').focus();await p.keyboard.press('ArrowLeft')
