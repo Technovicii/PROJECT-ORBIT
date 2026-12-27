@@ -1,6 +1,6 @@
 import { Circle, CircleDot, Ellipsis, MoveUpRight, Spline, Minus, Orbit, Waypoints, Infinity as InfiniteLine } from 'lucide-react'
 import { useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { geometryNames } from './usePrecisionEditor'
 import type { usePrecisionEditor } from './usePrecisionEditor'
 import type { GeometryNode } from './nodes'
@@ -8,6 +8,9 @@ import type { CanvasView, Point, Size } from './viewport'
 import { worldToScreen } from './viewport'
 import type { WorldBounds } from './nodeGeometry'
 import { editGeometryPoint, geometryControlPoints, geometryPath } from './preciseGeometry'
+
+import { rotationHandle } from './rotationHandle'
+import { useRotationObstacles } from './useSelectionBarLayout'
 
 type Kind=GeometryNode['geometryKind']
 const icons:Record<Kind,ReactNode>={segment:<Minus/>,line:<InfiniteLine/>,ray:<MoveUpRight/>,circle:<Circle/>,ellipse:<Circle style={{transform:'scaleY(.68)'}}/>,arc:<Orbit/>,polyline:<Waypoints/>,bezier:<Spline/>}
@@ -62,16 +65,27 @@ export function GeometryDraft({editor,clip,scale}:{editor:ReturnType<typeof useP
     {s.points.map((pt,i)=><circle key={i} cx={pt.x} cy={pt.y} r={3/scale} strokeWidth={1/scale}/>)}
   </svg>
 }
-export function PrecisionHandles({editor,selected,area,view,size,rotate,disabled}:{editor:ReturnType<typeof usePrecisionEditor>;selected?:GeometryNode;area:WorldBounds|null;view:CanvasView;size:Size;rotate:boolean;disabled:boolean}){
+function RotationGrip({surfaceRef,bounds,size,controls}:{surfaceRef:RefObject<HTMLElement|null>;bounds:WorldBounds;size:Size;controls:Point[]}) {
+  const obstacles=useRotationObstacles(surfaceRef)
+  const knob=rotationHandle(bounds,size,obstacles,controls)
+  if(!knob)return null
+  return <>
+    <svg className="cp-rotation-stem" width={size.width} height={size.height} aria-hidden="true">
+      <line x1={knob.anchor.x} y1={knob.anchor.y} x2={knob.center.x} y2={knob.center.y}/>
+    </svg>
+    <span className="cp-knob cp-rotate" data-rotate="" role="img" title="拖动旋转 · Shift 每 15°" aria-label="拖动旋转" style={{left:knob.center.x,top:knob.center.y}}><span aria-hidden="true">↻</span></span>
+  </>
+}
+export function PrecisionHandles({editor,selected,area,view,size,rotate,disabled,surfaceRef}:{surfaceRef:RefObject<HTMLElement|null>;editor:ReturnType<typeof usePrecisionEditor>;selected?:GeometryNode;area:WorldBounds|null;view:CanvasView;size:Size;rotate:boolean;disabled:boolean}){
   const s=editor.frame,p=s.hover&&worldToScreen(s.hover,view,size),mark=s.mark&&worldToScreen(s.mark.point,view,size)
-  const mid=area&&worldToScreen({x:(area.left+area.right)/2,y:area.top},view,size)
+  const tl=area&&worldToScreen({x:area.left,y:area.top},view,size),br=area&&worldToScreen({x:area.right,y:area.bottom},view,size)
   const controls=selected?geometryControlPoints(selected).map(pt=>worldToScreen(pt,view,size)):null
   return <>
     {controls&&selected?.geometryKind==='bezier'&&<svg className="cp-bezier-guides" width={size.width} height={size.height} aria-hidden="true">{[[0,1],[2,3]].map(([i,j])=>controls[i]&&controls[j]?<line key={i} x1={controls[i]!.x} y1={controls[i]!.y} x2={controls[j]!.x} y2={controls[j]!.y}/>:null)}</svg>}
     {!disabled&&controls&&controls.map((pt,i)=>pt&&<span className="cp-knob" key={i} data-node-id={selected!.id} data-geo-point={i} role="img" aria-label={'几何控制点 '+(i+1)} title={'拖动控制点 '+(i+1)+'，也可在对象属性输入坐标'} style={{left:pt.x,top:pt.y}}/>)}
-    {!disabled&&rotate&&mid&&mid.x>=0&&mid.x<=size.width&&mid.y>=0&&mid.y<=size.height&&<span className="cp-knob cp-rotate" data-rotate="" role="img" title="拖动旋转 · Shift 每 15°" aria-label="拖动旋转" style={{left:mid.x,top:mid.y<50?mid.y+26:mid.y-26}}>↻</span>}
+    {rotate&&!disabled&&tl&&br&&<RotationGrip surfaceRef={surfaceRef} bounds={{left:tl.x,top:tl.y,right:br.x,bottom:br.y}} size={size} controls={controls?.filter((pt):pt is Point=>!!pt)??[]}/>}
     {mark&&s.mark&&<span className="cp-mark" style={{left:mark.x,top:mark.y}}>{s.mark.label}</span>}
-    {p&&(s.preview||s.active?.type==='rotate')&&<span className="cp-readout" style={{left:Math.max(4,Math.min(size.width-160,p.x+14)),top:Math.max(4,Math.min(size.height-32,p.y-37))}}>{s.preview?geometryMeasures(s.preview)+' · 画布单位':f(s.delta)+'°'}</span>}
+    {p&&(s.preview||s.active?.type==='rotate')&&<span className="cp-readout" style={{left:Math.max(4,Math.min(size.width-160,p.x+14)),top:Math.max(4,Math.min(size.height-32,p.y>=40?p.y-37:p.y+22))}}>{s.preview?geometryMeasures(s.preview)+' · 画布单位':f(s.delta)+'°'}</span>}
   </>
 }
 export function PreciseNumber({label,value,apply,min=-10000000,max=10000000}:{label:string;value:number;apply:(n:number)=>void;min?:number;max?:number}){
