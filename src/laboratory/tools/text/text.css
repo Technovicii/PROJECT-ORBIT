@@ -13,3 +13,8 @@
 .lab-diff-line{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;font:13px/1.55 ui-monospace,Consolas,monospace}
 .lab-diff-line small{font-variant-numeric:tabular-nums;color:var(--muted)}
 @media(max-width:600px){.lab-diff-heading{display:none}.lab-diff-row{grid-template-columns:minmax(0,1fr)}.lab-diff-line::before{content:attr(data-side) ' ';font:600 12px system-ui;color:var(--muted)}}
+.lab-replace-rule{min-width:0;display:grid;gap:8px;border:1px solid var(--edge);border-radius:10px;padding:12px;margin:0}
+.lab-replace-rule legend{font-weight:650;padding-inline:6px}
+.lab-replace-rule textarea{height:74px}
+.lab-replace .lab-replace-delta{display:grid;grid-template-columns:minmax(0,1fr)}
+.lab-replace p{margin:0}

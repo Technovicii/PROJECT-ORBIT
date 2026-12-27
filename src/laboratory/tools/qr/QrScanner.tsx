@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ExternalLink, ImagePlus, ScanLine, Square } from 'lucide-react'
-import { CopyText, JumpToResult, useToolValue } from '../../runtime'
+import { Camera, ImagePlus, ScanLine, Square } from 'lucide-react'
+import { JumpToResult, useToolValue } from '../../runtime'
 import { check, frame, imageFrame, makeDecoder, nextFrame } from './qrScanUtils'
-import { webLink } from './model'
+import ReadDetails from './ReadDetails'
 
 type Phase = 'idle'|'file'|'request'|'camera'
 type Session = { ctl:AbortController; stream?:MediaStream }
@@ -102,7 +102,6 @@ export default function QrScanner() {
       }
     } finally { finish(s) }
   }
-  const link=result!==null ? webLink(result) : null
   return <div className="qr-workbench">
     <section className="qr-panel" aria-labelledby="qr-file-h">
       <div className="qr-eyebrow">01 · 识别来源</div><h3 id="qr-file-h">读取二维码</h3>
@@ -133,13 +132,8 @@ export default function QrScanner() {
     </section>
     <section id="qr-scan-result" tabIndex={-1} className="qr-panel qr-output" aria-labelledby="qr-read-h">
       <div className="qr-eyebrow">02 · 读取内容</div><h3 id="qr-read-h">识别结果</h3>
-      {result!==null ? <>
-        <label>原始结果<textarea aria-label="二维码原始结果" readOnly value={result} rows={6} spellCheck={false}/></label>
-        {link && <div className="qr-host">目标主机：<bdi>{link.host}</bdi></div>}
-        <div className="qr-actions"><CopyText text={result} label="复制结果"/>
-          {link && <a target="_blank" rel="noreferrer noopener" referrerPolicy="no-referrer" href={link.href}><ExternalLink/>打开网址</a>}</div>
-      </> : <div className="qr-stage-empty qr-wait"><ScanLine aria-hidden="true"/><span>等待本地识别结果</span></div>}
-      <small>仅展示内容。不会自动打开链接，也不会执行二维码中的指令。</small>
+      {result!==null ? <ReadDetails key={result} value={result}/> : <div className="qr-stage-empty qr-wait"><ScanLine aria-hidden="true"/><span>等待本地识别结果</span></div>}
+      <small>仅展示内容，不会自动连接网络、拨打电话、发送邮件、打开链接或执行指令。</small>
       <p role="status" className="qr-status">{phase==='request' ? '正在等待摄像头权限…' : phase==='file' ? '正在本地识别…' : status}</p>
     </section>
   </div>

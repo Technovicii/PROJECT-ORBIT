@@ -6,7 +6,7 @@ export const levels = ['L', 'M', 'Q', 'H'] as const
 export type Size = typeof sizes[number]
 export type Level = typeof levels[number]
 export type Mode = 'text' | 'url'
-export type Grid = { size: number; data: Uint8Array }
+export type Grid = { size: number; data: Uint8Array; reservedBit?: Uint8Array }
 export type Layout = { grid: Grid; pixels: Size; scale: number; offset: number; fg: string; bg: string }
 const hexc = /^#[0-9a-f]{6}$/i
 const encoderUtf8 = new TextEncoder()
@@ -57,6 +57,20 @@ function light(hex: string) {
 export function contrast(fg: string, bg: string) {
   const f = light(fg), b = light(bg)
   return { ratio: (Math.max(f,b)+0.05)/(Math.min(f,b)+0.05), inverse: f > b }
+}
+/** Report the weakest sampled part of the actual sRGB gradient, not just either endpoint. */
+export function gradientContrast(from:string, to:string|null, bg:string) {
+  const first=contrast(from,bg)
+  if(!to || to===from)return first
+  const end=contrast(to,bg)
+  const rgb=(hex:string)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16))
+  const left=rgb(from),right=rgb(to)
+  let ratio=Math.min(first.ratio,end.ratio)
+  for(let i=1;i<64;i++){
+    const hex='#'+left.map((n,j)=>Math.round(n+(right[j]-n)*i/64).toString(16).padStart(2,'0')).join('')
+    ratio=Math.min(ratio,contrast(hex,bg).ratio)
+  }
+  return {ratio,inverse:first.inverse||end.inverse}
 }
 /** Emit horizontal runs in final output pixels. All coordinates are integers. */
 export function forRuns(l: Layout, draw: (x: number, y: number, w: number, h: number) => void) {

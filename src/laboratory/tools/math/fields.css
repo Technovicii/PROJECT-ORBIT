@@ -21,3 +21,9 @@
 @media(max-width:500px){.lab-fields-pair{grid-template-columns:minmax(0,1fr)}.lab-fieldset button{padding-inline:8px}}
 
 @media(min-width:900px){.lab-fieldset>.lab-jump{display:none}}
+.lab-notebook{display:grid;min-width:0;overflow-wrap:anywhere}.lab-notebook>*{margin-block:5px}
+.lab-notebook-box{display:grid;min-width:0;gap:7px;padding:10px;border:1px solid var(--edge);border-radius:9px}
+.lab-notebook .lab-history li{display:grid;gap:4px;padding-block:4px;border-bottom:1px solid var(--edge)}
+.lab-notebook .lab-history .lab-controls button{width:auto;min-height:44px}
+.lab-notebook label.lab-history-opt{display:flex;align-items:center;gap:6px;min-height:44px}
+.lab-notebook-tools,.lab-formulas{display:flex;align-items:end;flex-wrap:wrap;gap:6px}.lab-formulas{list-style:none;margin:0;padding:0;max-height:200px;overflow:auto}
