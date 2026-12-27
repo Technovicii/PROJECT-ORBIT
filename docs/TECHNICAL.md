@@ -243,6 +243,13 @@ Canvas 通过现有应用壳按需加载；世界层共用一个局部 CSS 仿�
 - 计算器单独版本化 localStorage 键 `orbit.laboratory.calculator.v1`，公式主动保存、跨会话历史默认关闭、数量有界且可清除；可用 Web Locks 时保护跨页写入，不改变其他模块数据库。受限表达式解析扩展有限变量。
 - 文本规则在独立可终止 Worker 执行，按序处理并限制规则、输入、输出、匹配与耗时；取消和修改输入后旧预览不得提交。
 
+## Laboratory V2：本地图片与 PDF（Issue #62）
+
+- 独立懒加载图片/PDF 工具，静态图片头和真实解码双校验，EXIF 方向按显示像素处理；单线程 Worker 编码/裁剪，保留原件，默认去除图片原元数据。单图 20 MiB / 16 MP / 长边 8192、最多 30 张，输入/结果各限 128 MiB。目标体积有界尝试，不擅降分辨率。
+- PDF.js 6.5.438 本地预览及输出回读；经所有者批准新增精确版本 pdf-lib@1.17.1（MIT）及其锁定传递依赖，独立写入 Worker 审核静态对象后复制页对象，按源方向叠加旋转并保持原始页面框。拒绝加密、签名、表单、动作、外部/嵌入资源等不支持结构；不承诺处理不可信恶意文档。许可证见 `public/licenses/laboratory-pdf/`。
+- PDF 最多 8 份、单份20 MiB、合计48 MiB、200页、100份输出；最多8张懒缩略，45秒单任务保护，工作量预估 256 MiB 不是浏览器堆硬限制。写入 Worker 独立懒加载、取消时终止；显式离线准备只在当前页面保留本地资源，不保证离线刷新。
+- 共用有界导出采用现有 ZIP 库，支持用户主动保存时流式 STORE，输出总量128 MiB；无流式保存能力时普通下载限制64 MiB，提示分批。取消、配额错误保护已有文件，浏览器下载通知不等于物理磁盘落盘。本次素材和结果只在内存，不改 Library、Tasks、Canvas、Bookmarks。
+
 ## Bookmarks V1：本地收藏与迁移（Issue #54）
 
 - 独立 `orbit.bookmarks`（Dexie v1/native10），bookmarks、folders、tags、imageBlobs、settings 五表；规范 URL 唯一索引、标签 multiEntry、内容 revision 及事务代际用于并发防损；跨页 liveQuery 同步。元数据快照独立于图像 Blob，分页减轻渲染和图像解码压力。

@@ -1,4 +1,4 @@
-import { Braces, Calculator, QrCode, type LucideIcon } from 'lucide-react'
+import { Braces, Calculator, QrCode, Image, FileText, type LucideIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { ToolProps } from './runtime'
 import { localModule } from './lazyModule'
@@ -27,5 +27,11 @@ export const catalog = orderedCatalog<RegisteredTool>([
     keywords:['字数','统计','整理','JSON','格式化','diff','文本对比','差异','字节','正则','批量替换'], description:'整理文字、校验 JSON、比较文本差异或按规则批量查找替换。',
     tabs:[{id:'clean', name:'统计与整理'},{id:'json', name:'JSON'},{id:'diff', name:'文本对比'},{id:'replace', name:'查找替换'}],
     hint:'原文只在本次实验室里处理。替换前可预览变化，复制失败时可手动选择文字。'},
+  {id:'image', name:'图片工具', category:'媒体与文件', order:40, icon:Image, load:load('image'),
+    keywords:['图片','压缩','裁剪','批量转换','PNG','JPEG','JPG','WebP'], description:'在本机裁剪、压缩、转换及批量导出静态图片。',
+    tabs:[{id:'workbench',name:'图片工作台'}], hint:'图片原件只读，保存新副本。退出工作台会释放本次图片和结果。'},
+  {id:'pdf', name:'PDF 工具', category:'媒体与文件', order:50, icon:FileText, load:load('pdf'),
+    keywords:['PDF','合并','拆分','旋转','页面提取','文档'], description:'在本机选择、整理并另存 PDF 页面。',
+    tabs:[{id:'workbench',name:'PDF 工作台'}], hint:'PDF 原件只读；不保证数字签名、交互表单或嵌入对象保真。退出工作台会释放本次资料。'},
 ])
 export const toolIds = catalog.map(tool => tool.id)
