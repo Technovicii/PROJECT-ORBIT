@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {mkdir} from 'node:fs/promises'
+import {join} from 'node:path'
+import {origin,profile} from './browserProfile.mjs'
+const btn=(p,name)=>p.getByRole('button',{name,exact:true})
+const cell=(p,s,r,c)=>p.getByLabel(s+' 第 '+r+' 行第 '+c+' 列',{exact:true})
+const table=p=>p.getByRole('table',{name:'矩阵计算结果'})
+const calc=async(p,value)=>{await p.getByLabel('矩阵运算',{exact:true}).selectOption(value);await btn(p,'计算矩阵').click()}
+const entry=async p=>{
+  await p.goto(origin);await p.locator('.module-card[data-module=laboratory]').click()
+  await p.locator('.lab-search input').fill('矩阵');await p.locator('.lab-card h4').getByRole('button',{name:'矩阵计算'}).click()
+  await cell(p,'A',1,1).waitFor()
+}
+const paste=(element,text)=>element.evaluate((el,s)=>{const clipboardData=new DataTransfer();clipboardData.setData('text/plain',s);el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}))},text)
+const shot=async(p,name)=>{if(process.env.ORBIT_LAB_SHOTS){await mkdir(process.env.ORBIT_LAB_SHOTS,{recursive:true});await p.screenshot({path:join(process.env.ORBIT_LAB_SHOTS,'issue63-matrix-'+name+'.png')})}}
+test('工作台搜索进入矩阵；联算逆矩阵、复制完整精度、覆盖还原、行列式过程',{timeout:150000},async t=>{
+  const {page:p}=await profile(t,1440,false)
+  await p.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async s=>window.matrixCopied=s}}))
+  await entry(p);await calc(p,'detA')
+  assert.equal(await table(p).innerText(),'-2')
+  await p.locator('summary').filter({hasText:'查看计算过程'}).click()
+  await p.getByText(/行列式 = \(−1\)/).waitFor()
+  await calc(p,'invA');await btn(p,'写回 B').click()
+  assert.ok(Math.abs(Number(await cell(p,'B',1,1).inputValue())+2)<1e-12)
+  await calc(p,'ab')
+  const entries=(await table(p).locator('td').allTextContents()).map(Number)
+  entries.forEach((v,i)=>assert.ok(Math.abs(v-+(i===0||i===3))<1e-12))
+  await table(p).scrollIntoViewIfNeeded();await shot(p,'identity-1440')
+  await btn(p,'撤销写回 B').click();assert.equal(await cell(p,'B',1,1).inputValue(),'1')
+  assert.equal(await table(p).count(),0)
+  await p.getByLabel('A 行数').selectOption('3');await calc(p,'invA')
+  await p.getByRole('alert').filter({hasText:'方阵'}).waitFor();assert.equal(await table(p).count(),0)
+  // 1/3 is intentionally not exactly representable; writeback must not reuse rounded display.
+  p.on('dialog',d=>d.accept())
+  await p.getByLabel('A 行数').selectOption('1');await p.getByLabel('A 列数').selectOption('1');await cell(p,'A',1,1).fill('3')
+  await calc(p,'invA');await p.getByLabel('矩阵显示精度').selectOption('3')
+  assert.equal(await table(p).innerText(),'0.333');await btn(p,'复制 TSV').click()
+  await p.waitForFunction(s=>window.matrixCopied===s,String(1/3));await btn(p,'写回 B').click()
+  assert.equal(await cell(p,'B',1,1).inputValue(),String(1/3));await btn(p,'撤销写回 B').click()
+  assert.equal(await cell(p,'B',2,2).inputValue(),'1')
+})
+test('320px 粘贴/定位、输入焦点、尺寸缩减保护、奇异/近奇异及离线复制降级',{timeout:150000},async t=>{
+  const {page:p}=await profile(t,320,false)
+  await p.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw Error('denied')}}}))
+  await entry(p)
+  const start=cell(p,'A',1,1)
+  await start.press('ArrowRight');assert.equal(await cell(p,'A',1,2).evaluate(el=>el===document.activeElement),true)
+  await cell(p,'A',1,2).press('ArrowDown');assert.equal(await cell(p,'A',2,2).evaluate(el=>el===document.activeElement),true)
+  assert.equal(await p.getByRole('table',{name:'矩阵 A 输入网格'}).locator('th[data-lit=true]').count(),2)
+  await paste(start,'1\t2\r\n2\t4\r\n');await calc(p,'invA')
+  await p.getByRole('alert').filter({hasText:'零主元'}).waitFor();assert.equal(await table(p).count(),0)
+  await paste(start,'1\t1\n1\t1.0000000001');await calc(p,'invA')
+  await p.getByText(/接近奇异，结果对微小/).waitFor()
+  await btn(p,'复制 TSV').click()
+  const copied=await p.getByLabel('手动复制文本').inputValue();assert.equal(copied.split('\n').length,2);assert.match(copied,/\t/)
+  await table(p).scrollIntoViewIfNeeded();await shot(p,'result-320')
+  await paste(start,'2\t3\n4');await p.getByRole('alert').filter({hasText:'A 第 2 行第 2 列'}).waitFor()
+  assert.equal(await cell(p,'A',2,2).inputValue(),'1.0000000001')
+  p.once('dialog',d=>d.dismiss());await p.getByLabel('A 行数').selectOption('1');assert.equal(await p.getByLabel('A 行数').inputValue(),'2')
+  p.once('dialog',d=>d.accept());await p.getByLabel('A 行数').selectOption('1');assert.equal(await p.getByLabel('A 行数').inputValue(),'1')
+  await p.getByLabel('A 列数').selectOption('10');await calc(p,'transA')
+  await p.getByRole('alert').filter({hasText:'A 第 1 行第 3 列'}).waitFor()
+  assert.equal(await cell(p,'A',1,3).evaluate(el=>el===document.activeElement),true)
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1))
+})
