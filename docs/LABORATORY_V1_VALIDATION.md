@@ -34,3 +34,11 @@ QR 4/4 模型和单次生产 3/3；最终错误位置调整后相关 320px 场�
 合并前基线：main 7ad4ee2（含 #51 已验收 .cvs）。生产 build 与 lint exit 0。最终完整 npm test 单次 491 项，490 通过、1 失败，0 取消/跳过/TODO，exit 1，耗时 2412.989 s。唯一失败为新增 Chromium CDP 模拟 IME 用例要求 compositionend.isTrusted=true。独立复现中真实原生事件 compositionstart、两次 compositionupdate（数/数学）与 composing input 均可信，CDP Input.insertText 提交生成 compositionend(data=数学,isTrusted=false)，正常保留 DOM/焦点和搜索结果。不是产品功能失败。仅修验收夹具：新增完整有序原生输入事件/数据/标志及同一 DOM、焦点断言，允许 CDP 结束事件的标志差异，保留实际中文值、搜索结果与触摸进入换算断言。相同生产 dist 独立严格修正测试 1/1（27.238s），根从实际注册文件再复测 1/1（24.820s），0 fail/skip。最终 491 个不同用例均有通过记录（490+1，非单次 491/491），无产品源变更，未放宽功能断言。全量前冻结源 sha256 51a60b71bc8d7c9f37fc92e3959c4a4ddc63b41ec5a89af7160b1d70effdd6c0，测试夹具修改后 0c95668ae8e3e7e044300753cb77e830902f649b0c0b4be8e07b1c7d53784a00（409 文件）。全仓中数学/文本 5000 行真实 Worker 往返 2188.3ms，受共享机器影响，不承诺真机性能。
 
 交付暂存时两份依赖 LICENSE 原文件末尾的空行触发 git diff --check，仅规整末尾换行，法律文本不变、无运行代码变化。最终交付含许可证的源/测试/配置哈希 128fe7728a5c3ea07b115aa4822d4d415d6ea24c723a869c20ebcaf047107674（409 文件），交付 diff check 通过。
+
+## Issue #60：跨平台二维码模块解析与局部失败恢复
+
+- 原故障：用户 Windows Edge/Vite 报 `Scan.ts` 不提供 default export。Linux 基线实际 Vite resolver 在合成大小写折叠映射中将 `./Scan` 解析成仅具名导出的 `scan.ts`。#65 显式 `./Scan.tsx` 暂时绕过入口，但同目录 stem 冲突及组件反向引用仍存在。此为真实 Vite 解析器配合合成路径模拟，不是真 Windows 复现。
+- 本期分别重命名 `QrScanner.tsx` / `qrScanUtils.ts`，更新引用；Worker、权限、媒体释放及本地编码/解码语义不变。新增 `npm run check:module-paths`，纳入 lint；使用 Git 文件清单和既有 Vite AST 解析，扫描完整路径与可执行模块 stem 的大小写、静态相对引用、目录入口与 Worker 资源。排除合法 CSS/声明文件搭配，不增加依赖。历史 e98e9a9 检出 7 条冲突（Canvas、QR），#65 后的本地阶段 9be6d35 检出 2 条（QR 同 stem 及歧义），本期扫描为零。虚拟清单测试 7/7。
+- 局部错误边界保留原位重试，连续失败才显示刷新前保存提示及固定类别脱敏错误详情，复制拒绝时可手选。重试不自动刷新，不清空其他工具草稿，不附带原始导入异常。
+- 冻结候选模型测试 16/16、既有 JS/CSS 失败重试回归 2/2（22.3s）；独立真实开发态及生产 HTTP 浏览器验收与历史二维码回归 6/6（87.49s）：320/899/900/1440，直达生成/扫描、切换和刷新、合成 Unicode PNG 逐字回读、拒绝摄像头后图片识别、合成 MediaStream 识别/手动/后台/离开/延迟授权后的 track 释放、加载连续失败后解除阻断重试，以及计算和 JSON 草稿保持、脱敏复制成功/拒绝。另由改名实施者实测 1440/320 开发路径两组均通过。截图均来自实际生产或 Vite 开发运行，合成数据。
+- Node 24.24.0、npm 11.21.3、Linux x86_64、Chromium 158.0.8127.0。未连接 Windows Edge、Android 或真实摄像头，不将模拟文件系统、合成媒体或窄屏浏览器当作实体设备通过。生产构建、lint、Git 差异检查通过；全批次联合 npm test 尚待最终执行。

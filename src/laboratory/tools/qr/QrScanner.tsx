@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, ExternalLink, ImagePlus, ScanLine, Square } from 'lucide-react'
 import { CopyText, JumpToResult, useToolValue } from '../../runtime'
-import { check, frame, imageFrame, makeDecoder, nextFrame } from './scan'
+import { check, frame, imageFrame, makeDecoder, nextFrame } from './qrScanUtils'
 import { webLink } from './model'
 
 type Phase = 'idle'|'file'|'request'|'camera'
 type Session = { ctl:AbortController; stream?:MediaStream }
 const stopTracks = (s:MediaStream) => { for(const track of s.getTracks()) track.stop() }
 
-export default function Scan() {
+export default function QrScanner() {
   const [result,setResult] = useToolValue<string|null>('qr-read',null,true)
   const [phase,setPhase] = useState<Phase>('idle'), [status,setStatus] = useState(''), [error,setError] = useState<{source:'file'|'camera';text:string}|null>(null)
   const active = useRef<Session|null>(null), video = useRef<HTMLVideoElement>(null), fileInput = useRef<HTMLInputElement>(null)
