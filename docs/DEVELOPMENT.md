@@ -2,7 +2,9 @@
 
 ## 当前阶段
 
-V0.0.1 只维护文档和 Git 忽略规则。进入 V0.0.2 后，再根据实际工程补充 Node.js 版本、包管理器、依赖安装和运行命令。
+当前项目阶段为 **V0.0.3 · 应用框架**（[package.json](../package.json) 中为 `0.0.3`）。V0.0.1 是文档奠基阶段，V0.0.2 已完成 React、TypeScript 和 Vite 工程初始化。使用 `npm ci` 安装依赖、`npm run dev` 启动开发服务、`npm run build` 检查类型并构建。
+
+Tasks、Library、Canvas、Bookmarks 和 Laboratory 已有可用功能；Dashboard 的任务汇总仍在规划。各模块的交付进度见[功能清单](FEATURES.md)，后续项目版本目标见[开发路线图](ROADMAP.md)；模块版本不等于整个项目的版本。
 
 ## 日常开发流程
 
