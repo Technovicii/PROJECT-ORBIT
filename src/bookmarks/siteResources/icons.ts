@@ -20,9 +20,28 @@ async function readIcon(url:URL,signal:AbortSignal) {
   }
   return cleanRaster(blob,'icon')
 }
+// Session-only per-origin cache: never persisted or populated by navigation or import.
+const cache=new Map<string,{at:number;blob?:Blob}>()
+function remember(origin:string,blob?:Blob){cache.set(origin,{at:Date.now(),blob});if(cache.size>64)cache.delete(cache.keys().next().value!)}
+let manualBusy=false
+export async function obtainSiteIcon(id:string,url:string,revision:string,signal:AbortSignal){
+  const target=networkTarget(url)
+  if(manualBusy)throw Error('另一张图标正在获取，请稍候。')
+  if(typeof AbortSignal.any!=='function'||typeof AbortSignal.timeout!=='function')throw Error('浏览器不支持可取消的安全获取，未发送请求。')
+  const hit=cache.get(target.origin),age=hit?Date.now()-hit.at:Infinity
+  if(hit&&!hit.blob&&age<30000)throw Error('本站刚刚获取失败，请在 30 秒后重试。')
+  manualBusy=true
+  try{
+    let blob=hit?.blob&&age<24*3600_000?hit.blob:undefined
+    if(!blob){try{blob=await readIcon(target,AbortSignal.any([signal,AbortSignal.timeout(5500)]));remember(target.origin,blob)}
+      catch(e){if(!signal.aborted)remember(target.origin);throw e}}
+    signal.throwIfAborted()
+    return await saveAutoIcon(id,url,blob,revision,{signal})
+  }finally{manualBusy=false}
+}
 export interface IconQueue {enqueue:(id:string,url:string,revision:string)=>void;stop:()=>void}
 export function iconQueue():IconQueue{
-  const parent=new AbortController(),cache=new Map<string,{at:number;blob?:Blob}>(),jobs:{id:string;url:string;revision:string;target:URL}[]=[],pending=new Map<string,Promise<Blob>>()
+  const parent=new AbortController(),jobs:{id:string;url:string;revision:string;target:URL}[]=[],pending=new Map<string,Promise<Blob>>()
   let active=0
   const fetchOne=(target:URL)=>{
     const origin=target.origin
@@ -30,8 +49,8 @@ export function iconQueue():IconQueue{
     if(hit&&Date.now()-hit.at<(hit.blob?24*3600_000:3600_000))return hit.blob?Promise.resolve(hit.blob):Promise.reject(Error('稍后重试'))
     const loading=pending.get(origin);if(loading)return loading
     const t=readIcon(target,AbortSignal.any([parent.signal,AbortSignal.timeout(5500)]))
-      .then(blob=>{cache.set(origin,{at:Date.now(),blob});return blob})
-      .catch(e=>{if(!parent.signal.aborted)cache.set(origin,{at:Date.now()});throw e})
+      .then(blob=>{remember(origin,blob);return blob})
+      .catch(e=>{if(!parent.signal.aborted)remember(origin);throw e})
       .finally(()=>{pending.delete(origin);if(cache.size>64)cache.delete(cache.keys().next().value!)})
     pending.set(origin,t);return t
   }

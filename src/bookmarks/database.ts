@@ -43,14 +43,14 @@ export async function getState():Promise<Meta> {
   const saved=state?.preferences
   return {key:'state',generation:state?.generation??0,preferences:{
     ...DEFAULT_PREFERENCES,recordVisits:saved?.recordVisits!==false,autoIcons:saved?.autoIcons===true,
-    view:saved?.view==='list'?'list':'cards',quickCollapsed:saved?.quickCollapsed===true,
+    view:saved?.view==='list'||saved?.view==='navigation'?saved.view:'cards',quickCollapsed:saved?.quickCollapsed===true,directoryCollapsed:saved?.directoryCollapsed===true,
   }}
 }
 export async function bump(){const state=await getState();await settings.put({...state,generation:state.generation+1})}
 export async function writePrefs(patch:Partial<BookmarkPreferences>) {
   const state=await getState(),p=state.preferences
-  if(patch.view==='list'||patch.view==='cards')p.view=patch.view
-  for(const key of ['recordVisits','autoIcons','quickCollapsed'] as const)
+  if(patch.view==='list'||patch.view==='cards'||patch.view==='navigation')p.view=patch.view
+  for(const key of ['recordVisits','autoIcons','quickCollapsed','directoryCollapsed'] as const)
     if(typeof patch[key]==='boolean')p[key]=patch[key]
   await settings.put(state)
 }
@@ -88,13 +88,21 @@ export function subscribeSnapshot(next:(s:BookmarkSnapshot)=>void,error:(e:Error
 }
 export function readExportSnapshot(withImages:boolean) {
   return tx('r',async()=>{
-    const s=await snapshot();s.bookmarks=s.bookmarks.filter(b=>b.deletedAt===null)
+    const s=await snapshot();s.bookmarks=s.bookmarks.filter(b=>b.deletedAt===null).map(b=>
+      b.selectedCover?{...b,coverId:b.selectedCover.id??undefined}:b)
     const images:BookmarkImage[]=[]
     if(withImages){
-      const refs=s.bookmarks.flatMap(b=>(['icon','cover'] as const).flatMap(kind=>{
+      const imageRefs=s.bookmarks.flatMap(b=>(['icon','cover'] as const).flatMap(kind=>{
         if(kind==='icon'&&b.iconSource==='auto')return [] // Never load remote-derived cache into a custom-image export.
-        const id=kind==='icon'?b.iconId:b.coverId;return id?[{id,owner:b.id,kind}]:[]
+        const id=kind==='icon'?b.iconId:b.coverId;return id?[{id,owner:kind==='cover'&&b.selectedCover?b.selectedCover.owner:b.id,kind}]:[]
       }))
+      const unique=new Map<string,(typeof imageRefs)[number]>(),uses=new Map<string,number>()
+      for(const r of imageRefs){
+        const old=unique.get(r.id)
+        if(old&&(old.owner!==r.owner||old.kind!==r.kind))throw Error('收藏图片引用不一致，未导出。')
+        unique.set(r.id,r);uses.set(r.id,(uses.get(r.id)??0)+1)
+      }
+      const refs=[...unique.values()]
       let total=0
       for(let i=0;i<refs.length;i+=8){
         const part=refs.slice(i,i+8), batch=await rows.imageBlobs.bulkGet(part.map(r=>r.id))
@@ -102,7 +110,8 @@ export function readExportSnapshot(withImages:boolean) {
           const image=batch[j],ref=part[j]
           if(!image||image.ownerId!==ref.owner||image.kind!==ref.kind||!(image.blob instanceof Blob))
             throw new Error('收藏图片引用无效，请取消含图选项或修复图片。')
-          total+=image.blob.size
+          // JSON repeats per-bookmark pictures, even if the stored Blob is shared.
+          total+=image.blob.size*uses.get(ref.id)!
           if(total>24*1024*1024)throw new Error('自定义图片超过 24 MiB，请取消含图选项后再导出。')
           images.push(image)
         }

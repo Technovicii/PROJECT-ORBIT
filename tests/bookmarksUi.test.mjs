@@ -55,7 +55,7 @@ test('#54 320px、899/900 断点和暗色抽屉，批量回收/精确撤销/永�
   const desktopEntry=btn(p.locator('#desktop-sidebar'),'Bookmarks 网络收藏中心')
   await desktopEntry.click({timeout:45000}).catch(async e=>{throw Error(e.message+'; viewport/sidebar '+await p.evaluate(()=>JSON.stringify([innerWidth,document.getElementById('desktop-sidebar')?.outerHTML.slice(0,200),[...document.querySelectorAll('.nav-link')].filter(x=>x.textContent.includes('Bookmarks')).map(x=>[x.textContent,x.getBoundingClientRect().width,x.getBoundingClientRect().height])])))});await btn(p,'添加收藏').waitFor()
   await add(p,'https://test.example.org/a','课程入口甲','课程');await add(p,'https://test.example.org/b','课程入口乙','课程')
-  await btn(p,'批量管理').click();await btn(p,'选中本页 2 条').click();await btn(p,'所选移入回收站').click();await p.getByText('已移入回收站：2 条',{exact:true}).waitFor()
+  await btn(p,'批量处理').click();await btn(p,'选择本页').click();await btn(p,'更多').click();await btn(p,'所选移入回收站').click();await p.getByText('已移入回收站：2 条',{exact:true}).waitFor()
   await btn(p,'撤销移入回收站').click();await card(p,'课程入口甲').waitFor();await act(p,'课程入口甲','移入回收站')
   await p.setViewportSize({width:899,height:800});await btn(p,'打开收藏目录').click();await btn(dialog(p,'收藏目录'),'回收站').click()
   await p.setViewportSize({width:320,height:700});await p.getByRole('heading',{name:'回收站',exact:true}).waitFor()

@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import type { Bookmark, Folder, Selection } from '../model'
+import { normalizeUrl, type Bookmark, type Folder, type Selection } from '../model'
 
 export const PAGE_SIZE = 36
+export function safeStoredUrl(url:string):boolean {try{return /^https?:\/\//iu.test(url)&&normalizeUrl(url).canonicalUrl===url}catch{return false}}
 export const errorText = (error:unknown) => error instanceof Error ? error.message : '操作未完成，请重试。'
 export const selectionOf = ({id,revision}:Bookmark):Selection => ({id,revision})
 export function pathOf(id:string|null, folders:Folder[]):Folder[] {

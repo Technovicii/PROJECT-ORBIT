@@ -10,11 +10,12 @@ export function CheckPanel({records,onClose}:{records:Bookmark[];onClose:()=>voi
   const start=async()=>{
     if(job.current)return
     const a=new AbortController();job.current=a;setRunning(true);setProgress(0);setMessage('');setResults({})
+    const shown=new Set(initial.slice(0,100).map(b=>b.id))
     let next=0
     const worker=async()=>{while(!a.signal.aborted&&next<initial.length){
       const b=initial[next++],r=await checkLink(b.canonicalUrl,a.signal)
-      a.signal.throwIfAborted();const saved=await saveCheck(b.id,b.canonicalUrl,r,b.revision)
-      if(!a.signal.aborted){setResults(old=>({...old,[b.id]:saved?r:{...r,status:'unknown',reason:'记录已变化，本次结果未写入'}}));setProgress(n=>n+1)}
+      a.signal.throwIfAborted();const saved=await saveCheck(b.id,b.canonicalUrl,r,b.revision,a.signal)
+      if(!a.signal.aborted){if(shown.has(b.id))setResults(old=>({...old,[b.id]:saved?r:{...r,status:'unknown',reason:'记录已变化，本次结果未写入'}}));setProgress(n=>n+1)}
     }}
     try{await Promise.all(Array.from({length:Math.min(3,initial.length)},worker));if(!a.signal.aborted)setMessage('检查完成，没有自动删除任何收藏。')}
     catch(e){if(!a.signal.aborted){a.abort();setMessage((e as Error).message)}}

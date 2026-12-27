@@ -33,3 +33,12 @@ test('收藏多关键词按标题/域名/网址/备注/标签匹配，文件夹�
   assert.deepEqual([...descendants([...folders,{id:'a',parentId:'c'}],'a')].sort(),['a','b','c'])
   assert.throws(()=>normalizeName('  '));assert.equal(normalizeName('  机械  '),'机械')
 })
+
+test('相似候选仅剔除三个精确推广参数，签名、原编码、业务参数、片段和协议保持区别',async()=>{
+  const {similarUrlKey:key}=await import('../src/bookmarks/model.ts')
+  assert.equal(key('a.test/A?utm_source=x&business=1&utm_medium=y&utm_campaign=z#H'),key('a.test/A?business=1#H'))
+  for(const [a,b] of [['a.test/a','a.test/A'],['http://a.test/a','https://a.test/a'],['a.test/?x=1','a.test/?x=2'],
+    ['a.test/?x=a+b','a.test/?x=a%20b'],['a.test/Path#H','a.test/Path#h'],['a.test/?UTM_SOURCE=one','a.test/'],
+    ['a.test/?signature=test&utm_source=abc','a.test/?signature=test&utm_source=def'],['a.test/?s%69g=z&utm_source=abc','a.test/?s%69g=z'],['a.test/?Key-Pair-Id=id&utm_medium=abc','a.test/?Key-Pair-Id=id'],['a.test/?utm_content=a','a.test/']])
+    assert.notEqual(key(a),key(b))
+})

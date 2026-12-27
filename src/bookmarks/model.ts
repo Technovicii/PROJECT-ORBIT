@@ -4,13 +4,13 @@ export interface LinkCheck {
 }
 export interface Bookmark {
   id: string; url: string; canonicalUrl: string; host: string; title: string; folderId: string | null
-  tagIds: string[]; note: string; pinnedOrder: number | null; createdAt: number; updatedAt: number
-  visitedAt: number | null; deletedAt: number | null; revision: string; iconId?: string; coverId?: string; iconSource?: 'custom'|'auto'; check?: LinkCheck
+  tagIds: string[]; manualOrder?: number; note: string; pinnedOrder: number | null; createdAt: number; updatedAt: number
+  visitedAt: number | null; deletedAt: number | null; revision: string; selectedCover?:{id:string|null;owner:string}; iconId?: string; coverId?: string; iconSource?: 'custom'|'auto'; check?: LinkCheck
 }
 export interface Folder { id: string; name: string; parentId: string | null; order: number; revision: string }
 export interface Tag { id: string; name: string; key: string; revision: string }
 export interface BookmarkImage { id: string; ownerId: string; kind: 'icon' | 'cover'; blob: Blob }
-export interface BookmarkPreferences { recordVisits: boolean; autoIcons: boolean; view: 'cards' | 'list'; quickCollapsed: boolean }
+export interface BookmarkPreferences { recordVisits: boolean; autoIcons: boolean; view: 'cards' | 'list' | 'navigation'; quickCollapsed: boolean; directoryCollapsed?: boolean }
 export interface BookmarkSnapshot {
   bookmarks: Bookmark[]; folders: Folder[]; tags: Tag[]; preferences: BookmarkPreferences; generation: number
 }
@@ -19,10 +19,21 @@ export interface Draft {
   icon?: Blob | null; cover?: Blob | null
 }
 export interface Selection { id: string; revision: string }
-export type BulkAction = { kind: 'trash' | 'restore' | 'purge' } | {kind:'move'; folderId: string | null} | {kind:'tag-add'|'tag-remove'; tags:string[]}
+export type BulkAction = { kind: 'trash' | 'restore' | 'purge' }
+  | {kind:'move'; folderId: string | null; folderRevision?:string}
+  | {kind:'move-new'; name:string; parentId:string|null; parentRevision?:string}
+  | {kind:'tag-add'|'tag-remove'; tags:string[]; expectedTags?:Selection[]}
+  | {kind:'tag-edit';add:string[];remove:string[];expectedTags?:Selection[]}
+export interface UndoEntry extends Selection {
+  folder?:{id:string|null;order?:number}; tags?:{added:string[];removed:{id:string;index:number}[]}
+  deleted?:{at:number|null};title?:string;note?:string;cover?:{previous?:Bookmark['selectedCover']}
+}
+export interface BulkUndo { entries:UndoEntry[];createdFolder?:Selection }
+export interface BulkResult {items:Selection[];unfiled:number;changed:number;unchanged:number;undo?:BulkUndo;createdFolder?:Folder}
+
 export interface CollectionFilter {
   query?: string; view?: 'all'|'unfiled'|'recent'|'trash'|'folder'|'tag'; folderId?:string|null
-  tagId?:string; includeDescendants?: boolean; sort?:'added'|'modified'|'visited'|'name'
+  tagId?:string; includeDescendants?: boolean; sort?:'added'|'modified'|'visited'|'name'|'manual'
 }
 export const DEFAULT_PREFERENCES: BookmarkPreferences = {recordVisits:true,autoIcons:false,view:'cards',quickCollapsed:false}
 
@@ -79,10 +90,18 @@ export function descendants(folders:Folder[], root:string):Set<string> {
   } return seen
 }
 const indexes=new WeakMap<BookmarkSnapshot, Map<string,string>>()
+let lastSearchRows=new Map<string,{revision:string;text:string}>()
 function searchIndex(s:BookmarkSnapshot) {
   let index=indexes.get(s)
   if(!index) { const tags=new Map(s.tags.map(t=>[t.id,t.name] as const))
-    index=new Map(s.bookmarks.map(b=>[b.id,nameKey([b.title,b.host,b.url,b.canonicalUrl,b.note,...b.tagIds.map(id=>tags.get(id)??'')].join('\n'))]))
+    const next=new Map<string,{revision:string;text:string}>()
+    index=new Map()
+    for(const b of s.bookmarks){const prev=lastSearchRows.get(b.id)
+      // Repository bumps affected site revisions when labels are renamed or merged.
+      const text=b.revision&&prev?.revision===b.revision?prev.text:nameKey([b.title,b.host,b.url,b.canonicalUrl,b.note,...b.tagIds.map(id=>tags.get(id)??'')].join('\n'))
+      index.set(b.id,text);next.set(b.id,{revision:b.revision,text})
+    }
+    lastSearchRows=next
     indexes.set(s,index)
   } return index
 }
@@ -98,8 +117,31 @@ export function filterBookmarks(s:BookmarkSnapshot, f:CollectionFilter={}):Bookm
     &&(!index||terms.every(t=>index.get(b.id)?.includes(t)))
   ).sort((a,b)=>{
     const sort=f.sort??(view==='recent'?'visited':'added')
-    const c=sort==='name'?collator.compare(a.title,b.title):sort==='modified'?b.updatedAt-a.updatedAt:
+    const c=sort==='manual'?compareManual(a,b):sort==='name'?collator.compare(a.title,b.title):sort==='modified'?b.updatedAt-a.updatedAt:
       sort==='visited'?(b.visitedAt??0)-(a.visitedAt??0):b.createdAt-a.createdAt
     return c || (a.id<b.id?-1:a.id>b.id?1:0)
   })
 }
+
+// Unranked V1 entries follow explicitly ordered entries, newest first. Stable ID breaks time ties.
+export function compareManual(a:Bookmark,b:Bookmark):number {
+  return (a.manualOrder??Number.MAX_SAFE_INTEGER)-(b.manualOrder??Number.MAX_SAFE_INTEGER)
+    || b.createdAt-a.createdAt || a.id.localeCompare(b.id)
+}
+// Never serialize all searchParams: doing so would normalize escaping/space handling of
+// unrelated (possibly signed) parameters. Strip only three exact ASCII key names.
+export function similarUrlKey(url:string):string {
+  const {canonicalUrl}=normalizeUrl(url)
+  const hashAt=canonicalUrl.indexOf('#'), fragment=hashAt<0?'':canonicalUrl.slice(hashAt)
+  const base=hashAt<0?canonicalUrl:canonicalUrl.slice(0,hashAt), q=base.indexOf('?')
+  if(q<0)return canonicalUrl
+  const pairs=base.slice(q+1).split('&')
+  const sensitive=/^(?:sig|sign|signature|expires|expiry|token|access_token|auth|authorization|key-pair-id|(?:x-amz|x-goog)-(?:signature|credential)|policy)$/i
+  if(pairs.some(pair=>{const raw=pair.split('=',1)[0]
+    try{return sensitive.test(decodeURIComponent(raw))}catch{return true}
+  }))return canonicalUrl
+  const kept=pairs.filter(pair=>!['utm_source','utm_medium','utm_campaign'].includes(pair.split('=',1)[0]))
+  return base.slice(0,q)+(kept.length?'?'+kept.join('&'):'')+fragment
+}
+
+export function effectiveCoverId(b:Bookmark):string|undefined {return b.selectedCover ? b.selectedCover.id??undefined : b.coverId}

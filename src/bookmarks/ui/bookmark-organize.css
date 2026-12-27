@@ -1,0 +1,40 @@
+/* Local Bookmarks V2 interaction surfaces. No global workspace overrides. */
+.bm-page .bm-display .bm-icon{gap:4px;min-width:44px;padding-inline:8px;font-size:12px}
+.bm-dir-row>.bm-folder-toggle{flex:none!important;width:27px!important;min-width:27px;min-height:44px;padding:2px!important}
+.bm-folder-toggle[aria-expanded=true] svg{transform:rotate(90deg)}
+.bm-dir-row>.bm-folder-link{flex:1;min-width:0;text-align:left;justify-content:start;overflow:hidden;padding:6px;gap:5px}
+.bm-dir-row>.bm-folder-link span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bm-dir-row>.bm-folder-link svg{flex:none}
+.bm-directory .bm-drop-target{outline:2px dashed var(--accent-text);outline-offset:-2px;background:var(--selected)}
+.bm-drag-caption{position:sticky;top:0;z-index:2;padding:9px;color:var(--accent-text);background:var(--surface);border:1px solid var(--accent-text);border-radius:9px;pointer-events:none}
+.bm-selected{outline:2px solid var(--accent-text);outline-offset:-2px;background:var(--selected)!important}
+.bm-page .bm-pickable{cursor:pointer;padding-inline-start:54px;min-height:56px}
+.bm-pickable .bm-select{position:absolute;inset-inline-start:5px;top:4px;justify-content:center;border:0;background:none;color:var(--text)}
+.bm-mark{display:inline-flex;align-items:center;justify-content:center;flex:none;width:19px;height:19px;border:1.5px solid var(--muted);border-radius:5px}
+[aria-checked=true] .bm-mark,[aria-checked=mixed] .bm-mark{border-color:var(--accent-text);color:var(--background);background:var(--accent-text)}
+.bm-select .bm-mark svg{display:block}
+.bm-bulkbar{z-index:3;bottom:8px;gap:8px;border-color:var(--accent-text)}
+.bm-bulkbar .bm-crumb{margin-left:auto}
+.bm-navgroups{display:grid;gap:16px;min-width:0}
+.bm-group-toggle{display:flex;gap:8px;align-items:center;min-height:44px;color:var(--text);font-weight:650;max-width:100%;overflow-wrap:anywhere;text-align:start}
+.bm-group-toggle small{font-size:12px;font-weight:450;color:var(--muted)}
+.bm-navgroups .bm-cards{grid-template-columns:repeat(auto-fill,minmax(min(165px,100%),1fr));gap:8px}
+.bm-navgroups .bm-cards>li{padding:8px}
+.bm-navgroups .bm-cards>li.bm-pickable{padding-inline-start:48px}
+.bm-navgroups .bm-card-title>strong,.bm-navgroups .bm-card-title>a{font-size:14px}
+.bm-dest-list,.bm-tag-choices,.bm-open-list,.bm-review-list{display:grid;gap:4px;max-height:35dvh;overflow:auto;overscroll-behavior:contain;margin:8px 0;padding:4px;min-width:0}
+.bm-dest-list .bm-btn,.bm-tag-choices .bm-btn{justify-content:start;text-align:left;min-width:0;overflow-wrap:anywhere}
+.bm-tag-choices small,.bm-review-list small,.bm-open-list small{display:block;color:var(--muted)}
+.bm-tag-choices small{margin-inline-start:auto}
+.bm-open-list a,.bm-review-list strong{overflow-wrap:anywhere}
+.bm-review-list{list-style:none}.bm-review-list li{display:flex;justify-content:space-between;align-items:center;gap:10px}.bm-review-list li>div{min-width:0}
+.bm-open-list div{padding:6px 4px}.bm-open-list small{overflow-wrap:anywhere}
+@media(max-width:600px){
+  .bm-page:has(.bm-bulkbar) .bm-collection{padding-bottom:calc(110px + env(safe-area-inset-bottom))}
+  .bm-page .bm-bulkbar{position:fixed;inset-inline:8px;bottom:calc(5px + env(safe-area-inset-bottom));max-height:45dvh;overflow:auto;border-radius:12px;padding:6px 10px;gap:2px}
+  .bm-bulkbar .bm-selection-actions{display:none}
+  .bm-page .bm-bulkbar .bm-btn{font-size:13px;padding:4px 9px}
+  .bm-page .bm-display .bm-icon{padding-inline:5px}
+}
+@media(max-width:600px){.bm-page .bm-bulk-trash .bm-selection-actions{display:flex}.bm-page:has(.bm-bulk-trash) .bm-collection{padding-bottom:calc(220px + env(safe-area-inset-bottom))}}
+.bm-dest-row{display:flex;gap:3px;min-width:0}.bm-dest-row>.bm-btn{flex:1;min-width:0;white-space:normal}.bm-dest-row>.bm-icon[aria-expanded=false] svg{transform:rotate(-90deg)}
