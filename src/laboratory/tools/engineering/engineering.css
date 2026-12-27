@@ -1,0 +1,20 @@
+.lab-engineering {display:grid;gap:16px;min-width:0}
+.eng-switch {display:flex;flex-wrap:wrap;gap:6px}
+.eng-switch [aria-pressed=true] {background:color-mix(in srgb,var(--accent-text) 14%,var(--surface));border-color:var(--accent-text);color:var(--accent-text)}
+.eng-layout {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(180px,.85fr);gap:16px;align-items:start}
+.eng-pane,.eng-results {min-width:0;background:var(--surface);border:1px solid var(--edge);padding:16px;border-radius:var(--radius)}
+.eng-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:10px 14px;margin:10px 0}
+.eng-pane label {display:grid;align-content:start;gap:5px;font-size:13px}
+.eng-pane :is(input,select) {width:100%;min-width:0;min-height:44px;border:1px solid var(--edge);border-radius:8px;padding:6px 9px;background:var(--surface)}
+.eng-stage {border:1px solid var(--edge);border-radius:8px;margin:12px 0;padding:9px 12px;min-width:0}
+.eng-stage legend {font-size:13px;font-weight:650}
+.eng-figure {margin:12px 0 0}.eng-figure svg {width:100%;display:block;max-height:230px;color:var(--text)}
+.eng-figure text {font:12px system-ui,sans-serif;fill:currentColor}
+.eng-note,.eng-figure figcaption,.eng-details small {color:var(--muted);font-size:13px;line-height:1.55}
+.eng-results dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:8px;margin:10px 0}
+.eng-results dl div {padding:10px 12px;border-left:3px solid var(--accent-text);background:color-mix(in srgb,var(--accent-text) 5%,var(--surface));border-radius:4px;min-width:0}
+.eng-results dt {font-size:13px}.eng-results dd {font-weight:650;font-variant-numeric:tabular-nums;margin:4px 0 0}
+.eng-details {margin:12px 0}.eng-details summary {cursor:pointer;min-height:44px;line-height:1.5;padding:11px 0}
+.eng-details ol {padding-inline-start:22px}.eng-details li {padding:3px 0;overflow-wrap:anywhere}
+.eng-results [role=alert] {border-left:3px solid var(--accent-text);padding:3px 9px}
+@container (max-width:690px) {.eng-layout{grid-template-columns:minmax(0,1fr)}}
