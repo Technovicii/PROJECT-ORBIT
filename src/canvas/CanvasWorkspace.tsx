@@ -1,4 +1,4 @@
-import { CanvasMinimap, CanvasSearchPanel, NavigationButtons, SearchHighlight } from './CanvasNavigation'
+import { CanvasMinimap, CanvasSearchPanel, NavigationButtons, SearchHighlight } from './CanvasNavigationControls'
 import { useCanvasNavigation } from './useCanvasNavigation'
 import { useCanvasFocus } from './useCanvasFocus'
 import { Grip, Maximize2, Minimize2 } from 'lucide-react'
@@ -18,13 +18,13 @@ import { transformSelection } from './selectionTransform'
 import { nodeCssTransform, worldBox } from './nodeTransform'
 import './canvasPrecision.css'
 import { DraftingCompass,Pencil,Eraser,Download,FileImage,FileArchive } from 'lucide-react'
-import { lazy, Suspense } from 'react'
+import { createContext, lazy, Suspense, useContext } from 'react'
 import type { SelectionKey } from './selectionGeometry'
 import { BoardMenu } from './CanvasCatalogActions'
 import { CanvasFileDialog } from './CanvasFileDialog'
 import './canvasExport.css'
-const CanvasExportDialog=lazy(()=>import('./CanvasExportDialog').then(m=>({default:m.CanvasExportDialog})))
-const CanvasTransferDialog=lazy(()=>import('./CanvasTransferDialog').then(m=>({default:m.CanvasTransferDialog})))
+const loadExportDialog=canvasModule(()=>import('./CanvasExportDialog').then(m=>({default:m.CanvasExportDialog})))
+const loadTransferDialog=canvasModule(()=>import('./CanvasTransferDialog').then(m=>({default:m.CanvasTransferDialog})))
 import { CanvasInkTools } from './CanvasInkTools'
 import { useCanvasInk } from './useCanvasInk'
 import { Layers, Magnet, Grid2X2, Scan } from 'lucide-react'
@@ -33,7 +33,9 @@ import { CanvasSelectionOverlay, BatchDeleteDialog } from './CanvasSelectionOver
 import { useCanvasSelection } from './useCanvasSelection'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, CircleHelp, Crosshair, Hand, Minus, Plus, RotateCw, X, MousePointer2, Type, StickyNote, Shapes, Image as ImageIcon, Undo2, Redo2, Link2, Network, Maximize } from 'lucide-react'
+import { lastBoard, rememberBoard } from './canvasSession'
 import { useCanvasGuard } from './useCanvasGuard'
+import { canvasModule } from './canvasModule'
 import type { RegisterLeaveGuard } from '../navigation'
 import { uniqueKey, type Board, type CanvasView } from './model'
 import { canvasErrorMessage, loadAsset, subscribeBoard } from './storage'
@@ -64,8 +66,14 @@ const hintKey = 'orbit.canvas.gestureHelpSeen'
 function firstHint() { try { return localStorage.getItem(hintKey) !== 'yes' } catch { return true } }
 function markHintSeen() { try { localStorage.setItem(hintKey, 'yes') } catch { /* Optional preference. */ } }
 
-function Tool({ label, action, children, disabled, pressed }: { label: string; action: () => void; children: ReactNode; disabled?: boolean; pressed?:boolean }) {
-  return <button type="button" aria-label={label} title={label} onClick={action} disabled={disabled} aria-pressed={pressed}>{children}</button>
+const ActionFailure = createContext<(error: unknown) => void>(error => { throw error })
+function Tool({ label, action, children, disabled, pressed }: { label: string; action: () => unknown; children: ReactNode; disabled?: boolean; pressed?:boolean }) {
+  const report = useContext(ActionFailure)
+  async function run() {
+    try { await action() }
+    catch (error) { report(error) }
+  }
+  return <button type="button" aria-label={label} title={label} onClick={run} disabled={disabled} aria-pressed={pressed}>{children}</button>
 }
 function useLive<A extends unknown[],R>(callback:(...args:A)=>R) {
   const ref=useRef(callback); useLayoutEffect(()=>{ref.current=callback},[callback])
@@ -80,6 +88,7 @@ const toolItems: {tool:CanvasTool;label:string;icon:ReactNode}[]=[
   {tool:'line',label:'连线工具',icon:<Link2/>},{tool:'mind',label:'思维导图工具',icon:<Network/>},
 ]
 interface WorkspaceProps {
+  onRestore?: (failure?: string) => void
   session: CanvasSession; editOnOpen: boolean; onExit: () => void; registerLeaveGuard: RegisterLeaveGuard
 }
 export function CanvasWorkspace(props: WorkspaceProps) {
@@ -90,9 +99,11 @@ export function CanvasWorkspace(props: WorkspaceProps) {
     title={props.session.board.title} onExit={props.onExit} registerLeaveGuard={props.registerLeaveGuard}/> :
     <CanvasOpenEditor {...props} onInvalid={setRecovery}/>
 }
-function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onInvalid }: WorkspaceProps & {
+function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onRestore, onInvalid }: WorkspaceProps & {
   onInvalid: (recovery: Recovery) => void
 }) {
+  const [CanvasTransferDialog] = useState(() => lazy(loadTransferDialog))
+  const [CanvasExportDialog] = useState(() => lazy(loadExportDialog))
   const [board, setBoard] = useState(session.board)
   const retired=useRef(false)
   const editorRoot=useRef<HTMLElement>(null),focusToolbar=useRef<HTMLDivElement>(null),focusExportTrigger=useRef<HTMLButtonElement>(null)
@@ -102,6 +113,12 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
   const [fileDialog,setFileDialog]=useState<{kind:'work'|'archive';board:Board;keys:SelectionKey[];view:CanvasView;surface:HTMLElement}|null>(null)
   const onExpired=useLive((reason:string, draft?:TextDraft)=>freeze(reason,draft))
   const scene=useCanvasScene(session.board,onExpired)
+  const restoring = useRef(!!onRestore)
+  useLayoutEffect(() => {
+    if (!restoring.current || (!scene.state && !scene.readError)) return
+    restoring.current = false
+    onRestore?.(scene.readError)
+  }, [scene.state, scene.readError, onRestore])
   const currentBoard=scene.state?.board??board
   const [notice, setNotice] = useState(session.viewReset ? '此画布的视角记录异常，已临时显示原点。移动视角可重新保存，画布本身未被删除。' : '')
   const name = useCanvasName(b=>{setBoard(b);scene.adoptBoard(b)}, copy => {setNotice('已另存为新画布「' + copy.title + '」。原画布未被覆盖，可返回列表打开。');scene.reload()}, editOnOpen ? session.board : null, b=>{
@@ -448,7 +465,8 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     const next=shortcut[event.key.toLowerCase()];if(next){activate(next);return true}
     return false
   }
-  const viewport = useCanvasViewport({ initialView: session.view, onChange: changed, onCommit: commit,
+  const reportAction = useCallback((error: unknown) => setNotice(canvasErrorMessage(error)), [])
+  const viewport = useCanvasViewport({ onInputError: reportAction, initialView: session.view, onChange: changed, onCommit: commit,
     elements:{
       menuAt:(p,w,e):boolean=>quick.open(p,w,'pointer',e),keyboardMenu:():boolean=>quick.openFrom('keyboard'),strokeResize:strokeEditor.options,paint:{active:()=>brush.active,apply:brush.target,hover:brush.hover},precision:precise.input,ink:ink.input,selection:v4.input,getTool:()=>nav.temporary?'hand':tool,getSelected:()=>scene.selected,nodes:()=>v4.editableNodes,onSelect:select,commit:create,edit:editNode,keyboard:key,edges:()=>v4.editableEdges,getSelectedEdge:()=>scene.selectedEdge,onSelectEdge:selectEdge,commitEdge,editEdge,onEdgeError:setNotice,edgeContextMenu:id=>selectEdge(id),
       canStart:()=>!locked()&&!strokeEditor.dirty(),contextMenu:(id)=>{select(id);if(id)setMenu(true)},escape:()=>{if(quick.menu){quick.close();return true}if(strokeEditor.dirty()){strokeEditor.cancel();return true}if(brush.mode){brush.clear();setNotice('');return true}if(precise.dirty()||precise.open){precise.cancel();precise.setOpen(false);return true}if(tool==='geometry'){setTool('select');return true}if(ink.hint){ink.clearHint();return true}if(nav.escape())return true;if((tool==='pen'||tool==='eraser')&&!ink.collapsed){ink.setCollapsed(true);return true}if(v4.panel){v4.setPanel(false);return true}if(v4.exitScope())return true;if(menu||properties||shapeMenu||targetMode){setMenu(false);setProperties(false);setShapeMenu(false);setTargetMode(null);return true}if(focusMode.focused){focusMode.exit();return true}if(v4.keys.length||scene.selected||scene.selectedEdge){select(null);viewport.surfaceRef.current?.focus({preventScroll:true});return true}return false}
@@ -574,8 +592,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     const gesture=viewport.getGesture()
     if(gesture)field('未确认的拖动',JSON.stringify(gesture,null,2))
     if(dirtyView)field('未保存的视角',JSON.stringify(viewport.getView()))
-    try { if(sessionStorage.getItem('orbit.canvas.lastBoard')===session.board.id){sessionStorage.removeItem('orbit.canvas.lastBoard');sessionStorage.removeItem('orbit.canvas.lastBoardGeneration')} }
-    catch { /* Reopening still validates the stored ID and generation. */ }
+    if (lastBoard() === session.board.id) rememberBoard(null)
     onInvalid(recovery)
   }
   const [watchAttempt,retryWatch]=useState(0)
@@ -730,7 +747,7 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     hintVisible.current=prior.help;setHelpOpen(prior.help)
     if(prior.tool===tool){setShapeMenu(prior.shape);precise.setOpen(prior.precision);ink.setCollapsed(prior.inkCollapsed)}
   }})
-  return <CanvasPaletteProvider surfaceRef={viewport.surfaceRef} sample={sampleColor}><section ref={editorRoot} data-focus-mode={focusMode.focused} data-focus-native={focusMode.native} data-navigation-preview={nav.temporary||undefined} onKeyDown={e=>{
+  return <ActionFailure value={reportAction}><CanvasPaletteProvider surfaceRef={viewport.surfaceRef} sample={sampleColor}><section ref={editorRoot} data-focus-mode={focusMode.focused} data-focus-native={focusMode.native} data-navigation-preview={nav.temporary||undefined} onKeyDown={e=>{
     if(!focusMode.focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||editable(e.target)||e.target instanceof Element&&e.target.closest('dialog[open]'))return
     if(quick.menu)quick.close()
     else if(exportMenu)setExportMenu(null)
@@ -778,8 +795,8 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
         </div>
       </div>
       <div className="canvas-history canvas-float" role="group" aria-label="撤销历史（离开或刷新后清空）">
-        <Tool label="撤销" disabled={!scene.state?.canUndo||uiLocked} action={()=>void scene.undo()}><Undo2/></Tool>
-        <Tool label="重做" disabled={!scene.state?.canRedo||uiLocked} action={()=>void scene.redo()}><Redo2/></Tool>
+        <Tool label="撤销" disabled={!scene.state?.canUndo||uiLocked} action={scene.undo}><Undo2/></Tool>
+        <Tool label="重做" disabled={!scene.state?.canRedo||uiLocked} action={scene.redo}><Redo2/></Tool>
       </div>
       <div className="canvas-layout-tools canvas-float" inert={nav.temporary} role="group" aria-label="画布排版选项">
         <Tool label="图层" pressed={v4.panel} action={()=>{if(!v4.panel&&(tool==='pen'||tool==='eraser')){if(ink.dirty()){setNotice('当前手写操作尚未保存，请保存或处理后再打开图层。');return}ink.clearHint();ink.setCollapsed(true)}v4.setPanel(!v4.panel)}}><Layers/></Tool>
@@ -819,8 +836,8 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
       {focusMode.focused&&<><button type="button" className="canvas-focus-drag" aria-label="拖动浮动工具栏" title="拖动工具栏；方向键移动，Home 归位" onPointerDown={focusMode.down} onPointerMove={focusMode.move} onPointerUp={focusMode.up} onPointerCancel={focusMode.up} onLostPointerCapture={focusMode.up} onKeyDown={focusMode.key}><Grip/></button>
         <button type="button" className="canvas-focus-exit" aria-label="退出沉浸式全屏" title="退出沉浸式全屏 (Esc)" onClick={focusMode.exit}><Minimize2/><span>退出</span></button>
         <span className="canvas-focus-indicator" role="status">{focusMode.native?'系统全屏':'页面专注'}</span>
-        <Tool label="撤销" disabled={!scene.state?.canUndo||uiLocked} action={()=>void scene.undo()}><Undo2/></Tool>
-        <Tool label="重做" disabled={!scene.state?.canRedo||uiLocked} action={()=>void scene.redo()}><Redo2/></Tool>
+        <Tool label="撤销" disabled={!scene.state?.canUndo||uiLocked} action={scene.undo}><Undo2/></Tool>
+        <Tool label="重做" disabled={!scene.state?.canRedo||uiLocked} action={scene.redo}><Redo2/></Tool>
         <Tool label="缩小" action={()=>viewport.zoomBy(1/1.25)} disabled={viewport.view.scale<=.1}><Minus/></Tool>
         <Tool label="恢复 100% 缩放" action={viewport.resetScale}>{Math.round(viewport.view.scale*100)}%</Tool>
         <Tool label="放大" action={()=>viewport.zoomBy(1.25)} disabled={viewport.view.scale>=4}><Plus/></Tool>
@@ -863,5 +880,5 @@ function CanvasOpenEditor({ session, editOnOpen, onExit, registerLeaveGuard, onI
     </div>
     {nav.miniOpen&&<CanvasMinimap nav={nav} view={viewport.view} size={viewport.size} disabled={navigationDisabled}/>}
     {nav.searchOpen&&<CanvasSearchPanel nav={nav} disabled={navigationDisabled}/>}
-  </section></CanvasPaletteProvider>
+  </section></CanvasPaletteProvider></ActionFailure>
 }

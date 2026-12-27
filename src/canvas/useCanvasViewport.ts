@@ -7,6 +7,7 @@ import { gridMetrics, INITIAL_VIEW, MAX_SCALE, MIN_SCALE, localPoint, sameView, 
 import type { CanvasView, Point, Size } from './viewport'
 
 type Options = {
+  onInputError(error: unknown): void
   initialView: CanvasView
   onChange(view: CanvasView): void
   onCommit(): void
@@ -16,11 +17,11 @@ type Frame = { view: CanvasView; size: Size; interacting: boolean; spaceHeld: bo
 type Commands = { zoomBy(factor: number): void; resetScale(): void; resetOrigin(): void; flush(): void; cancelGesture(): void; centerOn(point: Point): void; previewCenterOn(point:Point):void; fitView(view:CanvasView):void; fitWorldRect(bounds:WorldBounds,padding?:number):void }
 
 // Mount a fresh hook per board ID; updates to callback identity never detach active pointers.
-export function useCanvasViewport({ initialView, onChange, onCommit, elements }: Options) {
+export function useCanvasViewport({ onInputError, initialView, onChange, onCommit, elements }: Options) {
   const surfaceRef = useRef<HTMLDivElement>(null)
   const commands = useRef<Commands | null>(null)
-  const callbacks = useRef({ onChange, onCommit, elements })
-  useLayoutEffect(() => { callbacks.current = { onChange, onCommit, elements } }, [onChange, onCommit, elements])
+  const callbacks = useRef({ onChange, onCommit, elements, onInputError })
+  useLayoutEffect(() => { callbacks.current = { onChange, onCommit, elements, onInputError } }, [onChange, onCommit, elements, onInputError])
   const [frame, render] = useState<Frame>(() => ({
     view: usableView(initialView) ? { ...initialView } : { ...INITIAL_VIEW },
     size: { width: 0, height: 0 }, interacting: false, spaceHeld: false, gestureActive: false, edgeGestureActive:false, preview: null, edgePreview:null, hoverNodeId:null,
@@ -67,6 +68,7 @@ export function useCanvasViewport({ initialView, onChange, onCommit, elements }:
     }
     commands.current = api
     const input = attachCanvasInput(el, {
+      onInputError: error => callbacks.current.onInputError(error),
       ...api, commit: flush, change, view: () => latest.current.view,
       elements: () => callbacks.current.elements,
       gesture(gestureActive, preview) { update({ gestureActive, preview }) },

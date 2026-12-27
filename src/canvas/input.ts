@@ -10,6 +10,7 @@ import type { EdgePreview } from './edgeInteraction'
 const controls = 'input,textarea,select,button,a[href],summary,[contenteditable]:not([contenteditable="false"]),[data-canvas-interactive]'
 const modal = () => !!document.querySelector('dialog:modal,[aria-modal="true"]:not([hidden])')
 type InputHost = {
+  onInputError(error: unknown): void
   view(): CanvasView
   change(next: CanvasView): void
   measure(size: Size): void
@@ -75,7 +76,19 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (commit) host.commit()
   }
 
-  surface.addEventListener('pointerdown', e => {
+  // Native event callbacks run outside React's error boundaries. Release the
+  // current gesture without committing it, and keep the editor and drafts alive.
+  function listen<K extends keyof HTMLElementEventMap>(type: K, handler: (event: HTMLElementEventMap[K]) => void, options: AddEventListenerOptions) {
+    surface.addEventListener(type, event => {
+      try { handler(event) }
+      catch (error) {
+        host.onInputError(error)
+        reset(false)
+      }
+    }, options)
+  }
+
+  listen('pointerdown', e => {
     if ((fromControl(e) && !fromHandle(e)) || e.defaultPrevented || modal()) return
     const a=host.elements(), t=a?.getTool(), writing=!!a?.ink&&(t==='pen'||t==='eraser')
     // Secondary pointer focus on a tab-focusable node fires before contextmenu
@@ -198,18 +211,18 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       if (oldA && oldB && a && b) host.change(pinchView(host.view(), rect, oldA, oldB, a, b))
     }
   }
-  surface.addEventListener('pointermove', motion, opts)
-  surface.addEventListener('pointerleave',()=>{if(!points.size)cancelPrecisionFrame();host.elements()?.paint?.hover?.(null);edge.leave();if(!points.size)host.elements()?.ink?.hover(null)},opts)
-  surface.addEventListener('pointerup', e => { motion(e); finishPointer(e.pointerId) }, opts)
+  listen('pointermove', motion, opts)
+  listen('pointerleave',()=>{if(!points.size)cancelPrecisionFrame();host.elements()?.paint?.hover?.(null);edge.leave();if(!points.size)host.elements()?.ink?.hover(null)},opts)
+  listen('pointerup', e => { motion(e); finishPointer(e.pointerId) }, opts)
   function interrupted(e: PointerEvent) {
     if (!points.has(e.pointerId)) return
     cancelElement(); finishPointer(e.pointerId)
   }
-  surface.addEventListener('pointercancel', interrupted, opts)
-  surface.addEventListener('lostpointercapture', interrupted, opts)
-  surface.addEventListener('auxclick', e => { if (e.button === 1 && !fromControl(e)) e.preventDefault() }, opts)
-  surface.addEventListener('dragstart', e => { if (!fromControl(e)) e.preventDefault() }, opts)
-  surface.addEventListener('dblclick', e => {
+  listen('pointercancel', interrupted, opts)
+  listen('lostpointercapture', interrupted, opts)
+  listen('auxclick', e => { if (e.button === 1 && !fromControl(e)) e.preventDefault() }, opts)
+  listen('dragstart', e => { if (!fromControl(e)) e.preventDefault() }, opts)
+  listen('dblclick', e => {
     if (e.defaultPrevented || fromControl(e) || modal() || host.elements()?.paint?.active() || performance.now()-lastObjectDrag<400) return
     const rect=getRect(), pos=localPoint(client(e),rect)
     const a=host.elements(),w=pos&&screenToWorld(pos,host.view(),rect)
@@ -217,14 +230,14 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     if (w&&a?.getTool()==='select'&&a.canStart?.()!==false&&a.selection?.doubleClick(w,e)){e.preventDefault();return}
     if (pos && (edge.doubleClick(e,pos,host.view(),rect)||element.doubleClick(pos,host.view(),rect))) e.preventDefault()
   }, opts)
-  surface.addEventListener('contextmenu', e => {
+  listen('contextmenu', e => {
     if (e.defaultPrevented || fromControl(e) || modal()) return
     const rect=getRect(), pos=localPoint(client(e),rect)
     const w=pos&&screenToWorld(pos,host.view(),rect),a=host.elements()
     if(pos&&w&&a?.menuAt){if(a.menuAt(pos,w,e))e.preventDefault();return}
     if (pos && (edge.menu(e,pos,host.view(),rect)||element.contextMenu(pos,host.view(),rect))) e.preventDefault()
   }, opts)
-  surface.addEventListener('wheel', e => {
+  listen('wheel', e => {
     if (e.defaultPrevented || fromControl(e) || modal() || e.metaKey || e.altKey) return
     const rect = getRect(), anchor = localPoint(client(e), rect), action = wheelMotion(e, rect)
     if (!anchor || !action) return
@@ -234,7 +247,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     window.clearTimeout(wheelEnd)
     wheelEnd = window.setTimeout(() => host.commit(), 180)
   }, { ...opts, passive: false })
-  surface.addEventListener('keydown', e => {
+  listen('keydown', e => {
     if (fromControl(e) || e.defaultPrevented || e.isComposing || e.keyCode === 229 || modal()) return
     const a = host.elements()
     if (e.target !== surface && !(a && e.target instanceof Element && e.target.closest('[data-canvas-node-id],[data-canvas-edge-id],[data-canvas-edge-hit-id]'))) return
@@ -272,29 +285,32 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     else return
     e.preventDefault()
   }, opts)
-  surface.addEventListener('keyup', e => {
+  listen('keyup', e => {
     if (e.code === 'Space' || e.key === ' ') { space = false; indicate() }
     if (e.key.startsWith('Arrow')) host.commit()
   }, opts)
-  surface.addEventListener('focusin',e=>{
+  listen('focusin',e=>{
     if(e.target instanceof Element){
       const hit=e.target.closest('[data-canvas-edge-hit-id]')?.getAttribute('data-canvas-edge-hit-id')
       if(hit)edge.focusLabel(hit)
     }
   },opts)
-  surface.addEventListener('focusout', e => {
+  listen('focusout', e => {
     if (!(e.relatedTarget instanceof Node && surface.contains(e.relatedTarget))) reset()
   }, opts)
-  window.addEventListener('blur', () => reset(), opts)
-  document.addEventListener('visibilitychange', () => { if (document.hidden) reset() }, opts)
-  let lastSize=surface.getBoundingClientRect()
+  // If the first measurement or observer fails, React never receives detach().
+  // Do not retain this abandoned surface via a global listener.
+  let lastSize = getRect()
   const observer = new ResizeObserver(() => {
-    const rect=getRect()
-    if(mode==='ink'&&(rect.width!==lastSize.width||rect.height!==lastSize.height))reset()
-    lastSize=rect
+    try {
+      const rect = getRect()
+      if (mode === 'ink' && (rect.width !== lastSize.width || rect.height !== lastSize.height)) reset()
+      lastSize = rect
+    } catch (error) { host.onInputError(error) }
   })
   observer.observe(surface)
-  getRect()
+  window.addEventListener('blur', () => reset(), opts)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) reset() }, opts)
   return {
     cancel: () => reset(),
     detach: () => { scope.abort(); observer.disconnect(); reset(false) },

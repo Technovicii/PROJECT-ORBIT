@@ -4,8 +4,8 @@ import { MainLayout } from './layouts/MainLayout'
 import { canvas, dashboard, tasks, type Page, type RegisterLeaveGuard } from './navigation'
 import { PageContent } from './pages/PageContent'
 import type { TaskRevealRequest } from './tasks/taskReveal'
+import { currentCanvasKey, setCanvasActive } from './canvas/canvasSession'
 
-const currentCanvasKey = 'orbit.shell.canvasActive'
 function initialPage(): Page {
   try { return sessionStorage.getItem(currentCanvasKey) === '1' ? canvas : dashboard }
   catch { return dashboard }
@@ -14,10 +14,7 @@ function initialPage(): Page {
 export default function App() {
   const [page, setPage] = useState<Page>(initialPage)
   useEffect(() => {
-    try {
-      if (page.id === canvas.id) sessionStorage.setItem(currentCanvasKey, '1')
-      else sessionStorage.removeItem(currentCanvasKey)
-    } catch { /* Session storage unavailable: navigation still works. */ }
+    if (page.id !== canvas.id) setCanvasActive(false)
   }, [page.id])
   const [revealRequest, setRevealRequest] = useState<TaskRevealRequest | null>(null)
   const pendingReveal = useRef<TaskRevealRequest | null>(null)
