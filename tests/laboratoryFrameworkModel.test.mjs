@@ -43,3 +43,30 @@ test('#53 浏览器存储被禁或损坏仍可用；写入时丢弃非偏好字�
     assert.deepEqual(JSON.parse(saved),{...empty,angleMode:'RAD',recent:['math']});assert.ok(!saved.includes('secret'))
   } finally {if(old)Object.defineProperty(globalThis,'localStorage',old);else delete globalThis.localStorage}
 })
+
+test('#60 模块错误不外传原文，返回可复制的固定分类；重试可以成功', async () => {
+  const {loadLabView, labFailureCode, labDiagnostic} = await import('../src/laboratory/viewFailure.ts')
+  // Fictional paths, filenames and QR payload; none may reach React or clipboard.
+  const privateInfo = 'C:/example/private-photo.png?qr=synthetic_private_text'
+  for (const [failure, code] of [
+    [new Error('Unable to preload CSS for ' + privateInfo), 'LAB_STYLE_LOAD'],
+    [new TypeError('Failed to fetch ' + privateInfo), 'LAB_MODULE_LOAD'],
+    [privateInfo, 'LAB_MODULE_LOAD'],
+  ]) {
+    let calls = 0
+    const load = () => ++calls === 1 ? Promise.reject(failure) : Promise.resolve('ready')
+    await assert.rejects(loadLabView(load), error => {
+      assert.equal(error.message, code)
+      assert.equal(error.cause, undefined)
+      assert.equal(labFailureCode(error), code)
+      assert.match(labDiagnostic(code), new RegExp(code))
+      assert.ok(!labDiagnostic(code).includes(privateInfo))
+      return true
+    })
+    assert.equal(await loadLabView(load), 'ready')
+    assert.equal(calls, 2)
+  }
+  const render = labFailureCode(new Error(privateInfo))
+  assert.equal(render, 'LAB_VIEW_RENDER')
+  assert.ok(!labDiagnostic(render).includes(privateInfo))
+})
