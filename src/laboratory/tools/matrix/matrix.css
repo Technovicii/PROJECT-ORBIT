@@ -1,0 +1,18 @@
+.lab-matrix .mat-intro,.lab-matrix p{margin:0}.lab-matrix .mat-intro{color:var(--muted);font-size:.88rem;line-height:1.6}
+.lab-matrix .mat-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+.lab-matrix header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lab-matrix .mat-badge{width:28px;height:28px;display:inline-grid;place-items:center;border:1px solid var(--edge);background:var(--selected);color:var(--accent-text);border-radius:7px}
+.lab-matrix .mat-sizing,.lab-matrix .mat-action-row{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.lab-matrix .mat-sizing label{flex:0 1 76px}
+.lab-matrix .mat-action-row label{max-width:11rem}.lab-matrix .mat-round{max-width:12rem}
+.lab-matrix .mat-scroll{max-width:100%;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;padding:2px}
+.lab-matrix table{border-spacing:2px;color:var(--text);font-variant-numeric:tabular-nums}
+.lab-matrix .mat-editor th,.lab-matrix .mat-editor thead td{padding:3px;text-align:center;font-size:.75rem;font-weight:500;color:var(--muted)}
+.lab-matrix .mat-editor td{padding:2px}
+.lab-matrix .mat-editor input{min-width:4.1rem!important;width:4.7rem!important;text-align:center;font-variant-numeric:tabular-nums;padding-inline:4px!important}
+.lab-matrix .mat-editor [data-lit=true]{background:var(--selected);color:var(--accent-text);border-radius:5px}
+.lab-matrix .mat-scroll:focus-within{border-radius:4px}
+.lab-matrix .mat-result table{border-inline:2px solid var(--accent-text);border-radius:4px;background:var(--input)}
+.lab-matrix .mat-result td{padding:8px 12px;text-align:right;white-space:nowrap}
+.lab-matrix .mat-result ol{padding-inline-start:1.5rem;line-height:1.7}.lab-matrix .mat-formula{font-size:1.25rem;font-weight:650}
+.lab-matrix .mat-warning{border-inline-start:3px solid var(--amber);padding:8px;color:var(--text);background:var(--input)}
+@container(max-width:760px){.lab-matrix .mat-inputs{grid-template-columns:minmax(0,1fr)}}
