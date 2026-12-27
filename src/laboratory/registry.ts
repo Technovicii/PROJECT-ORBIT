@@ -1,4 +1,4 @@
-import { Braces, Calculator, QrCode, Image, FileText, type LucideIcon } from 'lucide-react'
+import { Braces, Calculator, QrCode, Image, FileText, ChartLine, Table, Cog, type LucideIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { ToolProps } from './runtime'
 import { localModule } from './lazyModule'
@@ -33,5 +33,14 @@ export const catalog = orderedCatalog<RegisteredTool>([
   {id:'pdf', name:'PDF 工具', category:'媒体与文件', order:50, icon:FileText, load:load('pdf'),
     keywords:['PDF','合并','拆分','旋转','页面提取','文档'], description:'在本机选择、整理并另存 PDF 页面。',
     tabs:[{id:'workbench',name:'PDF 工作台'}], hint:'PDF 原件只读；不保证数字签名、交互表单或嵌入对象保真。退出工作台会释放本次资料。'},
+  {id:'plot', name:'函数绘图', category:'计算与工程', order:60, icon:ChartLine, load:load('plot'),
+    keywords:['函数','曲线','极坐标','交点','参数','绘图'], description:'绘制多条函数与极坐标曲线，观察参数与数值交点。',
+    tabs:[{id:'workbench',name:'绘图工作台'}], hint:'数值采样和求交点存在有限范围及精度限制，不能保证找出全部数学解。'},
+  {id:'matrix', name:'矩阵计算', category:'计算与工程', order:70, icon:Table, load:load('matrix'),
+    keywords:['矩阵','线性代数','行列式','逆阵','转置','矩阵乘法'], description:'输入矩阵 A、B，完成矩阵运算和数值求逆。',
+    tabs:[{id:'workbench',name:'矩阵工作台'}], hint:'只支持有界实数矩阵；奇异或病态矩阵的求逆可能失败或精度受限。'},
+  {id:'engineering', name:'工程计算', category:'计算与工程', order:80, icon:Cog, load:load('engineering'),
+    keywords:['齿轮','模数','传动比','圆轴','截面积','惯性矩','机械'], description:'计算常见齿轮尺寸、传动比和圆轴截面参数。',
+    tabs:[{id:'workbench',name:'工程工作台'}], hint:'仅供课程学习与方案估算，不用于承载、强度、安全或可制造性合格判断。'},
 ])
 export const toolIds = catalog.map(tool => tool.id)

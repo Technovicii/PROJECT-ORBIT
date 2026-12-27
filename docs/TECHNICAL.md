@@ -250,6 +250,12 @@ Canvas 通过现有应用壳按需加载；世界层共用一个局部 CSS 仿�
 - PDF 最多 8 份、单份20 MiB、合计48 MiB、200页、100份输出；最多8张懒缩略，45秒单任务保护，工作量预估 256 MiB 不是浏览器堆硬限制。写入 Worker 独立懒加载、取消时终止；显式离线准备只在当前页面保留本地资源，不保证离线刷新。
 - 共用有界导出采用现有 ZIP 库，支持用户主动保存时流式 STORE，输出总量128 MiB；无流式保存能力时普通下载限制64 MiB，提示分批。取消、配额错误保护已有文件，浏览器下载通知不等于物理磁盘落盘。本次素材和结果只在内存，不改 Library、Tasks、Canvas、Bookmarks。
 
+## Laboratory V3：函数与数值计算（Issue #63）
+
+- 复用白名单表达式编译与角度模式，有限采样和可取消任务计算，拒绝任意代码执行；显函数交点为数值近似，不能宣称穷尽采样区间内所有根。极坐标按真实负半径绘制，导出仅有效绘图内容。
+- 实数矩阵采用有选主元的消元、条件数估计及有限数保护，奇异或不可靠求逆拒绝；内部精度与显示舍入分离。
+- 工程公式依据：[KHK 标准全齿高外齿轮尺寸表4.1](https://khkgears.net/new/gear_knowledge/gear_technical_reference/calculation_gear_dimensions.html)、[University of Almería 外啮合传动速度比](https://ingmec.ual.es/tmm/L08_01_intro.html)、[Engineering Statics 面积惯性矩表](https://engineeringstatics.org/pdf/statics.pdf#page=419) 与 [极惯性矩](https://engineeringstatics.org/polar-moment.html)。同心空心圆截面为外圆减内圆，长度换算按相应一至四次幂；不含承载、强度评定、安全系数或可制造性核准。
+
 ## Bookmarks V1：本地收藏与迁移（Issue #54）
 
 - 独立 `orbit.bookmarks`（Dexie v1/native10），bookmarks、folders、tags、imageBlobs、settings 五表；规范 URL 唯一索引、标签 multiEntry、内容 revision 及事务代际用于并发防损；跨页 liveQuery 同步。元数据快照独立于图像 Blob，分页减轻渲染和图像解码压力。

@@ -66,8 +66,8 @@ test('#61 独立联合验收：三组真实入口、错误与恢复、刷新隔�
     }
   },[secret,textToken,mathToken])
   await p.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});await open(p)
-  assert.equal(await p.locator('.lab-card').count(),5)
-  for (const id of ['qr','math','text','image','pdf']) assert.equal(await p.locator('[data-tool-entry='+id+']').count(),1)
+  assert.equal(await p.locator('.lab-card').count(),8)
+  for (const id of ['qr','math','text','image','pdf','plot','matrix','engineering']) assert.equal(await p.locator('[data-tool-entry='+id+']').count(),1)
   await btn(p,'准备离线使用').click()
   await p.getByText('本页工具资源已就绪，可断网使用。',{exact:true}).waitFor()
   const attempts=[]
