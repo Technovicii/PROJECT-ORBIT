@@ -1,23 +1,27 @@
 import {useRef, useState} from 'react'
 import {Calculator, ArrowRightLeft, Delete, Equal} from 'lucide-react'
 import {CopyText, JumpToResult, useAngleMode, useToolFeedback, useToolValue, type ToolProps} from '../../runtime'
-import {displayNumber, evaluate, EXPRESSION_LIMIT, type AngleMode} from './calculator'
+import {displayNumber, evaluate, EXPRESSION_LIMIT} from './calculator'
 import {convert,numericInput,unitGroups} from './units'
+import {NotebookDrawer} from './NotebookDrawer'
+import {useNotebook} from './useNotebook'
+import {addCalculation, type Calculation} from './notebook'
 import './fields.css'
 
 const keys = ['sin(','cos(','tan(','sqrt(','abs(','log(','ln(','^','(',')','π','e','7','8','9','÷','4','5','6','×','1','2','3','−','0','.','%','+']
-type RecordItem = {expression:string; angle:AngleMode; raw:number}
 function Scientific() {
   const [expr,setExpr]=useToolValue('expression','',true), [angle,setAngle]=useAngleMode()
-  const [history,setHistory]=useToolValue<RecordItem[]>('history',[],true)
-  const [result,setResult]=useToolValue<RecordItem|null>('answer',null), [error,setError]=useState('')
+  const [history,setHistory]=useToolValue<Calculation[]>('history',[],true)
+  const [result,setResult]=useToolValue<Calculation|null>('answer',null), [error,setError]=useState('')
   const input=useRef<HTMLInputElement>(null), feedback=useToolFeedback()
+  const notebook=useNotebook()
   const active = result && expr===result.expression && angle===result.angle ? result : null
   function change(value:string) { if(value.length>EXPRESSION_LIMIT){setResult(null);setError('表达式最多 512 个字符；已保留原输入，请分段计算。');return}setExpr(value);setResult(null);setError('') }
   function calculate() {
     try {
       const raw=evaluate(expr,angle), item={expression:expr,angle,raw}
-      setResult(item);setError('');setHistory(prev=>[item,...prev.filter(h=>h.expression!==expr||h.angle!==angle)].slice(0,24))
+      setResult(item);setError('');setHistory(prev=>addCalculation(prev,item,24))
+      if(notebook.book.enabled)void notebook.update(b=>b.enabled?{...b,history:addCalculation(b.history,item,b.limit)}:b)
     } catch(e){setResult(null);setError((e as Error).message)}
   }
   function insert(s:string, remove=false) {
@@ -39,7 +43,7 @@ function Scientific() {
       <p className="lab-hint">% 表示除以 100。幂先于负号并从右向左计算，其次乘除，最后加减。函数用括号，乘法需写 ×。显示和复制最多 13 位有效数字，代入时保留计算精度。</p>
     </section><section className="lab-fields-panel" id="lab-calc-result" tabIndex={-1}><h3>计算结果</h3>
       {error?<p role="alert" className="lab-inline-error">{error}</p>:active?<><output className="lab-big-number" aria-label="计算结果">{displayNumber(active.raw)}</output><div className="lab-controls"><CopyText text={displayNumber(active.raw)} label="复制结果"/><button onClick={()=>{change(String(active.raw));input.current?.focus();feedback('已将结果代入表达式。')}}>代入结果</button></div></>:<p className="lab-hint">输入表达式并按 Enter 或「计算」。</p>}
-      <details className="lab-fields-details"><summary>本次计算记录（{history.length}）</summary>{history.length>0?<><ul className="lab-history">{history.map(h=><li key={h.angle+':'+h.expression}><button onClick={()=>{setAngle(h.angle);setExpr(h.expression);setResult(h);setError('')}}>{h.expression} = {displayNumber(h.raw)} <small>{h.angle}</small></button></li>)}</ul><button onClick={()=>{if(window.confirm('清空本次会话的计算记录？'))setHistory([])}}>清空计算记录</button></>:<p>尚无记录。</p>}</details>
+      <NotebookDrawer notebook={notebook} angle={angle} session={history} setSession={setHistory} reuse={h=>{setAngle(h.angle);setExpr(h.expression);setResult(h);setError('');feedback('已代回表达式，使用 '+h.angle+' 模式。')}}/>
     </section></div>
   </div>
 }

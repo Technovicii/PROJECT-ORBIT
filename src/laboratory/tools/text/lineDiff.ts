@@ -8,7 +8,10 @@ export function textLines(s: string) { return s ? s.split(/\r\n|[\r\n]/) : [] }
 export function diffLines(left: string, right: string, ignoreWhitespace = false): DiffData {
   checkText(left); checkText(right)
   const norm = (s: string) => { const l = textLines(s); return ignoreWhitespace ? l.map(x => x.replace(/\s/gu,'')) : l }
-  const a = norm(left), b = norm(right)
+  return compareLineArrays(norm(left),norm(right))
+}
+
+export function compareLineArrays(a: string[], b: string[]): DiffData {
   if (Math.max(a.length,b.length) > DIFF_MAX_LINES) throw new Error('每侧最多比较 6000 行，请分段处理。')
   let start = 0, endA = a.length, endB = b.length
   while (start < endA && start < endB && a[start] === b[start]) ++start

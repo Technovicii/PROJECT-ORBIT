@@ -68,4 +68,5 @@
 /* A reachable back control lets a long tool actually retain the user's reading position. */
 @media (min-height:540px) {
   .lab-breadcrumb {position:sticky;top:0;z-index:2;background:var(--background)}
+  .lab-panel section[tabindex="-1"] {scroll-margin-top:60px}
 }

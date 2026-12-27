@@ -237,6 +237,12 @@ Canvas 通过现有应用壳按需加载；世界层共用一个局部 CSS 仿�
 - 数学递归受限解析和白名单函数，转换使用各量纲基准及温度偏移；文本处理使用 UTF-8、有界计算与 Worker 对比，JSON 不使用任意脚本执行。支持参数或输入变化时失效旧结果。
 - 使用现有 registerLeaveGuard，避免通知跳转绕过草稿保护。不新增 IndexedDB、不改变 Tasks、Canvas、Library 数据或归档。资源就绪后离线可用，不提供全站离线刷新/安装承诺。详见 [验收](LABORATORY_V1_VALIDATION.md)。
 
+## Laboratory V1.1：模板、公式笔记与规则替换（Issue #61）
+
+- 二维码模板和样式沿用既有本地编解码，PNG/SVG 的最终画面回读原文，静态图片 Logo 本地处理，不存载荷或图片历史。
+- 计算器单独版本化 localStorage 键 `orbit.laboratory.calculator.v1`，公式主动保存、跨会话历史默认关闭、数量有界且可清除；可用 Web Locks 时保护跨页写入，不改变其他模块数据库。受限表达式解析扩展有限变量。
+- 文本规则在独立可终止 Worker 执行，按序处理并限制规则、输入、输出、匹配与耗时；取消和修改输入后旧预览不得提交。
+
 ## Bookmarks V1：本地收藏与迁移（Issue #54）
 
 - 独立 `orbit.bookmarks`（Dexie v1/native10），bookmarks、folders、tags、imageBlobs、settings 五表；规范 URL 唯一索引、标签 multiEntry、内容 revision 及事务代际用于并发防损；跨页 liveQuery 同步。元数据快照独立于图像 Blob，分页减轻渲染和图像解码压力。
