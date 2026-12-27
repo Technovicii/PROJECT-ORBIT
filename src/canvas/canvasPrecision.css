@@ -15,3 +15,14 @@
 @container (max-width:680px){.cp-shelf{top:auto;bottom:calc(100% + 6px);left:0;grid-template-columns:repeat(3,minmax(70px,1fr))}.cp-hint{top:calc(var(--cs-top) + 102px);bottom:auto;max-width:calc(100% - 30px);width:max-content}.cp-batch{top:calc(var(--cs-top) + 116px);bottom:auto}.cp-batch fieldset{max-width:210px}}
 @media(pointer:coarse){.cp-shelf button{min-height:44px}.cp-knob{width:44px;height:44px}.cp-rotate{width:34px;height:34px}}
 .cp-hint>button,.cp-numeric{pointer-events:auto}.cp-hint>button{margin-left:5px;color:var(--accent-text);font-size:12px}.cp-numeric{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding-top:5px}.cp-numeric label{display:grid;gap:3px}.cp-numeric input{width:100%;min-width:0}.cp-numeric small{grid-column:1/-1}
+
+/* Interaction targets use surface CSS pixels, independent of canvas zoom. */
+.cp-rotation-stem{position:absolute;inset:0;pointer-events:none;stroke:var(--accent);stroke-width:1.5;opacity:.85}
+.cp-knob.cp-rotate{width:44px;height:44px;background:transparent;border:0;box-sizing:border-box}
+.cp-rotate>span{display:grid;place-items:center;width:22px;height:22px;border:1.5px solid var(--accent);border-radius:50%;background:var(--surface);color:var(--accent-text);pointer-events:none;box-shadow:0 0 0 2px var(--surface)}
+.cp-rotate:hover>span,.canvas-editor[data-rotating] .cp-rotate>span{background:var(--selected);outline:2px solid var(--accent)}
+.canvas-editor[data-rotating] :is(.canvas-selection-bar,.canvas-batch-bar,.cp-batch){visibility:hidden;pointer-events:none}
+.canvas-editor[data-rotating] .canvas-surface{cursor:grabbing}
+.canvas-batch-bar[data-open-up="true"] .canvas-batch-popover{top:auto;bottom:calc(100% + 5px)}
+.canvas-selection-bar[data-compact],.canvas-batch-bar[data-compact]{gap:1px;padding:2px}
+.canvas-selection-bar button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}

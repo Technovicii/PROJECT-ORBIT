@@ -6,7 +6,9 @@ import type { CanvasEdge } from './edges'
 import { orderEdges } from './edges'
 import type { CanvasGroup } from './groups'
 import { sceneVisibility, type SelectionKey } from './selectionGeometry'
-import type { Point, Size } from './viewport'
+import { useSelectionBarLayout } from './useSelectionBarLayout'
+import type { WorldBounds } from './nodeGeometry'
+import type { Size } from './viewport'
 import { layerName, type LayerAction } from './layerMutation'
 import './canvasLayers.css'
 
@@ -93,18 +95,18 @@ export function CanvasLayerPanel({nodes,edges,groups,selected,locked,onClose,onS
   </div>
  </aside>
 }
-interface BatchProps{count:number;group:boolean;mindCount?:number;enabled:boolean;canGroup:boolean;canUngroup:boolean;anchor:Point;size:Size;reasons:Partial<Record<string,string>>;onAction:(action:string)=>void}
+interface BatchProps{count:number;group:boolean;mindCount?:number;enabled:boolean;canGroup:boolean;canUngroup:boolean;bounds:WorldBounds;size:Size;reasons:Partial<Record<string,string>>;onAction:(action:string)=>void}
 const aligns:[string,string,ReactNode][]=[
  ['left','左对齐',<AlignStartVertical key="AlignStartVertical"/>],['centerX','水平居中',<AlignCenterVertical key="AlignCenterVertical"/>],['right','右对齐',<AlignEndVertical key="AlignEndVertical"/>],
  ['top','顶端对齐',<AlignStartHorizontal key="AlignStartHorizontal"/>],['centerY','垂直居中',<AlignCenterHorizontal key="AlignCenterHorizontal"/>],['bottom','底端对齐',<AlignEndHorizontal key="AlignEndHorizontal"/>],
  ['distributeX','水平等距',<span key="horizontal" aria-hidden="true">↔</span>],['distributeY','垂直等距',<span key="vertical" aria-hidden="true">↕</span>]]
-export function CanvasBatchBar({count,group,mindCount,enabled,canGroup,canUngroup,anchor,size,reasons,onAction}:BatchProps){
+export function CanvasBatchBar({count,group,mindCount,enabled,canGroup,canUngroup,bounds,size,reasons,onAction}:BatchProps){
  const [expanded,setExpanded]=useState<'align'|'more'|null>(null)
- const maxWidth=Math.min(272,Math.max(0,size.width-18)), left=Math.min(Math.max(9,anchor.x-maxWidth/2),Math.max(9,size.width-maxWidth-9))
- const top=Math.min(Math.max(58,anchor.y-54),Math.max(58,size.height-98))
+ const layout=useSelectionBarLayout({bounds,size,menuOpen:!!expanded})
+ const maxWidth=Math.min(272,Math.max(0,size.width-18))
  const run=(key:string)=>{onAction(key);setExpanded(null)}
  function button(key:string,label:string,icon:ReactNode,allowed=true){const disabled=!enabled||!allowed||!!reasons[key];return <button type="button" title={reasons[key]||label} aria-label={label} disabled={disabled} onClick={()=>run(key)}>{icon}</button>}
- return <div className="canvas-batch-bar canvas-float" style={{left,top,maxWidth}} data-canvas-batch-bar="" aria-label="选区操作" onKeyDown={e=>{if(e.key==='Escape'&&expanded){e.stopPropagation();setExpanded(null)}}}>
+ return <div ref={layout.barRef} className="canvas-batch-bar canvas-float" style={{left:layout.left,top:layout.top,maxWidth}} data-placement={layout.placement} data-compact={layout.compact||undefined} data-open-up={layout.menuAbove} data-canvas-batch-bar="" aria-label="选区操作" onKeyDown={e=>{if(e.key==='Escape'&&expanded){e.stopPropagation();setExpanded(null)}}}>
   <span className="canvas-batch-count">{group?'编组':count+' 项'}{mindCount?<span title={'受影响导图节点 '+mindCount}> · 导图 {mindCount}</span>:null}</span>
   <button type="button" disabled={!enabled||count<2} aria-expanded={expanded==='align'} aria-label="对齐与分布" title="对齐与分布" onClick={()=>setExpanded(expanded==='align'?null:'align')}><AlignCenterHorizontal/></button>
   {button('group','编组',<Group/>,canGroup)}
