@@ -256,6 +256,13 @@ Canvas 通过现有应用壳按需加载；世界层共用一个局部 CSS 仿�
 - 实数矩阵采用有选主元的消元、条件数估计及有限数保护，奇异或不可靠求逆拒绝；内部精度与显示舍入分离。
 - 工程公式依据：[KHK 标准全齿高外齿轮尺寸表4.1](https://khkgears.net/new/gear_knowledge/gear_technical_reference/calculation_gear_dimensions.html)、[University of Almería 外啮合传动速度比](https://ingmec.ual.es/tmm/L08_01_intro.html)、[Engineering Statics 面积惯性矩表](https://engineeringstatics.org/pdf/statics.pdf#page=419) 与 [极惯性矩](https://engineeringstatics.org/polar-moment.html)。同心空心圆截面为外圆减内圆，长度换算按相应一至四次幂；不含承载、强度评定、安全系数或可制造性核准。
 
+## Laboratory V3.1：公式语法与曲面（Issue #73）
+
+- 复用计算器 token/优先级和白名单编译器，绘图通过显式模式启用扩展函数和符号语法，计算器原有语义不变。保留原文，规范化预览和内部 AST 不回写编辑器。幂右结合且先于一元正负，再乘除、加减；有限实数中间值，512 字符、320 token/节点、36 层、8 变量，拒绝任意脚本。`θ`/`theta` 等价；`5cosθ-cos5θ` 归一为 `5*cos(theta)-cos(5*theta)`；简写仅接受清晰的坐标或系数与坐标，含幂及有歧义参数须显式括号/乘号。旧收藏中与扩展函数同名的自由参数若不适用绘图，提示错误，不自动改写收藏。
+- 显函数 `y=f(x)` / `x=f(y)`、参数 `x=f(t),y=g(t)`、极坐标和隐式 `F=0` 各用相应采样；等号归一为左减右。显式/参数自适应细分且未确认连续性处断开，隐式 marching squares 检查边缘残差下降，拒绝仅因极点变号的虚假轮廓。最多 6 条/模式，采样与墙钟预算共同约束，旧输入任务取消或结果作废；交点仍仅针对纵向显函数。
+- 三维采用本地 Worker 构建有界网格，显式三角面在 z 区间裁剪，隐式 marching tetrahedra 通过符号及残差检查寻找边缘根；无 z 变量的方程仍按三维域采样，正确显示柱面。最多 3 曲面，支持低密度交互预览及静态网格、独立样式与可见性、Canvas 2D 本地投影。曲面有限采样会漏掉相切、过密或小分支；叠加不构成精确交线求解。无新增运行时依赖。
+- 模式独立内存草稿，默认不持久化表达式。二维/极坐标可主动临时暂存到当前标签页 sessionStorage，手动恢复后移除副本；该工具的确认清空仅影响自己的草稿键。不修改其他模块数据库、备份协议或用户收藏。详见 [验收](LABORATORY_V3_1_VALIDATION.md)。
+
 ## Bookmarks V1：本地收藏与迁移（Issue #54）
 
 - 独立 `orbit.bookmarks`（Dexie v1/native10），bookmarks、folders、tags、imageBlobs、settings 五表；规范 URL 唯一索引、标签 multiEntry、内容 revision 及事务代际用于并发防损；跨页 liveQuery 同步。元数据快照独立于图像 Blob，分页减轻渲染和图像解码压力。

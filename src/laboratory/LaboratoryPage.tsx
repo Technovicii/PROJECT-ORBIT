@@ -5,6 +5,7 @@ import { findTool, readPreferences, searchTools, writePreferences, type LabPrefe
 import { catalog, toolIds, type RegisteredTool } from './registry'
 import { ToolRuntime } from './runtime'
 import { ToolMemory } from './session'
+import { forgetPlaneDrafts } from './tools/plot/planeDraft'
 import { RetryableView } from './LazyBoundary'
 import './laboratory.css'
 
@@ -80,10 +81,11 @@ export default function LaboratoryPage({registerLeaveGuard}: {registerLeaveGuard
     lastTabs.set(tool.id, tab); jump({id:tool.id, tab})
   }
   function clear() {
-    if (!tool || !window.confirm(tool.id === 'math' ? '清空本次数学工具的输入、会话历史和结果？已收藏公式和显式开启的持久历史保留，可在数学工具内单独清除。' : '清空此工具组的全部输入、历史和结果？其他工具不会改变。')) return
+    if (!tool || !window.confirm(tool.id === 'math' ? '清空本次数学工具的输入、会话历史和结果？已收藏公式和显式开启的持久历史保留，可在数学工具内单独清除。' : tool.id==='plot' ? '清空此绘图工具组的全部输入、结果及本标签页主动暂存的曲线草稿？不影响其他工具。' : '清空此工具组的全部输入、历史和结果？其他工具不会改变。')) return
     session.set(tool.id, new ToolMemory())
     for (const tab of tool.tabs) scroll.delete(viewKey({id:tool.id,tab:tab.id}))
-    setGeneration(n => n + 1); feedback('已清空此工具组')
+    const cleared = tool.id !== 'plot' || forgetPlaneDrafts()
+    setGeneration(n => n + 1); feedback(cleared ? '已清空此工具组' : '已清空本次绘图输入；浏览器未允许移除标签页暂存副本。')
   }
   useLayoutEffect(() => {
     if (pendingFocus.current === 'heading') heading.current?.focus({preventScroll:true})
@@ -140,7 +142,7 @@ export default function LaboratoryPage({registerLeaveGuard}: {registerLeaveGuard
       </article>)}</div>
       {!matches.length && <div className="lab-empty"><Search aria-hidden="true"/><h4>没有匹配的工具</h4><p>试试“扫码”“角度”或“字数”。</p>
         <button className="lab-button" onClick={() => setQuery('')}>清除搜索</button></div>}
-      <div className="lab-offline"><span><ShieldCheck aria-hidden="true"/>工具输入默认仅本次会话。主动收藏的公式和显式开启的计算历史可独立保存在本机。</span>
+      <div className="lab-offline"><span><ShieldCheck aria-hidden="true"/>工具输入默认仅本次会话。主动收藏的公式和显式开启的计算历史可保存在本机；绘图草稿可手动暂存在本标签页。</span>
         {preparation !== 'ready' && <button type="button" disabled={preparation === 'busy'} onClick={prepareOffline}><Download aria-hidden="true"/>
           {preparation === 'busy' ? '正在准备…' : preparation === 'failed' ? '重试离线准备' : '准备离线使用'}</button>}
         <span role="status">{preparation === 'ready' ? '本页工具资源已就绪，可断网使用。' :
