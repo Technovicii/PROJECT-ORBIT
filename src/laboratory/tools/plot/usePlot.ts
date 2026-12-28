@@ -14,12 +14,20 @@ export async function prepareOffline(){if(!import.meta.env.DEV)await load()}
 type Outcome={request:PlotRequest;result?:PlotResult;error?:string}
 class LocalPlotter {
   next:PlotRequest|null=null; active:PlotRequest|null=null; closed=false
-  worker?:Worker;url?:string;timer?:ReturnType<typeof setTimeout>;job=0
+  worker?:Worker;url?:string;timer?:ReturnType<typeof setTimeout>;queued?:ReturnType<typeof setTimeout>;job=0
   readonly publish:(o:Outcome)=>void
   constructor(publish:(o:Outcome)=>void){this.publish=publish}
-  queue(q:PlotRequest){this.next=q;if(!this.active)void this.launch()}
+  queue(q:PlotRequest){
+    // A running job cannot be interrupted by a message inside its synchronous sampler.
+    // Kill stale expression/parameter jobs; coalesce fast edits before starting a new one.
+    // View-only gestures may finish one short preview, but never publish obsolete results.
+    const previous=this.next??this.active
+    const edited=previous&&(previous.curves!==q.curves||previous.params!==q.params||previous.angle!==q.angle)
+    if(edited){this.clear();this.next=q;this.queued=setTimeout(()=>{this.queued=undefined;void this.launch()},32);return}
+    this.next=q;if(!this.active&&!this.queued)void this.launch()
+  }
   dispose(){this.closed=true;this.next=null;this.clear()}
-  clear(){this.job++;clearTimeout(this.timer);this.worker?.terminate();this.worker=undefined;if(this.url)URL.revokeObjectURL(this.url);this.url=undefined;this.active=null}
+  clear(){this.job++;clearTimeout(this.timer);clearTimeout(this.queued);this.queued=undefined;this.worker?.terminate();this.worker=undefined;if(this.url)URL.revokeObjectURL(this.url);this.url=undefined;this.active=null}
   async launch(){
     const request=this.next;if(!request||this.closed)return
     this.next=null;this.active=request;const id=++this.job

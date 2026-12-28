@@ -2,17 +2,35 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {CopyText,useAngleMode,useToolFeedback,useToolValue} from '../../runtime'
 import Chart,{type Palette} from './Chart'
 import Editor from './Editor'
-import {COLORS,compileCurve,defaults,MAX_CURVES,newCurve,normalize,numberText,variableNames,type Curve,type Param,type Point,type PlotRequest} from './model'
+import SurfaceTool from './SurfaceTool'
+import {prepareSurfaceOffline} from './useSurfaceSampling'
+import DraftControls from './DraftControls'
+import {curveLegend,type PlaneMode,type StudioMode} from './planePresentation'
+import {prepareOffline as preparePlaneOffline} from './usePlot'
+import {COLORS,compileCurve,defaults,MAX_CURVES,newCurve,numberText,variableNames,type Curve,type Param,type Point,type PlotRequest} from './model'
 import {cameraView,home,transform} from './view'
 import {usePlot} from './usePlot'
 import {renderFile,viewSvg,type Options} from './export'
 import './plot.css'
-export {prepareOffline} from './usePlot'
+export async function prepareOffline(){await Promise.all([preparePlaneOffline(),prepareSurfaceOffline()])}
+const polarDefaults:Curve[]=[{...defaults[0],id:'polar-first',kind:'polar',expr:''}]
 const colors=(dark:boolean):Palette=>dark?{bg:'#162234',grid:'#2b3b4c',axis:'#a0b1c6',ink:'#f0f6ff'}:{bg:'#fbfdff',grid:'#e0e8ed',axis:'#627489',ink:'#16304b'}
 const allOpts:Options={grid:true,axes:true,legend:true,margin:true},emptyParams:Record<string,Param>={}
 export default function PlotTool(){
-  const [curves,setCurves]=useToolValue<Curve[]>('plot-curves',defaults,true),[params,setParams]=useToolValue('plot-params',emptyParams,true),[angle,setAngle]=useAngleMode()
-  const [cam,setCam]=useToolValue('plot-camera',home),[equal,setEqual]=useToolValue('plot-equal',true)
+  const [mode,setMode]=useToolValue<StudioMode>('plot-studio-mode','plane')
+  return <div className="lp-work">
+    <div className="lp-heading"><div><small>FUNCTION STUDIO</small><h3>函数绘图工作台</h3></div>
+      <nav className="lp-mode-switch" aria-label="绘图模式">{([['plane','二维曲线'],['polar','极坐标'],['surface','三维曲面']] as const).map(([key,label])=>
+        <button key={key} type="button" aria-pressed={mode===key} onClick={()=>setMode(key)}>{label}</button>)}</nav>
+    </div>
+    {mode==='surface'?<SurfaceTool/>:<PlaneTool key={mode} mode={mode}/>}
+  </div>
+}
+function PlaneTool({mode}:{mode:PlaneMode}){
+  const initial=mode==='plane'?defaults:polarDefaults
+  const [curves,setCurves]=useToolValue<Curve[]>(mode==='plane'?'plot-curves':'polar-curves',initial,true)
+  const [params,setParams]=useToolValue(mode==='plane'?'plot-params':'polar-params',emptyParams,true),[angle,setAngle]=useAngleMode()
+  const [cam,setCam]=useToolValue(mode+'-plot-camera',home),[equal,setEqual]=useToolValue(mode+'-plot-equal',true)
   const [width,setWidth]=useState(600),[quick,setQuick]=useState(false),[desktopOpen,setDesktopOpen]=useState(true),[drawer,setDrawer]=useState(false)
   const [pairA,setA]=useState('first'),[pairB,setB]=useState('second'),[search,setSearch]=useState(false)
   const [cursor,setCursor]=useState<Point|null>(null),[theta,setTheta]=useState('0'),[polarChoice,setPolarChoice]=useState('')
@@ -46,7 +64,7 @@ export default function PlotTool(){
     if(downloads.current.size>=4){setNotice('浏览器正在接收先前的下载，请稍后再试。');return}
     const controller=new AbortController();exportJob.current=controller;setSaving(true);setNotice('')
     try{
-      const src=viewSvg(svg.current,opts,validRows.map(c=>({text:(c.kind==='polar'?'r(θ) = ':'y = ')+c.expr+' · '+angle+names[curves.indexOf(c)].map(n=>' · '+n+'='+((Object.hasOwn(params,n)&&params[n]?.value)||'1')).join(''),color:c.color,dash:c.dash})),palette.bg,palette.ink)
+      const src=viewSvg(svg.current,opts,validRows.map(c=>({text:curveLegend(c)+' · '+(c.angle??angle)+names[curves.indexOf(c)].map(n=>' · '+n+'='+((Object.hasOwn(params,n)&&params[n]?.value)||'1')).join(''),color:c.color,dash:c.dash})),palette.bg,palette.ink)
       const blob=await renderFile(src,format,controller.signal);controller.signal.throwIfAborted()
       const url=URL.createObjectURL(blob),el=document.createElement('a');el.href=url;el.download='ORBIT-函数绘图.'+format
       const timer=setTimeout(()=>{URL.revokeObjectURL(url);downloads.current.delete(url)},30000);downloads.current.set(url,timer)
@@ -60,11 +78,11 @@ export default function PlotTool(){
   const state=stopped?'已取消计算。':current&&out?.error?out.error:ready?(validResult?.rows.some(r=>r.limited)?'已达到采样预算，部分曲线未绘完。':'视图已更新。'):quick?'交互预览，停止后细化。':'计算中…'
   const rootRows=validResult?.roots??[]
   return <div className="lp-work" data-sidebar={desktopOpen} data-drawer={drawer}>
-    <div className="lp-heading"><div><small>FUNCTION STUDIO</small><h3>函数绘图工作台</h3><p>在同一坐标系比较曲线，探索参数与交点。</p></div><button className="lp-wide-toggle" aria-expanded={desktopOpen} onClick={()=>setDesktopOpen(!desktopOpen)}>{desktopOpen?'收起表达式':'展开表达式'}</button></div>
+    <div className="lp-subhead"><p>{mode==='plane'?'在同一坐标系叠加曲线，探索参数与交点。':'按当前角度单位计算 r=f(θ)，可直接输入右侧表达式。'}</p><button className="lp-wide-toggle" aria-expanded={desktopOpen} onClick={()=>setDesktopOpen(!desktopOpen)}>{desktopOpen?'收起表达式':'展开表达式'}</button></div>
     <div className="lp-layout">
       <div className="lp-sheet"><button className="lp-narrow-toggle" aria-expanded={drawer} onClick={()=>setDrawer(s=>!s)}>表达式与参数</button>
-        <Editor curves={curves} angle={angle} setAngle={setAngle} params={params} names={names} result={validResult} edit={edit} setParam={setParam}
-          add={()=>setCurves(old=>old.length<MAX_CURVES?[...old,newCurve(old.length)]:old)}
+        <Editor mode={mode} curves={curves} angle={angle} setAngle={setAngle} params={params} names={names} result={validResult} edit={edit} setParam={setParam}
+          add={example=>setCurves(old=>old.length<MAX_CURVES?[...old,{...newCurve(old.length),kind:mode==='polar'?'polar':'explicit',expr:'',...example?.draft}]:old)}
           copy={c=>setCurves(old=>old.length<MAX_CURVES?[...old,{...c,id:crypto.randomUUID(),color:COLORS[old.length],dash:!c.dash}]:old)}
           remove={id=>setCurves(old=>old.filter(c=>c.id!==id))}/>
       </div>
@@ -74,9 +92,9 @@ export default function PlotTool(){
         <div className="lp-read"><span>{cursor?'十字读数　x = '+numberText(cursor[0])+'　y = '+numberText(cursor[1]):'x ∈ ['+numberText(view.left)+', '+numberText(view.right)+']　y ∈ ['+numberText(view.bottom)+', '+numberText(view.top)+']'}</span>
           <div className="lp-actions"><small role="status">{state}</small>{stopped||out?.error?<button onClick={resume}>重新计算</button>:<button onClick={stop}>取消计算</button>}</div></div>
         <small>拖动平移 · 滚轮或双指缩放 · 画布聚焦后可用方向键及 + / −</small>
-        {polars.length>0&&<div className="lp-panel"><h4>极坐标读数</h4><div className="lp-actions"><select aria-label="极坐标读数曲线" value={polar.id} onChange={e=>setPolarChoice(e.target.value)}>{polars.map(c=><option key={c.id} value={c.id}>曲线 {curves.indexOf(c)+1}</option>)}</select><label>θ ({angle}) <input aria-label="极角 θ" value={theta} maxLength={36} onChange={e=>setTheta(e.target.value)}/></label></div>
+        {polars.length>0&&<div className="lp-panel"><h4>极坐标读数</h4><div className="lp-actions"><select aria-label="极坐标读数曲线" value={polar.id} onChange={e=>setPolarChoice(e.target.value)}>{polars.map(c=><option key={c.id} value={c.id}>曲线 {curves.indexOf(c)+1}</option>)}</select><label>θ ({polar.angle??angle}) <input aria-label="极角 θ" value={theta} maxLength={36} onChange={e=>setTheta(e.target.value)}/></label></div>
           <output aria-label="极坐标读数">{read?'θ = '+numberText(Number(theta))+'　r = '+numberText(read.r)+'　x = '+numberText(read.xy[0])+'　y = '+numberText(read.xy[1]):'该角度不在定义区间或无有限读数。'}</output></div>}
-        <section className="lp-panel"><h4>数值交点</h4><div className="lp-actions">
+        {mode==='plane'&&<section className="lp-panel"><h4>数值交点</h4><div className="lp-actions">
           <select aria-label="交点曲线 A" value={a} onChange={e=>{setA(e.target.value);setSearch(false)}}>{explicit.map(c=><option key={c.id} value={c.id}>曲线 {curves.indexOf(c)+1}</option>)}</select>
           <span>与</span><select aria-label="交点曲线 B" value={b} onChange={e=>{setB(e.target.value);setSearch(false)}}>{explicit.filter(c=>c.id!==a).map(c=><option key={c.id} value={c.id}>曲线 {curves.indexOf(c)+1}</option>)}</select>
           <button disabled={explicit.length<2||stopped} onClick={()=>setSearch(true)}>计算交点</button></div>
@@ -84,13 +102,15 @@ export default function PlotTool(){
             <ul aria-label="近似交点">{rootRows.map(([x,y])=><li key={x}>({numberText(x)}, {numberText(y)})</li>)}</ul>
             {!!rootRows.length&&<CopyText label="复制近似交点" text={rootRows.map(([x,y])=>'('+numberText(x)+', '+numberText(y)+')').join('\n')}/>}</>}
           <small>仅在当前可见范围内数值估算。断点不算交点；相切、重合、过密震荡或邻近根可能无法区分，不保证穷尽所有解。</small>
-        </section>
+        </section>}
         <details className="lp-panel"><summary>导出图像</summary><p>仅输出当前有效曲线与绘图区，不包含输入框或十字浮层。</p>
           <div className="lp-actions">{(['grid','axes','legend','margin'] as const).map((k,i)=><label key={k}><input type="checkbox" checked={opts[k]} onChange={e=>setOpts({...opts,[k]:e.target.checked})}/>{['网格','坐标轴','图例','留白'][i]}</label>)}</div>
           <div className="lp-actions">{(['png','svg'] as const).map(fmt=><button key={fmt} disabled={!ready||!validRows.length||saving} onClick={()=>void save(fmt)}>导出 {fmt.toUpperCase()}</button>)}</div>
           {notice&&<p role="alert">{notice}</p>}</details>
       </div>
     </div>
-    <p className="lp-note">仅本机会话 · 最多 6 条曲线。采用有限采样，不能替代符号推导。{curves.some(c=>normalize(c.expr).includes('theta'))?'θ 可写作 theta。':''}</p>
+    <DraftControls draft={{version:1,mode,curves,params,angle}} changed={curves!==initial||params!==emptyParams}
+      restore={d=>{setCurves(d.curves);setParams(d.params);setAngle(d.angle)}}/>
+    <p className="lp-note">每个模式最多 6 条曲线。有限采样不能替代符号推导；草稿默认仅在本次实验室会话中保留。</p>
   </div>
 }
