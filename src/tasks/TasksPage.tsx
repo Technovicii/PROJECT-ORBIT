@@ -310,6 +310,11 @@ export function TasksPage({ registerLeaveGuard, revealRequest }: { revealRequest
       setActionError('这条任务有尚未添加的子任务。请先确认添加，或取消输入。'); return
     }
     lock.current = true; setBusy(true); setActionError('')
+    // A hard reload can destroy a queued IndexedDB write before it commits.
+    // Only guard the in-flight trash operation; the success notice is the receipt.
+    const trashWrite = change === 'trash' || change === 'restore' || change === 'purge'
+    const protectPending = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true }
+    if (trashWrite) window.addEventListener('beforeunload', protectPending)
     try {
       if (change === 'purge') {
         await taskService.purge(task.id, task.revision, s)
@@ -360,7 +365,10 @@ export function TasksPage({ registerLeaveGuard, revealRequest }: { revealRequest
       setDecision(null)
       if (task.id === currentOpened.current?.id) closeEditor()
     } catch (cause) { setActionError(taskErrorMessage(cause)); setNotice(null) }
-    finally { lock.current = false; setBusy(false) }
+    finally {
+      if (trashWrite) window.removeEventListener('beforeunload', protectPending)
+      lock.current = false; setBusy(false)
+    }
   }
 
   return <div className="task-center">
