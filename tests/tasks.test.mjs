@@ -269,7 +269,13 @@ test('完成/撤销跨标签同步；两种状态均可恢复，已恢复任务�
   await button(page,'已完成').click(); await visible(row(page,name))
   const completedAt=(await stores(page)).rows[0].completedAt
   assert.ok(completedAt)
+  await visible(row(other,name))
   await row(page,name).click(); await button(page,'移入回收站').click()
+  // 等待跨标签可见的事务提交，再重载发起操作的页面。
+  await hidden(row(other,name))
+  const trashed=(await stores(other)).rows[0]
+  assert.ok(trashed.deletedAt)
+  assert.equal(trashed.completedAt,completedAt)
   await enterTasks(page); await button(page,'回收站').click()
   await button(page,'永久删除：'+name).click()
   const dialog=page.getByRole('dialog',{name:'永久删除任务'})

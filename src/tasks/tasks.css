@@ -179,7 +179,8 @@ html:has(.task-create:modal), .shell:has(.task-create:modal) .sidebar,
   color: var(--text); background: var(--surface); border: 1px solid var(--edge);
   border-radius: var(--radius); box-shadow: var(--panel-shadow);
 }
-.task-create[open] { display: flex; flex-direction: column; }
+/* 居中弹窗不沿用移动导航抽屉从左侧滑入的动画。 */
+.task-create[open] { display: flex; flex-direction: column; animation: none; }
 .task-create::backdrop { background: rgb(7 16 24 / 58%); }
 .task-create > header, .task-create-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none;

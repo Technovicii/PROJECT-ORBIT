@@ -54,7 +54,8 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     cancelPrecisionFrame();paintDown=null
     if(mode==='precision'){host.elements()?.precision?.cancel();host.gesture(false,null)}
     if(mode==='ink'){inkBasis=null;host.elements()?.ink?.cancel();host.gesture(false,null)}
-    if(selection.active()){lastObjectDrag=performance.now();selection.cancel()}
+    // 取消框选会还原视图与选区。后续独立双击不属于已提交的拖动。
+    if(selection.active())selection.cancel()
     if (element.active()) { lastObjectDrag = performance.now(); element.cancel() }
     if (edge.active()) { lastObjectDrag=performance.now(); edge.cancel() }
   }

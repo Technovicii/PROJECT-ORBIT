@@ -9,12 +9,28 @@ V0.0.3 使用 React、TypeScript 和 Vite。个人资料库及 Tasks V2 各有�
 | React | 构建页面与可复用的交互组件 |
 | TypeScript | 描述任务以及数据读写接口的类型 |
 | Vite | 提供本地开发环境与生产构建 |
+| Tauri 2、Rust 和 WebView2 | Windows 独立窗口，运行同一套 React 前端 |
 | IndexedDB | 在浏览器中持久化结构化数据 |
 | Dexie.js | 封装 IndexedDB 的查询、事务和版本升级操作 |
 | Git + GitHub | 管理变更历史和远程仓库 |
 | @zip.js/zip.js 2.28.1 | 本地标准 ZIP32 读写 |
 | pdfjs-dist 6.5.438 | 本地 PDF 按页渲染，锁定阅读 API、模块 worker 及资源版本 |
 | @noble/hashes 2.5.1 | 已获所有者批准、固定版本的归档层增量 SHA-256（MIT，零运行时转依赖） |
+
+### Windows 桌面入口
+
+`src-tauri` 在开发时连接固定的 `http://127.0.0.1:1420`，端口占用时停止启动。构建时嵌入 `dist`，通过 WebView2 的 HTTPS 本地来源运行，以支持安全上下文中的 Web API。关闭 Tauri 原生拖放接管，保留前端的 HTML 拖放事件。未开放原生文件系统或命令执行权限。
+
+保留 Dexie、IndexedDB 和现有数据库版本，不迁移 SQLite。应用标识决定 WebView2 数据目录，页面来源决定站点存储范围。更改标识、开发地址或协议前需评估数据可见性。
+
+Windows 上由 Rust 根据同一窗口配置创建主窗口并处理新窗口请求。书签和其他外链通过系统默认浏览器打开。只接受带主机、不含用户凭据的 HTTP(S) 外链，排除应用自身的 `tauri.localhost`。不向页面开放原生命令。见[桌面原型验收](DESKTOP_VALIDATION.md)。
+
+#### 桌面初始化验收（Windows 11 x64，WebView2 159）
+
+- `npm run desktop:dev` 和 `npm run desktop:build` 生成的独立程序均已在隔离数据目录验证。两种窗口都能显示 Dashboard，切换 Tasks、Library、Canvas、Bookmarks 和 Laboratory，创建任务后刷新可回读。
+- 独立程序另已验证导入文本文件并刷新回读、创建并保存画布、添加收藏。测试使用合成数据，未导入浏览器中的个人记录。
+- 首轮网页验收的失败项已按 Git 基线、Edge 和配套 Chromium 分别复查。见[回归分析与复验命令](DESKTOP_VALIDATION.md#网页回归)。独立窗口另已验证遮罩关闭与继续编辑、任务回收恢复以及离线二维码回读。
+- 此次未验证全部工具的桌面交互、系统通知或安装包分发。更换构建前需先关闭正在运行的同路径可执行文件。
 
 ## Library 本地文件与资料目录（Issue #3、#4）
 
