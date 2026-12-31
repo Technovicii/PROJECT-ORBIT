@@ -1,0 +1,7 @@
+{
+  "identifier": "main-system-info",
+  "description": "Only the local main webview can request read-only system information.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-get-system-info"]
+}

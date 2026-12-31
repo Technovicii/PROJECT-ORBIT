@@ -36,7 +36,7 @@ export const tools = [
 
 export const settings = {
   id: 'settings', name: 'Settings', icon: Settings, title: '偏好设置',
-  description: '你可以在顶部切换主题，更多偏好设置正在规划中',
+  description: '查看应用版本、设备信息与桌面存储空间',
 } as const
 
 export type Module = typeof workspace[number] | typeof tools[number] | typeof settings
