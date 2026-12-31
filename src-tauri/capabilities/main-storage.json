@@ -1,0 +1,7 @@
+{
+  "identifier": "main-storage",
+  "description": "Only the trusted local main webview can manage the selected ORBIT data directory.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-storage-location"]
+}

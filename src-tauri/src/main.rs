@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod storage;
 mod system_info;
 
 use tauri::{webview::NewWindowResponse, Url, WebviewWindowBuilder};
@@ -31,7 +32,22 @@ fn open_web_link(url: &Url) {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![system_info::get_system_info])
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                storage::window_destroyed(window.label());
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            system_info::get_system_info,
+            storage::get_storage_status,
+            storage::preview_default_storage,
+            storage::preview_previous_storage,
+            storage::pick_storage_parent,
+            storage::apply_storage_location,
+            storage::verify_storage_location,
+            storage::open_storage_location,
+            storage::cancel_storage_preview
+        ])
         .setup(|app| {
             let config = &app.config().app.windows[0];
             WebviewWindowBuilder::from_config(app, config)?
@@ -45,6 +61,8 @@ fn main() {
                     NewWindowResponse::Deny
                 })
                 .build()?;
+            #[cfg(windows)]
+            storage::launch_check(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())

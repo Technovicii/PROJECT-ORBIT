@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-storage-location"
+description = "Status, native picker, one-use preview, confirmed initialization, probe, recovery and open of the selected directory only."
+commands.allow = ["get_storage_status", "preview_default_storage", "preview_previous_storage", "pick_storage_parent", "apply_storage_location", "verify_storage_location", "open_storage_location", "cancel_storage_preview"]

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy, Cpu, Folder, HardDrive, Info, RefreshCw, type LucideIcon } from 'lucide-react'
 import { formatBytes, usedPercent, type SystemInfo } from './systemInfo'
 import { useSystemInfo } from './useSystemInfo'
+import { StorageLocationPane } from './StorageLocationPane'
 import './settings.css'
 
 const unavailable = '暂不可用'
@@ -94,13 +95,12 @@ function LoadingCards() {
   </div>
 }
 
-export function SettingsPage() {
+function SystemInfoPane() {
   const { data, loading, error, lastSuccessAt, refresh } = useSystemInfo()
   const desktop = data && data.runtime !== 'web'
   const partial = desktop && Object.keys(data.fieldErrors).length > 0
   const hasOld = !!error && data !== null
-  return <section className="orbit-settings" data-module="settings" aria-labelledby="settings-title">
-    <h2 id="settings-title">偏好设置</h2>
+  return <>
     <div className="sys-head">
       <h3>系统信息</h3>
       <div className="sys-tools">
@@ -122,5 +122,30 @@ export function SettingsPage() {
       {!desktop && <p className="sys-web-note"><Info aria-hidden="true" />磁盘容量和应用目录仅在桌面版可用。</p>}
     </div>}
     {partial && <p className="sys-partial">部分信息暂不可用，可稍后刷新。</p>}
+  </>
+}
+
+const tabLabels = ['系统信息', '存储与数据'] as const
+export function SettingsPage() {
+  const [tab, setTab] = useState(0)
+  const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  return <section className="orbit-settings" data-module="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">偏好设置</h2>
+    <div className="settings-tabs" role="tablist" aria-label="设置类别">
+      {tabLabels.map((label,i)=><button key={label} type="button" id={'settings-tab-'+i}
+        role="tab" aria-selected={tab===i} aria-controls={'settings-panel-'+i} tabIndex={tab===i?0:-1}
+        ref={el=>{tabs.current[i]=el}} onClick={()=>setTab(i)}
+        onKeyDown={event=>{
+          const k=event.key
+          if (!['ArrowLeft','ArrowRight','Home','End'].includes(k)) return
+          event.preventDefault()
+          const next=k==='Home'?0:k==='End'?1:1-i
+          setTab(next); tabs.current[next]?.focus()
+        }}>{label}</button>)}
+    </div>
+    {tabLabels.map((label,i)=><div key={label} role="tabpanel" id={'settings-panel-'+i}
+      aria-labelledby={'settings-tab-'+i} hidden={i!==tab} tabIndex={0}>
+      {i===tab && (i===0?<SystemInfoPane/>:<StorageLocationPane/>)}
+    </div>)}
   </section>
 }
