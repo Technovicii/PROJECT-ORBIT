@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod system_info;
+
 use tauri::{webview::NewWindowResponse, Url, WebviewWindowBuilder};
 
 fn is_web_link(url: &Url) -> bool {
@@ -29,6 +31,7 @@ fn open_web_link(url: &Url) {
 
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![system_info::get_system_info])
         .setup(|app| {
             let config = &app.config().app.windows[0];
             WebviewWindowBuilder::from_config(app, config)?

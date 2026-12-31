@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-get-system-info"
+description = "Read the structured, path-free-argument system snapshot."
+commands.allow = ["get_system_info"]

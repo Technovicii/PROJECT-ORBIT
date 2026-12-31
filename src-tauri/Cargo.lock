@@ -2136,6 +2136,7 @@ dependencies = [
 name = "project-orbit"
 version = "0.0.3"
 dependencies = [
+ "serde",
  "tauri",
  "tauri-build",
  "windows",

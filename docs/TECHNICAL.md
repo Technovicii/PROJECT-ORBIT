@@ -27,7 +27,13 @@ V0.0.3 使用 React、TypeScript 和 Vite。个人资料库及 Tasks V2 各有�
 
 保留 Dexie、IndexedDB 和现有数据库版本，不迁移 SQLite。应用标识决定 WebView2 数据目录，页面来源决定站点存储范围。更改标识、开发地址或协议前需评估数据可见性。
 
-Windows 上由 Rust 根据同一窗口配置创建主窗口并处理新窗口请求。书签和其他外链通过系统默认浏览器打开。只接受带主机、不含用户凭据的 HTTP(S) 外链，排除应用自身的 `tauri.localhost`。不向页面开放原生命令。见[桌面原型验收](DESKTOP_VALIDATION.md)。
+Windows 上由 Rust 根据同一窗口配置创建主窗口并处理新窗口请求。书签和其他外链通过系统默认浏览器打开。只接受带主机、不含用户凭据的 HTTP(S) 外链，排除应用自身的 `tauri.localhost`。不向页面开放任意原生命令；Issue #80 仅开放下述只读系统信息接口。见[桌面原型验收](DESKTOP_VALIDATION.md)。
+
+#### 系统信息与只读 IPC（Issue #80）
+
+Settings 通过轻量 TypeScript 适配器识别桌面环境，仅在页面进入或主动刷新时调用 `get_system_info`，不轮询、不持久化系统快照。Rust 返回结构化字节数和字段级脱敏错误，缺失值为 null；前端对值和容量关系作校验，局部失败不遮盖其他数据。卷容量是默认数据目录所在卷的总容量和当前用户可用容量，不是 ORBIT 使用量，也不是浏览器存储额度。网页不调用 IPC；仅显示可靠的构建版本及环境。
+
+该接口无路径、盘符、Shell 或用户输入参数，不提供任意文件读取能力，不创建/移动目录，不变更 IndexedDB 或 WebView2 应用数据。路径仅在当前设置页显示，经用户主动复制至剪贴板；测试及验收材料使用虚构路径。更多契约和 Windows 检查见[验收文档](DESKTOP_SYSTEM_INFO_VALIDATION.md)。
 
 #### 桌面初始化验收（Windows 11 x64，WebView2 159）
 

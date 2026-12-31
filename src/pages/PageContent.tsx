@@ -4,6 +4,7 @@ import { localModule } from '../laboratory/lazyModule'
 import { RetryableView } from '../laboratory/LazyBoundary'
 import type { TaskRevealRequest } from '../tasks/taskReveal'
 import { TasksPage } from '../tasks/TasksPage'
+import { SettingsPage } from '../settings/SettingsPage'
 import { LibraryPage } from '../library/LibraryPage'
 import { canvas, library, pageLabel, workspace, tasks, tools, type Module, type Navigate, type Page, type RegisterLeaveGuard } from '../navigation'
 
@@ -142,6 +143,7 @@ export function PageContent({ page, onNavigate, registerLeaveGuard, revealReques
   page: Page; onNavigate: Navigate; registerLeaveGuard: RegisterLeaveGuard; revealRequest?: TaskRevealRequest | null
 }) {
   usePageTitle(page)
+  if (page.id === 'settings') return <SettingsPage />
   if (page.id === 'bookmarks') return <BookmarksRoute registerLeaveGuard={registerLeaveGuard} />
   if (page.id === tasks.id) return <TasksPage registerLeaveGuard={registerLeaveGuard} revealRequest={revealRequest} />
   if (page.id === library.id) return <Library />
