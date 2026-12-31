@@ -2,6 +2,10 @@
 
 V0.0.3 使用 React、TypeScript 和 Vite。个人资料库及 Tasks V2 各有独立本地存储；Projects 占位板块已移除。
 
+## Windows 桌面原型与前期方案
+
+[桌面化准备审计](DESKTOP_READINESS.md)记录 Issue #75 阶段的 Web 基线、候选架构和迁移回退门槛。PR #79 已实现 Tauri 2 / WebView2 独立窗口，保留网页入口与原有存储。当前验证范围见[桌面原型验收](DESKTOP_VALIDATION.md)。
+
 ## 技术选型
 
 | 技术 | 计划用途 |

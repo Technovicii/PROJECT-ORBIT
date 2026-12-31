@@ -267,15 +267,17 @@ test('完成/撤销跨标签同步；两种状态均可恢复，已恢复任务�
   await button(page,'恢复：'+name).click(); await button(page,'待办').click()
   await visible(row(page,name)); await check(page,name).click()
   await button(page,'已完成').click(); await visible(row(page,name))
-  const completedAt=(await stores(page)).rows[0].completedAt
+  const {id,completedAt}=(await stores(page)).rows[0]
   assert.ok(completedAt)
   await visible(row(other,name))
   await row(page,name).click(); await button(page,'移入回收站').click()
-  // 等待跨标签可见的事务提交，再重载发起操作的页面。
+  // enterTasks() performs an actual document navigation, not just a view switch.
+  // Clicking the button starts a transaction; only this notice acknowledges commit.
+  await visible(page.locator('.task-notice').filter({hasText:'已移入回收站。'}))
   await hidden(row(other,name))
-  const trashed=(await stores(other)).rows[0]
-  assert.ok(trashed.deletedAt)
-  assert.equal(trashed.completedAt,completedAt)
+  const trashRows=(await stores(other)).rows
+  assert.equal(trashRows.length,1); assert.equal(trashRows[0].id,id); assert.ok(trashRows[0].deletedAt)
+  assert.equal(trashRows[0].completedAt,completedAt)
   await enterTasks(page); await button(page,'回收站').click()
   await button(page,'永久删除：'+name).click()
   const dialog=page.getByRole('dialog',{name:'永久删除任务'})
@@ -290,6 +292,7 @@ test('完成/撤销跨标签同步；两种状态均可恢复，已恢复任务�
   // Both acceptable UIs: proactively close stale dialog, or reject its stale token.
   if (await dialog.isVisible()) await button(dialog,'确认永久删除').click()
   const restored=(await stores(other)).rows[0]
+  assert.equal(restored.id,id)
   assert.equal(restored.deletedAt,null); assert.equal(restored.completedAt,completedAt)
   await check(other,name,true).click()
   await button(other,'待办').click(); await visible(row(other,name))
@@ -298,6 +301,49 @@ test('完成/撤销跨标签同步；两种状态均可恢复，已恢复任务�
   await button(other.getByRole('dialog',{name:'永久删除任务'}),'确认永久删除').click()
   await hidden(button(other,'恢复：'+name)); assert.deepEqual((await stores(other)).rows,[])
   assert.equal(await creator(other).count(),0)
+})
+
+test('回收站写入尚未提交时，真实刷新可取消；回执后重开仅见同一任务',async t=>{
+  const {page,tab}=await profile(t,1280,false), name='合成的待确认写入'
+  await enterTasks(page); await add(page,name)
+  const original=(await stores(page)).rows[0]
+  const other=await tab({enterApp:false}); await enterTasks(other)
+  await row(page,name).click()
+  // The second tab holds a real read transaction on the same store. Writes
+  // queue behind it. No application callback, promise or record is replaced.
+  await other.evaluate(async()=>{
+    const req=indexedDB.open('orbit.workspace')
+    const db=await new Promise((ok,fail)=>{req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error)})
+    const tx=db.transaction('tasks','readonly'), store=tx.objectStore('tasks')
+    let hold=true; window.releaseTrashRead=()=>{hold=false}
+    tx.oncomplete=tx.onabort=()=>db.close()
+    await new Promise((ready,fail)=>{
+      const read=()=>{const q=store.count();q.onsuccess=()=>{ready();if(hold)read()};q.onerror=()=>fail(q.error)}
+      read()
+    })
+  })
+  const receipt=page.locator('.task-notice').filter({hasText:'已移入回收站。'})
+  try {
+    const trash=button(page,'移入回收站')
+    await trash.click(); assert.ok(await trash.isDisabled())
+    assert.equal(await receipt.isVisible(),false)
+    const prompt=page.waitForEvent('dialog').then(async d=>{const type=d.type();await d.dismiss();return type})
+    const [type]=await Promise.all([prompt,page.evaluate(()=>location.reload())])
+    assert.equal(type,'beforeunload'); assert.ok(await trash.isVisible())
+  } finally { await other.evaluate(()=>window.releaseTrashRead()) }
+  await visible(receipt); await hidden(row(other,name))
+  // No listener after commit: fail explicitly instead of auto-dismissing an
+  // unexpected leftover native prompt and silently losing navigation.
+  const prompts=[]
+  page.on('dialog',async d=>{prompts.push(d.type());await d.accept()})
+  await enterTasks(page); await button(page,'回收站').click()
+  assert.equal(await row(page,name).getAttribute('data-task-id'),original.id)
+  for(const p of [page,other]){
+    const {rows}=await stores(p)
+    assert.equal(rows.length,1); assert.equal(rows[0].id,original.id)
+    assert.ok(rows[0].deletedAt); assert.equal(rows[0].revision,original.revision+1)
+  }
+  assert.deepEqual(prompts,[])
 })
 
 test('页面单时钟在截止分钟、跨午夜及后台恢复时重算，即使无持久化写入', async t => {
@@ -585,13 +631,91 @@ test('新建与连续添加：字段默认值、日期快捷键、全天、午�
   assert.equal(all.length,2); assert.equal(all.find(x=>x.title==='示例全天任务').dueTime,null)
 })
 
+async function clickTaskBackdrop(page,dialog){
+  const point=await dialog.evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    // A side point halfway into the real backdrop stays inside the viewport.
+    const x=Math.floor(r.left/2),y=Math.floor(r.top+r.height/2)
+    document.addEventListener('click',e=>{window.taskBackdropTarget=e.target===el},{once:true,capture:true})
+    window.taskBackdropTarget=null
+    return {x,y,left:r.left,top:r.top,right:r.right,bottom:r.bottom,
+      vw:innerWidth,vh:innerHeight,hit:document.elementFromPoint(x,y)===el}
+  })
+  assert.ok(point.left>2 && point.top>2 && point.right<=point.vw && point.bottom<=point.vh,
+    '桌面模态四边均应可见：'+JSON.stringify(point))
+  assert.ok(point.hit && point.x>=0 && point.x<point.left && point.y<point.vh,'点击的应为原生遮罩')
+  await page.mouse.click(point.x,point.y)
+  assert.equal(await page.evaluate(()=>window.taskBackdropTarget),true,'背景不能收到该次点击')
+}
+
+test('#77 新建任务从首帧至可交互状态均在视口内；桌面遮罩与窄屏全屏分开验收',{timeout:45_000},async t=>{
+  const {page}=await profile(t,1440,false)
+  await enterTasks(page)
+  const cdp=await page.context().newCDPSession(page)
+  try {
+    // The two fractional scales simulate a 1440×800 display using its logical
+    // viewport and backing-pixel ratio, not physical Windows DPI or native zoom.
+    for(const [width,height,scale] of [[1440,800,1],[1280,720,1],[1152,640,1.25],[960,533,1.5],[320,460,1]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:scale,mobile:false})
+      await page.emulateMedia({colorScheme:width===320?'dark':'light',reducedMotion:'no-preference'})
+      assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio]),[width,height,scale])
+      const d=creator(page)
+      for(let cycle=0;cycle<2;cycle++){
+        // Observe the opening mutation itself, before Playwright's visibility
+        // checks can miss an off-screen opening frame on slower runners.
+        await page.evaluate(()=>{
+          window.observeTaskOpening=new Promise(resolve=>{
+            const observer=new MutationObserver(()=>{
+              const el=document.querySelector('dialog.task-create:modal'); if(!el)return
+              observer.disconnect()
+              const sample=()=>{
+                const r=el.getBoundingClientRect(),body=el.querySelector('.task-create-body')
+                const visibleButton=sel=>{
+                  const btn=el.querySelector(sel), b=btn.getBoundingClientRect(), x=b.x+b.width/2, y=b.y+b.height/2
+                  return b.width>0 && b.height>0 && b.left>=0 && b.right<=innerWidth+1 &&
+                    b.top>=0 && b.bottom<=innerHeight+1 && btn.contains(document.elementFromPoint(x,y))
+                }
+                return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,
+                  documentWidth:document.documentElement.scrollWidth,bodyWidth:body.clientWidth,
+                  bodyScrollWidth:body.scrollWidth,canScroll:body.scrollHeight>body.clientHeight,
+                  close:visibleButton('.task-create-header button'),submit:visibleButton('.task-primary')}
+              }
+              const first=sample()
+              Promise.allSettled(el.getAnimations().map(a=>a.finished)).then(()=>
+                requestAnimationFrame(()=>resolve([first,sample()])))
+            })
+            observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['open']})
+          })
+        })
+        await openCreate(page)
+        const [opening,settled]=await page.evaluate(()=>window.observeTaskOpening)
+        for(const [name,b] of [['opening',opening],['settled',settled]]){
+          assert.ok(b.left>=-1&&b.top>=-1&&b.right<=width+1&&b.bottom<=height+1, JSON.stringify({width,height,cycle,name,b}))
+          assert.ok(b.documentWidth<=width+1 && b.bodyScrollWidth<=b.bodyWidth+1)
+          assert.ok(b.close && b.submit, '关键按钮实际可见、可命中：'+name)
+        }
+        if(width===320){
+          assert.equal(settled.left,0);assert.equal(settled.top,0)
+          assert.equal(settled.right,width);assert.equal(settled.bottom,height)
+          assert.ok(settled.canScroll,'全屏短窗口应只让正文滚动')
+          const body=d.locator('.task-create-body')
+          await body.hover();await page.mouse.wheel(0,420)
+          await page.waitForFunction(()=>document.querySelector('.task-create-body').scrollTop>0)
+          await creator(page).getByRole('button',{name:'取消',exact:true}).click()
+        }else{
+          assert.ok(settled.left>2 && settled.top>2)
+          await clickTaskBackdrop(page,d)
+        }
+        await hidden(d);await visible(trigger(page).and(page.locator(':focus')))
+      }
+    }
+  } finally { await cdp.detach() }
+})
+
 test('关闭草稿：取消、关闭、Esc、遮罩和原生 cancel 均默认保留；未修改直接关闭',async t=>{
   const {page}=await profile(t,1440,false); await enterTasks(page)
   const d=creator(page), keep=button(page,'继续编辑'), drop=button(page,'放弃草稿')
-  const outside=async()=>{
-    const r=await d.boundingBox(); assert.ok(r.x>2 && r.y>2)
-    await page.mouse.click(r.x-2,r.y-2)
-  }
+  const outside=()=>clickTaskBackdrop(page,d)
   const closeRoutes=[
     ['取消', ()=>button(d,'取消').click()],['关闭',()=>button(d,'关闭添加任务').click()],
     ['Esc',()=>page.keyboard.press('Escape')],['遮罩',outside],

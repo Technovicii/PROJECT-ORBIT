@@ -40,7 +40,10 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   let precisionFrame=0,pendingPrecision:(()=>void)|null=null
   function cancelPrecisionFrame(){cancelAnimationFrame(precisionFrame);precisionFrame=0;pendingPrecision=null}
   function animatePrecision(action:()=>void){pendingPrecision=action;if(!precisionFrame)precisionFrame=requestAnimationFrame(()=>{precisionFrame=0;const f=pendingPrecision;pendingPrecision=null;f?.()})}
-  let lastObjectDrag = -Infinity
+  // Suppress a native double click only when one of its two clicks was
+  // consumed by a drag, a cancellation, or a drawing tool. A later clean
+  // pair must work immediately, regardless of the OS double-click interval.
+  let consumedPointer = false, consumedClickPair = false
   const indicate = () => host.indicate(points.size > 0 && mode === 'pan', space)
   const getRect = () => {
     const rect = surface.getBoundingClientRect()
@@ -54,10 +57,9 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     cancelPrecisionFrame();paintDown=null
     if(mode==='precision'){host.elements()?.precision?.cancel();host.gesture(false,null)}
     if(mode==='ink'){inkBasis=null;host.elements()?.ink?.cancel();host.gesture(false,null)}
-    // 取消框选会还原视图与选区。后续独立双击不属于已提交的拖动。
-    if(selection.active())selection.cancel()
-    if (element.active()) { lastObjectDrag = performance.now(); element.cancel() }
-    if (edge.active()) { lastObjectDrag=performance.now(); edge.cancel() }
+    if(selection.active()){consumedPointer=true;selection.cancel()}
+    if (element.active()) { consumedPointer = true; element.cancel() }
+    if (edge.active()) { consumedPointer=true; edge.cancel() }
   }
   function finishPointer(id: number) {
     if (!points.delete(id)) return
@@ -107,6 +109,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
     // A capture failure for a live pointer must not leave an untracked drag active.
     try { surface.setPointerCapture(e.pointerId) } catch { return }
     if (!points.size) {
+      consumedPointer = false
       cancelPrecisionFrame();const forceHand=e.button===1 || space
       const w=screenToWorld(pos,host.view(),rect)
       if(!forceHand&&!e.shiftKey&&a?.paint?.active()){
@@ -161,7 +164,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       if(e.type==='pointerup'){
         const w=screenToWorld(pos,host.view(),rect),brush=host.elements()?.paint
         if(w&&!paintDown.dragged&&brush?.active())brush.apply(w,host.view().scale,activeType==='touch',paintDown.edgeId)
-        paintDown=null;lastObjectDrag=performance.now()
+        paintDown=null;consumedPointer=true
       }
       return
     }
@@ -174,17 +177,17 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       points.set(e.pointerId,next)
       const a=host.elements()?.ink, end=e.type==='pointerup'
       a?.sample(inkSamples(e,host.view(),rect),end)
-      if(end){inkBasis=null;host.gesture(false,null);lastObjectDrag=performance.now();if(e.pointerType==='touch')a?.hover(null)}
+      if(end){inkBasis=null;host.gesture(false,null);consumedPointer=true;if(e.pointerType==='touch')a?.hover(null)}
       return
     }
     if(mode==='precision'){const rect=getRect(),p=localPoint(next,rect),w=p&&screenToWorld(p,host.view(),rect);if(!w){reset();return};points.set(e.pointerId,next);const end=e.type==='pointerup';const scale=host.view().scale;const act=()=>host.elements()?.precision?.move(e,w,scale,end);if(end){cancelPrecisionFrame();act();host.gesture(false,null)}else animatePrecision(act);return}
-    if(mode==='selection'){points.set(e.pointerId,next);if(e.type==='pointerup'){if(selection.finish(e))lastObjectDrag=performance.now()}else selection.move(e);return}
+    if(mode==='selection'){points.set(e.pointerId,next);if(e.type==='pointerup'){if(selection.finish(e))consumedPointer=true}else selection.move(e);return}
     if (mode==='selectedEdge')return
     if (mode==='edge'){
       const rect=getRect(),pos=localPoint(next,rect)
       if(!pos||!usableSize(rect)){reset();return}
       points.set(e.pointerId,next)
-      if(e.type==='pointerup'){if(edge.finish(e,pos,host.view(),rect))lastObjectDrag=performance.now()}
+      if(e.type==='pointerup'){if(edge.finish(e,pos,host.view(),rect))consumedPointer=true}
       else edge.move(e,pos,host.view(),rect)
       return
     }
@@ -194,7 +197,7 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
       points.set(e.pointerId,next)
       if (e.type === 'pointerup') {
         cancelPrecisionFrame()
-        if (element.finish(pos,host.view(),rect,e.shiftKey,e.altKey)) lastObjectDrag = performance.now()
+        if (element.finish(pos,host.view(),rect,e.shiftKey,e.altKey)) consumedPointer = true
       } else if(element.strokeResize())animatePrecision(()=>element.move(pos,host.view(),rect,e.shiftKey,e.altKey))
       else element.move(pos,host.view(),rect,e.shiftKey,e.altKey)
       return
@@ -223,8 +226,13 @@ export function attachCanvasInput(surface: HTMLElement, host: InputHost) {
   listen('lostpointercapture', interrupted, opts)
   listen('auxclick', e => { if (e.button === 1 && !fromControl(e)) e.preventDefault() }, opts)
   listen('dragstart', e => { if (!fromControl(e)) e.preventDefault() }, opts)
+  listen('click', e => {
+    // detail=1 starts a fresh sequence; detail=2 immediately precedes dblclick.
+    if (e.detail === 1) consumedClickPair = consumedPointer
+    else if (e.detail === 2) consumedClickPair ||= consumedPointer
+  }, opts)
   listen('dblclick', e => {
-    if (e.defaultPrevented || fromControl(e) || modal() || host.elements()?.paint?.active() || performance.now()-lastObjectDrag<400) return
+    if (e.defaultPrevented || fromControl(e) || modal() || host.elements()?.paint?.active() || consumedClickPair) return
     const rect=getRect(), pos=localPoint(client(e),rect)
     const a=host.elements(),w=pos&&screenToWorld(pos,host.view(),rect)
     if(a?.getTool()==='geometry'&&a.precision?.doubleClick()){e.preventDefault();return}
