@@ -269,12 +269,15 @@ test('完成/撤销跨标签同步；两种状态均可恢复，已恢复任务�
   await button(page,'已完成').click(); await visible(row(page,name))
   const {id,completedAt}=(await stores(page)).rows[0]
   assert.ok(completedAt)
+  await visible(row(other,name))
   await row(page,name).click(); await button(page,'移入回收站').click()
   // enterTasks() performs an actual document navigation, not just a view switch.
   // Clicking the button starts a transaction; only this notice acknowledges commit.
   await visible(page.locator('.task-notice').filter({hasText:'已移入回收站。'}))
+  await hidden(row(other,name))
   const trashRows=(await stores(other)).rows
   assert.equal(trashRows.length,1); assert.equal(trashRows[0].id,id); assert.ok(trashRows[0].deletedAt)
+  assert.equal(trashRows[0].completedAt,completedAt)
   await enterTasks(page); await button(page,'回收站').click()
   await button(page,'永久删除：'+name).click()
   const dialog=page.getByRole('dialog',{name:'永久删除任务'})

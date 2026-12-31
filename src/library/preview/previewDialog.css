@@ -30,7 +30,10 @@ dialog.file-preview[open] { display: flex; flex-direction: column; gap: 12px; }
 dialog.file-preview:modal { inset: 0; width: 100%; height: 100dvh; border: 0; }
 @media (prefers-reduced-motion: no-preference) {
   dialog.file-preview[open] { animation: preview-in var(--transition); }
+  /* 模态预览占满视口，入场时也必须能看到完整内容。 */
+  dialog.file-preview[open]:modal { animation-name: preview-fade; }
 }
+@keyframes preview-fade { from { opacity: 0; } }
 @keyframes preview-in { from { transform: translateX(40px); opacity: 0; } }
 .preview-divider {
   position: absolute;

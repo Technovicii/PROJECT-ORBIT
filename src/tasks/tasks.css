@@ -179,7 +179,7 @@ html:has(.task-create:modal), .shell:has(.task-create:modal) .sidebar,
   color: var(--text); background: var(--surface); border: 1px solid var(--edge);
   border-radius: var(--radius); box-shadow: var(--panel-shadow);
 }
-/* The centered form is a modal, not the shell’s slide-in navigation drawer. */
+/* 居中弹窗不沿用移动导航抽屉从左侧滑入的动画。 */
 .task-create[open] { display: flex; flex-direction: column; animation: none; }
 .task-create::backdrop { background: rgb(7 16 24 / 58%); }
 .task-create > header, .task-create-footer {

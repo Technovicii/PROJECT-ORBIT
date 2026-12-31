@@ -4,7 +4,7 @@
 
 ## Windows 桌面化准备（P0）
 
-Issue #75 仅交付[桌面准备审计、Web 基线与候选迁移方案](DESKTOP_READINESS.md)，不更改 V0.0.3 当前 Web 功能。后续拟依次验证独立 Windows 最小原型、补齐 Web 导出与逐模块存储验证、完善目录与备份/升级/回退，再开发 Intelligence。实际立项、技术选型与数据切换须另行确认。桌面原型可先使用隔离虚构数据，真实数据切换须通过完整导出、恢复核对及回退演练。
+Issue #75 交付[桌面准备审计、Web 基线与候选迁移方案](DESKTOP_READINESS.md)。PR #79 已实现[独立 Windows 原型](DESKTOP_VALIDATION.md)，使用隔离数据验收并保留 V0.0.3 网页入口。后续拟补齐 Web 导出与逐模块存储验证、完善目录与备份/升级/回退，再开发 Intelligence。真实数据切换须另行确认，并通过完整导出、恢复核对及回退演练。
 
 ## Library · 个人资料库（P1）
 

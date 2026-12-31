@@ -18,3 +18,5 @@
 .lab-replace-rule textarea{height:74px}
 .lab-replace .lab-replace-delta{display:grid;grid-template-columns:minmax(0,1fr)}
 .lab-replace p{margin:0}
+.lab-replace button[hidden]{display:none}
+.lab-replace .lab-inline-error{white-space:pre-line}

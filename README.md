@@ -6,6 +6,15 @@ PROJECT ORBIT 是一个个人智能工作台（Personal Intelligent Workspace）
 
 前端已支持 Dashboard、独立任务中心 Tasks、个人资料库 Library、无限画布 Canvas、桌面与移动导航，以及深色、浅色和跟随系统三种主题。使用 `npm ci` 安装依赖，`npm run dev` 启动开发服务，`npm run build` 检查类型并构建。
 
+## Windows 桌面窗口（Tauri 2）
+
+在已安装 WebView2、MSVC C++ 生成工具、Windows SDK 和 Rust Stable MSVC 的 Windows 上，先运行 `npm ci`，再选择启动方式。
+
+- 开发时运行 `npm run desktop:dev`，等待独立窗口出现。首次编译需要联网下载 Rust 依赖。请保留终端，关闭窗口即可结束开发会话。
+- 运行 `npm run desktop:build` 生成 `src-tauri/target/release/project-orbit.exe`。双击可独立运行，无需启动 Vite。当前不生成安装包。
+
+网页、桌面开发窗口和独立程序分别保存本地数据。首次进入不同环境时看不到其他环境的记录属于正常现象，原数据仍保留在原环境中。请勿清除站点数据或 WebView2 应用数据。
+
 ## Canvas · 无限画布
 
 在主页、侧栏或移动导航打开 Canvas，点击「新建画布」，输入名称并按 Enter。画布允许同名；列表按内容修改时间排序，单纯移动漫游视角不会将旧画布顶到最前。打开后拖动空白处平移，滚轮围绕指针缩放，点右下百分比恢复 100% 而保持视图中心，点「回到原点」恢复初始位置。可重复打开操作提示。

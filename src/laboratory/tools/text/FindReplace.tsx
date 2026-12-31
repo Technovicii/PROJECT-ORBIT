@@ -51,6 +51,10 @@ export default function FindReplace(){
     }catch{settle({errors:[{row:null,message:'无法启动本地 Worker，原文未改变。请重试。'}]})}
   }
   const result=reply&&'result' in reply?reply.result:null, errors=reply&&'errors' in reply?reply.errors:[]
+  // 保持按钮和反馈节点稳定。反复挂载会触发长文本输入框的样式重算，阻塞取消和切换。
+  const progress=status==='busy'?'正在本地计算，可取消或切换工具。':status==='done'?'':copy[status]
+  const problems=errors.map(e=>(e.row===null?'':('第 '+(e.row+1)+' 条：'))+e.message)
+  if(problems.length)problems.push('原文未改变。')
   const canRun=!inIme&&status!=='busy', canApply=!inIme&&result!==null&&result.text!==source
   function apply(){
     if(composing.current||!canApply||!result)return
@@ -91,14 +95,14 @@ export default function FindReplace(){
         })}
         <div className="lab-controls"><button disabled={rules.length>=RULE_LIMIT} onClick={()=>edit([...rules,newRule(Math.max(0,...rules.map(r=>r.id))+1)])}>添加规则</button>
           <button className="lab-primary-action" disabled={!canRun} onClick={preview}>预览替换</button>
-          {status==='busy'&&<button onClick={()=>{stop();setStatus('cancelled')}}>取消预览</button>}
+          <button hidden={status!=='busy'} onClick={()=>{stop();setStatus('cancelled')}}>取消预览</button>
         </div>
         <small>仅在本次实验室处理。最多 {RULE_LIMIT} 条规则，每个查找或替换框最多 {FIELD_LIMIT} 个 UTF-16 码元。输入及每步输出最多 {TEXT_LIMIT} 个码元，合计最多 {MATCH_LIMIT} 次匹配，超时 {TIME_LIMIT_MS/1000} 秒。</small>
       </section>
       <section className="lab-fields-panel" id="lab-replace-result" tabIndex={-1}><h3><Replace aria-hidden="true"/>替换预览</h3>
         {hint&&<p role="alert" className="lab-inline-error">{hint}</p>}
-        {status==='busy'?<p role="status">正在本地计算，可取消或切换工具。</p>:status!=='done'?<p role="status" className="lab-hint">{copy[status]}</p>:null}
-        {errors.length>0&&<div role="alert" className="lab-inline-error">{errors.map((e,i)=><p key={i}>{e.row===null?'':('第 '+(e.row+1)+' 条：')}{e.message}</p>)}原文未改变。</div>}
+        <p role="status" hidden={!progress} className="lab-hint">{progress}</p>
+        <div role="alert" hidden={!problems.length} className="lab-inline-error">{problems.join('\n')}</div>
         {result&&<>
           <p role="status">共命中 {result.hits} 次，实际替换 {result.changed} 次。{result.text===source?'最终文本与原文相同。':''}</p>
           {result.delta.lines.length>0&&<div className="lab-diff-grid" tabIndex={0} aria-label="替换前后差异">{result.delta.lines.map((line,i)=><div key={i} className="lab-replace-delta lab-diff-row" data-kind={line.side==='+'?'added':'removed'}><span className="lab-diff-kind">{line.side==='+'?'＋ 增加':'− 删除'} · 第 {line.line} 行</span><span className="lab-diff-line">{line.text}</span></div>)}</div>}
