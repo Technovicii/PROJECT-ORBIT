@@ -15,6 +15,58 @@ const ACTIVE: &str = "location.json";
 const BACKUP: &str = "previous.json";
 const LOCK: &str = "location.lock";
 
+// The native diagnostic never includes a path, filename, error string or payload.
+// The public IPC continues to expose only its existing stable error codes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Phase {
+    Create,
+    Write,
+    Flush,
+    DestinationCheck,
+    Publish,
+    Readback,
+}
+
+#[cfg(test)]
+thread_local! {
+    static LAST_DIAGNOSTIC: std::cell::Cell<Option<(Phase, Option<i32>)>> = const { std::cell::Cell::new(None) };
+    // Test-only, one-shot fault at the real operation boundary. Never fill a real disk or alter ACLs.
+    static FAIL_NEXT: std::cell::Cell<Option<(Phase, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn last_diagnostic() -> Option<(Phase, Option<i32>)> {
+    LAST_DIAGNOSTIC.with(std::cell::Cell::get)
+}
+
+impl Phase {
+    #[inline]
+    fn run<T>(self, op: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        #[cfg(test)]
+        if let Some(code) = FAIL_NEXT.with(|f| match f.get() {
+            Some((phase, code)) if phase == self => {
+                f.set(None);
+                Some(code)
+            }
+            _ => None,
+        }) {
+            return Err(io::Error::from_raw_os_error(code));
+        }
+        op()
+    }
+
+    fn failure(self, os_code: Option<i32>, stable: &'static str) -> &'static str {
+        #[cfg(test)]
+        LAST_DIAGNOSTIC.with(|d| d.set(Some((self, os_code))));
+        // Diagnostic output must not cause a panic if stderr was closed.
+        let _ = writeln!(
+            io::stderr().lock(),
+            "storage_config phase={self:?} os_error={os_code:?}"
+        );
+        stable
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Config {
@@ -91,7 +143,7 @@ fn reparse(meta: &fs::Metadata) -> bool {
         meta.file_type().is_symlink()
     }
 }
-fn single_link(f: &File) -> Res<bool> {
+fn single_link(f: &File) -> io::Result<bool> {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
@@ -101,18 +153,19 @@ fn single_link(f: &File) -> Res<bool> {
         };
         let mut i = BY_HANDLE_FILE_INFORMATION::default();
         unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut i) }
-            .map_err(|_| "CONFIG_UNAVAILABLE")?;
+            // This BOOL API's error is HRESULT_FROM_WIN32(GetLastError()).
+            .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xffff))?;
         Ok(i.nNumberOfLinks == 1)
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Ok(f.metadata().map_err(|_| "CONFIG_UNAVAILABLE")?.nlink() == 1)
+        Ok(f.metadata()?.nlink() == 1)
     }
     #[cfg(not(any(windows, unix)))]
     {
         let _ = f;
-        Err("UNSUPPORTED_PLATFORM")
+        Err(io::ErrorKind::Unsupported.into())
     }
 }
 #[derive(Clone)]
@@ -162,7 +215,7 @@ impl Store {
             .open(native.join(LOCK))
             .map_err(|_| "CONFIG_UNAVAILABLE")?;
         let m = file.metadata().map_err(|_| "CONFIG_UNAVAILABLE")?;
-        if reparse(&m) || !m.is_file() || !single_link(&file)? {
+        if reparse(&m) || !m.is_file() || !single_link(&file).map_err(|_| "CONFIG_UNAVAILABLE")? {
             return Err("CONFIG_UNAVAILABLE");
         }
         file.try_lock().map_err(|e| match e {
@@ -175,20 +228,25 @@ impl Store {
         let Some(pins) = self.dirs(false)? else {
             return Ok(None);
         };
-        Self::read_at(&pins.last().ok_or("CONFIG_UNAVAILABLE")?.native, name)
+        Self::read_at(&pins.last().ok_or("CONFIG_UNAVAILABLE")?.native, name, None)
     }
-    fn read_at(root: &Path, name: &str) -> Res<Option<Vec<u8>>> {
+    fn read_at(root: &Path, name: &str, phase: Option<Phase>) -> Res<Option<Vec<u8>>> {
+        let fail = |stable, code| phase.map_or(stable, |p| p.failure(code, stable));
+        let io_fail = |e: io::Error| fail("CONFIG_UNAVAILABLE", e.raw_os_error());
         let path = root.join(name);
-        let m = match fs::symlink_metadata(&path) {
+        let metadata = || fs::symlink_metadata(&path);
+        let m = match phase.map_or_else(metadata, |p| p.run(metadata)) {
             Ok(m) => m,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("CONFIG_UNAVAILABLE"),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && phase != Some(Phase::Readback) => {
+                return Ok(None);
+            }
+            Err(e) => return Err(io_fail(e)),
         };
         if !m.is_file() || reparse(&m) {
-            return Err("CONFIG_UNAVAILABLE");
+            return Err(fail("CONFIG_UNAVAILABLE", None));
         }
         if m.len() > MAX {
-            return Err("CONFIG_TOO_LARGE");
+            return Err(fail("CONFIG_TOO_LARGE", None));
         }
         let mut opts = OpenOptions::new();
         opts.read(true);
@@ -197,17 +255,17 @@ impl Store {
             use std::os::windows::fs::OpenOptionsExt;
             opts.share_mode(1).custom_flags(0x00200000);
         }
-        let file = opts.open(&path).map_err(|_| "CONFIG_UNAVAILABLE")?;
-        let m = file.metadata().map_err(|_| "CONFIG_UNAVAILABLE")?;
-        if reparse(&m) || !m.is_file() || !single_link(&file)? {
-            return Err("CONFIG_UNAVAILABLE");
+        let file = opts.open(&path).map_err(io_fail)?;
+        let m = file.metadata().map_err(io_fail)?;
+        if reparse(&m) || !m.is_file() || !single_link(&file).map_err(io_fail)? {
+            return Err(fail("CONFIG_UNAVAILABLE", None));
         }
         let mut result = Vec::new();
         file.take(MAX + 1)
             .read_to_end(&mut result)
-            .map_err(|_| "CONFIG_UNAVAILABLE")?;
+            .map_err(io_fail)?;
         if result.len() as u64 > MAX {
-            return Err("CONFIG_TOO_LARGE");
+            return Err(fail("CONFIG_TOO_LARGE", None));
         }
         Ok(Some(result))
     }
@@ -235,10 +293,12 @@ impl Store {
         validate: impl Fn(&[u8]) -> Res<Config>,
         before_publish: impl FnOnce() -> Res<()>,
     ) -> Res<()> {
+        #[cfg(test)]
+        LAST_DIAGNOSTIC.with(|d| d.set(None));
         let root = &guard.dirs.last().ok_or("CONFIG_UNAVAILABLE")?.native;
-        let old = Self::read_at(root, ACTIVE)?;
+        let old = Self::read_at(root, ACTIVE, Some(Phase::DestinationCheck))?;
         if old.as_deref() != expected {
-            return Err("CONFIG_CHANGED");
+            return Err(Phase::DestinationCheck.failure(None, "CONFIG_CHANGED"));
         }
         let bytes = serde_json::to_vec_pretty(config).map_err(|_| "CONFIG_SAVE_FAILED")?;
         if bytes.len() as u64 > MAX {
@@ -249,45 +309,35 @@ impl Store {
             match validate(old) {
                 Ok(_) => {
                     // Only overwrite our own compatible backup. Preserve malformed/future files.
-                    let backup = Self::read_at(root, BACKUP)?;
+                    let backup = Self::read_at(root, BACKUP, Some(Phase::DestinationCheck))?;
                     if backup.as_deref().is_some_and(|b| validate(b).is_err()) {
                         return Err("BACKUP_CONFLICT");
                     }
                     if backup.as_deref() != Some(old) {
-                        Self::install(root, BACKUP, old, backup.is_some())?;
+                        Self::install(root, BACKUP, old, backup.as_deref())?;
                     }
                 }
                 Err("CONFIG_VERSION") => return Err("CONFIG_VERSION"),
                 Err(_) => {
                     // Preserve the complete bounded damaged original under a unique name,
                     // without displacing the last known good backup.
-                    Self::install(
-                        root,
-                        &format!("damaged-{}.json", Uuid::new_v4()),
-                        old,
-                        false,
-                    )?;
+                    Self::install(root, &format!("damaged-{}.json", Uuid::new_v4()), old, None)?;
                 }
             }
         }
         before_publish()?;
-        // Re-read pinned, no-follow active entry after backup I/O. Never replace a newer
-        // valid revision, an unexpected file type, or a newly inserted incompatible file.
-        if Self::read_at(root, ACTIVE)?.as_deref() != expected {
-            return Err("CONFIG_CHANGED");
-        }
-        Self::install(root, ACTIVE, &bytes, expected.is_some())?;
-        if Self::read_at(root, ACTIVE)
+        Self::install(root, ACTIVE, &bytes, expected)?;
+        if Self::read_at(root, ACTIVE, Some(Phase::Readback))
             .map_err(|_| "CONFIG_READBACK_FAILED")?
             .as_ref()
             != Some(&bytes)
         {
-            return Err("CONFIG_READBACK_FAILED");
+            // Publication has already occurred; never roll back or blindly retry on uncertainty.
+            return Err(Phase::Readback.failure(None, "CONFIG_READBACK_FAILED"));
         }
         Ok(())
     }
-    fn install(root: &Path, name: &str, bytes: &[u8], replace: bool) -> Res<()> {
-        let dest = root.join(name);
+    fn install(root: &Path, name: &str, bytes: &[u8], expected: Option<&[u8]>) -> Res<()> {
         let tmp = root.join(format!(".pending-{}", Uuid::new_v4()));
         let mut opts = OpenOptions::new();
         opts.create_new(true).write(true).read(true);
@@ -296,57 +346,97 @@ impl Store {
             use std::os::windows::fs::OpenOptionsExt;
             opts.access_mode(0xc0010000).share_mode(0);
         }
-        let mut f = opts.open(&tmp).map_err(|_| "CONFIG_SAVE_FAILED")?;
-        // A failed/crashed config write may leave one of these inert files in the private
-        // configuration folder. Never enumerate or clean abandoned files by pathname.
-        f.write_all(bytes)
-            .and_then(|_| f.sync_all())
-            .map_err(|_| "CONFIG_SAVE_FAILED")?;
-        if !replace && dest.try_exists().map_err(|_| "CONFIG_SAVE_FAILED")? {
-            return Err("CONFIG_CHANGED");
+        let fail =
+            |phase: Phase, e: io::Error| phase.failure(e.raw_os_error(), "CONFIG_SAVE_FAILED");
+        let mut f = Phase::Create
+            .run(|| opts.open(&tmp))
+            .map_err(|e| fail(Phase::Create, e))?;
+        // Inert files may remain on failure or interruption. Never enumerate or clean them by name.
+        Phase::Write
+            .run(|| f.write_all(bytes))
+            .map_err(|e| fail(Phase::Write, e))?;
+        Phase::Flush
+            .run(|| f.sync_all())
+            .map_err(|e| fail(Phase::Flush, e))?;
+        // Recheck the exact original bytes under the same lock and chain of pins, after flushing.
+        // Includes backups and damaged copies; reject a newly inserted or incompatible entry.
+        if Self::read_at(root, name, Some(Phase::DestinationCheck))?.as_deref() != expected {
+            return Err(Phase::DestinationCheck.failure(None, "CONFIG_CHANGED"));
         }
-        atomic_install(&f, &tmp, &dest, replace).map_err(|_| "CONFIG_SAVE_FAILED")
+        #[cfg(windows)]
+        let publish = || rename_in_place(&f, name, expected.is_some());
+        #[cfg(not(windows))]
+        let publish = || atomic_install_fixture(&tmp, &root.join(name), expected.is_some());
+        Phase::Publish
+            .run(publish)
+            .map_err(|e| fail(Phase::Publish, e))
     }
 }
 #[cfg(windows)]
-fn atomic_install(file: &File, _src: &Path, dst: &Path, replace: bool) -> io::Result<()> {
+fn rename_in_place(file: &File, leaf: &str, replace: bool) -> io::Result<()> {
     use std::{
         mem::{offset_of, size_of},
-        os::windows::{ffi::OsStrExt, io::AsRawHandle},
+        os::windows::io::AsRawHandle,
     };
-    use windows::Win32::{
-        Foundation::HANDLE,
-        Storage::FileSystem::{FileRenameInfo, SetFileInformationByHandle, FILE_RENAME_INFO},
+    use windows::{
+        Wdk::Storage::FileSystem::{
+            FileRenameInformation, NtSetInformationFile, FILE_RENAME_INFORMATION,
+        },
+        Win32::{
+            Foundation::{RtlNtStatusToDosError, HANDLE},
+            System::IO::IO_STATUS_BLOCK,
+        },
     };
-    let name = dst.as_os_str().encode_wide().collect::<Vec<_>>();
-    if name.contains(&0) || name.len() > 32766 {
-        return Err(io::ErrorKind::InvalidData.into());
+    // Only fixed internal names with simple ASCII spelling. Never accept a path, stream or alias.
+    let damaged = leaf
+        .strip_prefix("damaged-")
+        .and_then(|s| s.strip_suffix(".json"))
+        .is_some_and(|s| {
+            Uuid::try_parse(s).is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == s)
+        });
+    if leaf != ACTIVE && leaf != BACKUP && !damaged {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    // Rename by our still-exclusive handle, not by reopening a replaceable temp name.
-    // RootDirectory=NULL; dst was built from a pinned OS-resolved volume GUID directory.
-    let offset = offset_of!(FILE_RENAME_INFO, FileName);
-    let size = (offset + 2 * (name.len() + 1)).max(size_of::<FILE_RENAME_INFO>());
+    let name: Vec<u16> = leaf.encode_utf16().collect();
+    let name_bytes = name.len() * size_of::<u16>();
+    let size = size_of::<FILE_RENAME_INFORMATION>() + name_bytes;
     let mut aligned = vec![0usize; size.div_ceil(size_of::<usize>())];
-    let p = aligned.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-    unsafe {
+    let p = aligned.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+    let mut iosb = IO_STATUS_BLOCK::default();
+    // WDK FILE_RENAME_INFORMATION: NULL RootDirectory + a simple filename renames inside the
+    // source file's current directory. The FILE_CREATE temp is still exclusively held for DELETE.
+    // Do not pass an absolute or root-relative path: those request a destination lookup and can
+    // conflict with our continuously held directory pin. No share relaxation or by-path fallback.
+    // OpenOptions here is synchronous (no FILE_FLAG_OVERLAPPED); IOSB and buffer outlive the call.
+    let status = unsafe {
         (*p).Anonymous.ReplaceIfExists = replace;
-        (*p).FileNameLength = (name.len() * 2) as u32;
+        (*p).FileNameLength = name_bytes as u32;
         std::ptr::copy_nonoverlapping(
             name.as_ptr(),
-            aligned.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>(),
+            aligned
+                .as_mut_ptr()
+                .cast::<u8>()
+                .add(offset_of!(FILE_RENAME_INFORMATION, FileName))
+                .cast::<u16>(),
             name.len(),
         );
-        SetFileInformationByHandle(
+        NtSetInformationFile(
             HANDLE(file.as_raw_handle()),
-            FileRenameInfo,
+            &mut iosb,
             p.cast(),
             size as u32,
+            FileRenameInformation,
         )
+    };
+    if status.is_err() {
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
     }
-    .map_err(io::Error::other)
+    Ok(())
 }
 #[cfg(not(windows))]
-fn atomic_install(_file: &File, src: &Path, dst: &Path, replace: bool) -> io::Result<()> {
+fn atomic_install_fixture(src: &Path, dst: &Path, replace: bool) -> io::Result<()> {
     if replace {
         fs::rename(src, dst)
     } else {
@@ -396,3 +486,11 @@ mod tests {
         fs::remove_dir_all(tmp).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "config_fault_tests.rs"]
+mod fault_tests;
+
+#[cfg(all(test, windows))]
+#[path = "config_windows_regression.rs"]
+mod windows_regression;

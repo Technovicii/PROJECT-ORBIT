@@ -75,7 +75,10 @@ mod platform {
                         .map_err(|_| "PICK_FAILED")?;
                     let os = OsString::from_wide(p.as_wide());
                     CoTaskMemFree(Some(p.0.cast()));
-                    Ok(Some(PathBuf::from(os)))
+                    let raw = os.to_str().ok_or("UNSAFE_PATH")?;
+                    Ok(Some(PathBuf::from(
+                        super::super::path_policy::picker_dos_path(raw)?,
+                    )))
                 }
             })
             .map_err(|_| "PICK_FAILED")?

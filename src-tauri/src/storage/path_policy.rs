@@ -74,6 +74,61 @@ fn dos_spelling(raw: &str) -> bool {
     let rest = raw[3..].strip_suffix('\\').unwrap_or(&raw[3..]);
     !rest.is_empty() && rest.split('\\').all(legal_part)
 }
+/// Adapt only the filesystem display name returned by the native folder picker.
+/// The shell may spell a local path as extended DOS. Strip exactly that prefix
+/// *before* constructing a Path, but only accept a spelling whose ordinary DOS
+/// interpretation is identical (no dot components, devices, ADS, etc.). This
+/// does not authorize a directory: volume type, each ancestor, long names and
+/// file IDs are still checked by the normal preview/prepare path.
+#[cfg(any(windows, test))]
+pub(super) fn picker_dos_path(raw: &str) -> Result<&str> {
+    let dos = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    if dos.encode_utf16().count() > 32700 || !dos_spelling(dos) {
+        return Err("UNSAFE_PATH");
+    }
+    Ok(dos)
+}
+#[cfg(all(test, windows))]
+#[path = "picker_windows_tests.rs"]
+mod picker_windows_tests;
+
+#[cfg(test)]
+#[test]
+fn native_picker_adapts_only_equivalent_drive_paths() {
+    let long = format!(r"d:\{}", [r"学期 资料🚀"; 40].join(r"\"));
+    assert!(long.encode_utf16().count() > 260);
+    for dos in [r"D:\", r"C:\资料 2026", long.as_str()] {
+        let extended = format!(r"\\?\{dos}");
+        assert_eq!(picker_dos_path(dos), Ok(dos));
+        assert_eq!(picker_dos_path(&extended), Ok(dos));
+        // Persisted configs and all non-picker callers still reject this syntax.
+        assert!(!dos_spelling(&extended));
+    }
+    for bad in [
+        r"\\server\share",
+        r"\\?\UNC\server\share",
+        r"\\?\Volume{12345678-1234-5678-9012-123456789abc}\files",
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\data",
+        r"\\.\C:\data",
+        r"\??\C:\data",
+        r"\\?\\\?\C:\data",
+        r"\\?\C:relative",
+        r"\\?\C:\dir\..\data",
+        r"\\?\C:\.\data",
+        r"\\?\C:\dir\\data",
+        r"\\?\C:\dir.\data",
+        r"\\?\C:\dir \data",
+        r"\\?\C:\aux.txt",
+        r"\\?\C:\data:stream",
+        r"\\?\C:\dir/data",
+        "C:\\has\0nul",
+    ] {
+        assert_eq!(picker_dos_path(bad), Err("UNSAFE_PATH"));
+    }
+    // The bound is UTF-16 units, not Unicode scalar count or UTF-8 bytes.
+    let oversized = format!(r"C:\{}", "🚀".repeat(16349));
+    assert_eq!(picker_dos_path(&oversized), Err("UNSAFE_PATH"));
+}
 #[cfg(test)]
 #[test]
 fn ordinary_drive_spelling_rejects_namespaces_aliases_and_streams() {

@@ -303,3 +303,61 @@ test('#82 保存未返回时模拟路由重入：读取新的原生状态，不�
   assert.equal(await panel(p).getByText('已保存数据目录。',{exact:true}).count(),0)
   await panel(p).getByText(/未验证当前可写性/).waitFor()
 })
+
+// Same UI confirmation, different native boundary: a rejected publish keeps the old
+// pointer; a read-back failure may already have published the new pointer. In neither
+// case may the UI claim success or retry the mutation by reusing its one-shot ticket.
+for (const [code, alert, afterRead] of [
+  ['CONFIG_SAVE_FAILED', /未能保存新配置/, savedPath],
+  ['CONFIG_READBACK_FAILED', /读回确认未完成/, anotherPath],
+]) test('#84 '+code+'：不宣告成功，重试只读取原生当前状态', async t => {
+  const p = await setup(t, {snapshot: ready})
+  await enterStorage(p); await status(p,'ready')
+  await action(panel(p),'更改位置').click()
+  await settle(p,'pick_storage_parent',{...preview,currentPath:savedPath,path:anotherPath})
+  await action(dialog(p),'确认并创建').click()
+  await settle(p,'apply_storage_location',code,{reject:true})
+  await status(p,'unverified')
+  const error = panel(p).getByRole('alert').filter({hasText:alert})
+  await error.waitFor()
+  assert.ok(!(await error.innerText()).includes(code))
+  assert.match(await error.innerText(),/上次结果，当前状态尚未确认/)
+  assert.equal(await dialog(p).count(),0)
+  assert.equal(await panel(p).locator('[data-storage-path]').inputValue(),savedPath)
+  assert.equal(await action(panel(p),'打开文件夹').count(),0)
+  assert.equal(await panel(p).getByText('已保存数据目录。',{exact:true}).count(),0)
+  assert.equal(await cmdCount(p,'get_storage_status'),1)
+  await p.evaluate(snapshot=>{ window.orbitStorageQA.snapshot=snapshot },{...ready,path:afterRead})
+  await action(panel(p),'重试').click()
+  await status(p,'ready')
+  assert.equal(await cmdCount(p,'get_storage_status'),2)
+  assert.deepEqual(await probeCalls(p),['apply_storage_location'])
+  assert.equal(await panel(p).locator('[data-storage-path]').inputValue(),afterRead)
+  assert.equal(await panel(p).getByText('已保存数据目录。',{exact:true}).count(),0)
+  await panel(p).getByText(/未验证当前可写性/).waitFor()
+})
+
+test('#84 首次发布失败：保持未配置、丢弃旧票据；重新选择后显式确认才再提交', async t => {
+  const p = await setup(t)
+  await enterStorage(p); await status(p,'unset')
+  await action(panel(p),'选择文件夹').click(); await settle(p,'pick_storage_parent',preview)
+  await action(dialog(p),'确认并创建').click()
+  await settle(p,'apply_storage_location','CONFIG_SAVE_FAILED',{reject:true})
+  await status(p,'unverified')
+  const error = panel(p).getByRole('alert').filter({hasText:/未能保存新配置/})
+  await error.waitFor()
+  assert.ok(!(await error.innerText()).includes('CONFIG_SAVE_FAILED'))
+  assert.equal(await panel(p).locator('[data-storage-path]').count(),0)
+  assert.equal(await action(panel(p),'打开文件夹').count(),0)
+  assert.equal(await panel(p).getByText('已保存数据目录。',{exact:true}).count(),0)
+  await action(panel(p),'重试').click(); await status(p,'unset')
+  const second = {...preview,token:'d'.repeat(32),path:anotherPath}
+  await action(panel(p),'选择文件夹').click(); await settle(p,'pick_storage_parent',second)
+  assert.equal(await dialog(p).locator('[data-storage-target]').inputValue(),anotherPath)
+  assert.deepEqual(await probeCalls(p),['apply_storage_location'])
+  await action(dialog(p),'确认并创建').click()
+  await settle(p,'apply_storage_location',{...ready,path:anotherPath,writeVerified:true})
+  await status(p,'ready'); await panel(p).getByText('已保存数据目录。',{exact:true}).waitFor()
+  const args=await p.evaluate(()=>window.orbitStorageQA.calls.filter(c=>c.name==='apply_storage_location').map(c=>c.args))
+  assert.deepEqual(args,[{token:preview.token},{token:second.token}])
+})
