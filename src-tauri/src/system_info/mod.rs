@@ -15,7 +15,7 @@ pub(crate) enum CommandError {
     ReadFailed,
 }
 
-fn trusted(label: &str, url: &Url, dev: bool) -> bool {
+pub(crate) fn trusted(label: &str, url: &Url, dev: bool) -> bool {
     if label != "main" || !url.username().is_empty() || url.password().is_some() {
         return false;
     }
@@ -72,3 +72,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(windows)]
+pub(crate) use windows_probe::storage_capacity;

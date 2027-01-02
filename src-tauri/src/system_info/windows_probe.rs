@@ -250,3 +250,28 @@ mod tests {
         }
     }
 }
+
+// P4.2 has already pinned every ancestor, rejected reparse points and identified
+// the volume by handle. Reuse the P4.1 mount + capacity calls on the short
+// drive root only; don't enumerate volumes or guess a substitute disk.
+pub(crate) fn storage_capacity(
+    root: &Path,
+    expected_id: &str,
+) -> Result<Option<(String, u64, u64)>, &'static str> {
+    let p = WindowsDisk;
+    p.local_root(root).map_err(|_| "VOLUME_UNAVAILABLE")?;
+    let (display, guid) = p.mount(root).map_err(|_| "VOLUME_UNAVAILABLE")?;
+    let expected = format!(r"\\?\Volume{{{expected_id}}}\");
+    if !guid.eq_ignore_ascii_case(&expected) {
+        return Err("VOLUME_CHANGED");
+    }
+    let result = p
+        .capacity(&guid)
+        .ok()
+        .filter(|(total, available)| *total > 0 && available <= total);
+    let (_, again) = p.mount(root).map_err(|_| "VOLUME_UNAVAILABLE")?;
+    if !guid.eq_ignore_ascii_case(&again) {
+        return Err("VOLUME_CHANGED");
+    }
+    Ok(result.map(|(t, a)| (display, t, a)))
+}
