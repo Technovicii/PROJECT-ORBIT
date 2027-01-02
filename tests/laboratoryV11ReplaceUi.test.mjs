@@ -53,14 +53,14 @@ test('真实生产入口：顺序预览/换序/禁用/首个、显式确认与�
 test('离线 Worker：模拟应答滞留验证取消、硬超时、过期与重建；长输入期间可切换，320px 实录',{timeout:105000},async t=>{
   const p=await enter(t,320,()=>{
     const W=window.Worker
-    window.replaceProbe={started:0,terminated:0,hold:false,deliver:null}
+    window.replaceProbe={started:0,terminated:0,hold:false,deliver:null,held:[]}
     window.Worker=class extends W{
       postMessage(...args){
         if(args[0]?.rules){this.tracked=true;const q=window.replaceProbe;++q.started
           if(q.hold){
-            const handler=this.onmessage
+            const handler=this.onmessage,request=q.started
             q.deliver=()=>handler.call(this,{data:{result:{text:'过期值',hits:0,changed:0,counts:[],delta:{lines:[],abbreviated:false}}}})
-            this.onmessage=()=>{} // Hold delivery, not execution: native Worker really receives this request.
+            this.onmessage=e=>{if(e.data?.result)q.held.push(request)}
           }
         }
         return super.postMessage(...args)
@@ -76,15 +76,21 @@ test('离线 Worker：模拟应答滞留验证取消、硬超时、过期与重�
   await p.evaluate(()=>{window.replaceProbe.hold=true})
   await button(p,'预览替换').click();await button(p,'取消预览').click()
   await p.getByRole('status').filter({hasText:'预览已取消'}).waitFor()
+  assert.equal(await raw.inputValue(),src)
   await p.evaluate(()=>window.replaceProbe.deliver());assert.equal(await result.count(),0)
   await button(p,'预览替换').click()
   await p.getByRole('alert').filter({hasText:'预览超时'}).waitFor({timeout:20000});assert.equal(await raw.inputValue(),src)
+  assert.ok(await p.evaluate(()=>window.replaceProbe.held.includes(2)),'第二次请求必须实际收到并拦截 Worker 计算结果')
   await p.evaluate(()=>window.replaceProbe.deliver());assert.equal(await result.count(),0)
-  await button(p,'预览替换').click();await p.getByRole('tab',{name:'JSON',exact:true}).click()
+  await button(p,'预览替换').click()
+  await p.getByRole('status').filter({hasText:'正在本地计算'}).waitFor()
+  await p.getByRole('tab',{name:'JSON',exact:true}).click()
   await field(p,'JSON 原文').fill('{"可用":true}');await button(p,'校验语法').click();await p.getByText('语法有效。').waitFor()
   await p.evaluate(()=>window.replaceProbe.deliver())
   await p.getByRole('tab',{name:'查找替换'}).click();assert.equal(await raw.inputValue(),src);assert.equal(await result.count(),0)
   await p.evaluate(()=>{window.replaceProbe.hold=false});await preview(p);assert.equal(await result.inputValue(),src.replaceAll('素材','材料'))
+  await p.evaluate(()=>window.replaceProbe.deliver())
+  assert.equal(await result.inputValue(),src.replaceAll('素材','材料'))
   const counts=await p.evaluate(()=>[window.replaceProbe.started,window.replaceProbe.terminated]);assert.deepEqual(counts,[4,4])
   p.once('dialog',d=>d.accept())
   await p.getByLabel('导入 UTF-8 文件',{exact:true}).setInputFiles({name:'合成样品.txt',mimeType:'text/plain',buffer:Buffer.from('样品：A-01\n样品：A-02')})
