@@ -101,8 +101,9 @@ export default function FindReplace(){
       </section>
       <section className="lab-fields-panel" id="lab-replace-result" tabIndex={-1}><h3><Replace aria-hidden="true"/>替换预览</h3>
         {hint&&<p role="alert" className="lab-inline-error">{hint}</p>}
-        <p role="status" hidden={!progress} className="lab-hint">{progress}</p>
-        <div role="alert" hidden={!problems.length} className="lab-inline-error">{problems.join('\n')}</div>
+        {/* 隐藏时也保留文本节点，避免超时与重试时增删节点触发长原文的样式重算。 */}
+        <p role="status" hidden={!progress} className="lab-hint">{progress || ' '}</p>
+        <div role="alert" hidden={!problems.length} className="lab-inline-error">{problems.join('\n') || ' '}</div>
         {result&&<>
           <p role="status">共命中 {result.hits} 次，实际替换 {result.changed} 次。{result.text===source?'最终文本与原文相同。':''}</p>
           {result.delta.lines.length>0&&<div className="lab-diff-grid" tabIndex={0} aria-label="替换前后差异">{result.delta.lines.map((line,i)=><div key={i} className="lab-replace-delta lab-diff-row" data-kind={line.side==='+'?'added':'removed'}><span className="lab-diff-kind">{line.side==='+'?'＋ 增加':'− 删除'} · 第 {line.line} 行</span><span className="lab-diff-line">{line.text}</span></div>)}</div>}
